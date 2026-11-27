@@ -53,7 +53,9 @@ real-computer-test-package/
 .env.*
 !.env.example
 config/local/
+config/factoryguard.json
 config/*.local.json
+docs/testing/evidence/footage-recording.json
 secrets/
 *.secret
 *.pem
