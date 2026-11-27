@@ -28,6 +28,7 @@ build-sim/
 test-package/
 real-computer-test-package/
 FactoryGuard-TestPackage-*.zip
+real-computer-test-package*.zip
 events-media/
 exports/
 diagnostics/
