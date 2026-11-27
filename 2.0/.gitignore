@@ -1,0 +1,84 @@
+# Local Python environments and caches
+.conda/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Local models and downloaded weights
+*.onnx
+models/cache/
+
+# Locally downloaded reference PDFs; paper/README.md keeps the source links
+paper/*.pdf
+
+# Delivery evidence (screenshots and recordings) is a deliverable and is kept
+# in the repository on purpose.  Only the bulky customer footage is excluded.
+data/
+
+# PyInstaller output (rebuild with FactoryGuard.spec)
+build/
+dist/
+build-sim/
+test-package/
+real-computer-test-package/
+FactoryGuard-TestPackage-*.zip
+real-computer-test-package*.zip
+events-media/
+exports/
+diagnostics/
+backups/
+runtime/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+*.pid
+*.db-shm
+*.db-wal
+*.log
+*.mp4
+*.mov
+
+# Customer surveillance footage supplied for on-site verification.  The files
+# stay on the delivery machine and never enter the repository.
+监控录像*/
+
+# The delivery recordings are part of the handover package.
+!docs/testing/evidence/*.mp4
+
+# Customer surveillance footage must never enter the repository
+docs/testing/evidence/live-view-real-footage.mp4
+docs/testing/evidence/footage-recording.json
+*.avi
+*.mkv
+*.wav
+
+# Local secrets and machine-specific configuration
+.env
+.env.*
+!.env.example
+config/factoryguard.json
+config/branding/
+config/*.local.json
+config/local/
+secrets/
+*.secret
+*.pem
+*.key
+
+# Bundled FFmpeg and other local third-party binaries
+third_party/
+ffmpeg-*/
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

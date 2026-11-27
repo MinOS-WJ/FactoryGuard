@@ -1,0 +1,9 @@
+# Runtime
+numpy>=1.26,<3
+
+# Development and verification
+pytest>=8,<10
+ruff>=0.9,<1
+
+# Desktop merchant console (keep all Qt bindings on one release)
+PySide6==6.12.0

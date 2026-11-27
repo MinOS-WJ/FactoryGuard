@@ -110,3 +110,7 @@ desktop.ini
 bin/ffmpeg/
 bin/ffprobe/
 third_party/
+
+# Local delivery archives stay on the delivery machine
+FactoryGuard-TestPackage-*.zip
+real-computer-test-package*.zip
