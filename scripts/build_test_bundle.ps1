@@ -63,7 +63,7 @@ foreach ($module in @('fg-data','fg-ops','fg-device','fg-media')) {
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
   Copy-Item -LiteralPath (Join-Path $root "cpp/$module/build/$module.exe") -Destination $dest -Force
   Copy-Item -LiteralPath $qtCore -Destination $dest -Force
-  if ($module -eq 'fg-device') { Copy-Item -LiteralPath 'C:\Qt\6.8.3\mingw_64\bin\Qt6Network.dll' -Destination $dest -Force }
+  Copy-Item -LiteralPath 'C:\Qt\6.8.3\mingw_64\bin\Qt6Network.dll' -Destination $dest -Force
   foreach ($dll in $mingwDlls) { Copy-Item -LiteralPath (Join-Path 'C:\Qt\Tools\mingw1310_64\bin' $dll) -Destination $dest -Force }
 }
 Get-ChildItem -LiteralPath (Join-Path $root 'cpp/fg-media/build') -Filter '*.dll' | Copy-Item -Destination (Join-Path $binRoot 'fg-media') -Force
@@ -109,6 +109,7 @@ $envLines = @(
   'FG_FFMPEG=bin/fg-media/ffmpeg.exe',
   'FG_MEDIAMTX=tools/mediamtx.exe',
   'FG_VIDEO_DIR=videos-for-test'
+  'FG_SECRET_KEY_FILE=data/.factoryguard.key'
 )
 Set-Content -LiteralPath (Join-Path $target '.env') -Value $envLines -Encoding utf8
 Set-Content -LiteralPath (Join-Path $data 'test-credentials.txt') -Value @("root=$rootPassword", "operator=$operatorPassword", "simulatorToken=$simulatorToken") -Encoding utf8

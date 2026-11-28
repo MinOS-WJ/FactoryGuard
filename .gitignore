@@ -1,5 +1,6 @@
 # Independent test bundle
 /testbuild/
+/testbuild-linux/
 
 # Build outputs
 /build/

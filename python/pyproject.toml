@@ -1,7 +1,7 @@
 [project]
 name = "factoryguard"
 version = "0.1.0"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
   "fastapi==0.165.0",
   "uvicorn[standard]==0.54.0",
@@ -27,7 +27,7 @@ asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 120
-target-version = "py313"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
