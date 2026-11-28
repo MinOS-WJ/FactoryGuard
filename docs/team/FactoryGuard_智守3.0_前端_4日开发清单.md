@@ -94,7 +94,7 @@ npm run build
 ### 3.3 开发地址
 
 - 前端开发：`http://127.0.0.1:5173`
-- Python API：`http://127.0.0.1:8000`
+- Python API：`http://127.0.0.1:9995`
 - Vite 代理 `/api`、`/ws` 到 Python，避免开发期跨域。
 - 生产构建的 `dist/` 由 FastAPI 静态托管。
 - 浏览器使用 Edge 或 Chrome；HLS 使用 `hls.js`，不依赖浏览器原生 HLS。

@@ -9,7 +9,7 @@ import httpx
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Inject simulated events into FactoryGuard")
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--base-url", default="http://127.0.0.1:9995")
     parser.add_argument("--channel", default="ch-1")
     parser.add_argument("--event-type", default="intrusion")
     parser.add_argument("--severity", default="high")

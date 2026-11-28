@@ -132,7 +132,7 @@ root 登录后可从“系统设置”页面配置 LLM Provider、重启独立�
 & 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' python/launcher.py
 ```
 
-打开 `http://127.0.0.1:8000/`。前端生产资源由 FastAPI 托管，不依赖 Vite dev server。
+打开 `http://127.0.0.1:9995/`。前端生产资源由 FastAPI 托管，不依赖 Vite dev server。
 
 ## 测试
 

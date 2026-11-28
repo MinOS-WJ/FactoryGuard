@@ -1,7 +1,7 @@
 # FactoryGuard Independent TestBuild Package
 
 - Start: `pwsh -File .\start.ps1`
-- URL: `http://127.0.0.1:8000`
+- URL: `http://127.0.0.1:9995`
 - Stop: `pwsh -File .\stop.ps1`
 - Accounts: `data/test-credentials.txt` (local secret; do not share or commit)
 - Videos: `videos-for-test/`

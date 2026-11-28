@@ -307,13 +307,13 @@ D4 通过条件：
 & 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m python.launcher
 
 # 2. 健康检查
-Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:9995/health
 
 # 3. 登录
-Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/auth/login -Body '{"username":"root","password":"..."}' -ContentType 'application/json'
+Invoke-RestMethod -Method Post http://127.0.0.1:9995/api/auth/login -Body '{"username":"root","password":"..."}' -ContentType 'application/json'
 
 # 4. 查看频道
-Invoke-RestMethod http://127.0.0.1:8000/api/channels
+Invoke-RestMethod http://127.0.0.1:9995/api/channels
 
 # 5. 运行 Python 测试
 & 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m pytest

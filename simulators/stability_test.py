@@ -55,7 +55,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="FactoryGuard two-hour stability observer")
     parser.add_argument("--hours", type=float, default=2.0)
     parser.add_argument("--interval", type=int, default=30)
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--base-url", default="http://127.0.0.1:9995")
     args = parser.parse_args()
     required = ["FG_ROOT_PASSWORD", "FG_SIMULATOR_TOKEN"]
     missing = [name for name in required if not os.environ.get(name)]

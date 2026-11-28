@@ -9,7 +9,7 @@ $ready=$false
 for($i=0;$i -lt 60;$i++){
   Start-Sleep -Milliseconds 500
   try {
-    $health=Invoke-RestMethod 'http://127.0.0.1:8000/health' -TimeoutSec 2
+    $health=Invoke-RestMethod 'http://127.0.0.1:9995/health' -TimeoutSec 2
     if($health.status -eq 'READY'){$ready=$true;break}
   } catch {}
 }
@@ -17,4 +17,4 @@ if(-not $ready){
   Get-Content (Join-Path $logs 'launcher.err.log') -Tail 80 -ErrorAction SilentlyContinue
   throw 'FactoryGuard test package did not become ready'
 }
-'FactoryGuard test package ready: http://127.0.0.1:8000'
+'FactoryGuard test package ready: http://127.0.0.1:9995'
