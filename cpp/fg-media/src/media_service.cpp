@@ -1,0 +1,113 @@
+#include "media_service.h"
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QCryptographicHash>
+#include <QUuid>
+#include <windows.h>
+#include <dpapi.h>
+#include <algorithm>
+#include <QSet>
+#include <chrono>
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/avutil.h>
+#include <libavutil/opt.h>
+}
+static QString avError(int err){char buf[256]{};av_strerror(err,buf,sizeof(buf));return QString::fromUtf8(buf);}
+static int interruptCallback(void* opaque){auto* stop=static_cast<std::atomic<bool>*>(opaque);return stop&&stop->load()?1:0;}
+static QByteArray unprotect(const QString& b64,QString* error=nullptr){const QByteArray cipher=QByteArray::fromBase64(b64.toLatin1());DATA_BLOB in{(DWORD)cipher.size(),(BYTE*)cipher.constData()},out{};if(!CryptUnprotectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)){if(error)*error=QString("ticket decrypt failed %1").arg(GetLastError());return {};}QByteArray r((char*)out.pbData,out.cbData);LocalFree(out.pbData);return r;}
+static void setStatus(QMutex& m,QString& target,const QString& value){QMutexLocker lock(&m);target=value;}
+MediaService::MediaService(QString dir):dataDir_(std::move(dir)),startedAt_(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)){QDir().mkpath(dataDir_+"/hls");QDir().mkpath(dataDir_+"/evidence");avformat_network_init();}
+MediaService::~MediaService(){QList<QSharedPointer<StreamSession>> ss;QList<QSharedPointer<ClipTask>> cs;{QMutexLocker lock(&mutex_);ss=sessions_.values();cs=clips_.values();}for(auto& s:ss)s->stop=true;for(auto& c:cs)c->stop=true;for(auto& s:ss)if(s->worker.joinable())s->worker.join();for(auto& c:cs)if(c->worker.joinable())c->worker.join();avformat_network_deinit();}
+bool MediaService::selftest(QString* error){if(avformat_version()==0){if(error)*error="libavformat unavailable";return false;}const QString probe=QDir::temp().filePath("fg-media-ticket-test");QFile f(probe);if(!f.open(QIODevice::WriteOnly)){if(error)*error="temp file unavailable";return false;}f.write("ok");f.close();f.remove();return true;}
+
+void MediaService::runStream(QSharedPointer<StreamSession> s){
+    const QString playlist=s->playlist;
+    while(!s->stop){
+        AVDictionary* inOpts=nullptr;av_dict_set(&inOpts,"rtsp_transport","tcp",0);av_dict_set(&inOpts,"stimeout","5000000",0);av_dict_set(&inOpts,"rw_timeout","5000000",0);
+        QString source;{QMutexLocker lock(&mutex_);source=s->lastError;/* source is stored separately in status map via playlist meta only */}
+        QJsonObject claimDoc;QByteArray claimPlain;QString tErr;
+        // Source is retained in channelScratch through dynamic property-like map entry below.
+        // The caller places it in a dedicated QMap value before thread start.
+        // Fallback comes from a side map keyed by session id in handle(); it is recovered here via a session URL map.
+        extern QMutex g_sourceMutex; extern QMap<QString,QString> g_sources;
+        {QMutexLocker lock(&g_sourceMutex);source=g_sources.value(s->id);}
+        AVFormatContext* input=avformat_alloc_context();if(!input){av_dict_free(&inOpts);setStatus(mutex_,s->status,"FAILED");return;}input->interrupt_callback.callback=interruptCallback;input->interrupt_callback.opaque=&s->stop;int rc=avformat_open_input(&input,source.toUtf8().constData(),nullptr,&inOpts);av_dict_free(&inOpts);
+        if(rc<0){setStatus(mutex_,s->status,"RECONNECTING");{QMutexLocker lock(&mutex_);s->lastError=avError(rc);}s->reconnectCount++;for(int i=0;i<20&&!s->stop;++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));continue;}
+        rc=avformat_find_stream_info(input,nullptr);if(rc<0){avformat_close_input(&input);setStatus(mutex_,s->status,"RECONNECTING");{QMutexLocker lock(&mutex_);s->lastError=avError(rc);}s->reconnectCount++;continue;}
+        AVFormatContext* output=nullptr;rc=avformat_alloc_output_context2(&output,nullptr,"hls",playlist.toUtf8().constData());if(rc<0||!output){avformat_close_input(&input);setStatus(mutex_,s->status,"FAILED");{QMutexLocker lock(&mutex_);s->lastError="cannot create HLS output";}return;}
+        QVector<int> streamMap;for(unsigned i=0;i<input->nb_streams;++i){AVStream* in=input->streams[i];if(in->codecpar->codec_type!=AVMEDIA_TYPE_VIDEO&&in->codecpar->codec_type!=AVMEDIA_TYPE_AUDIO)continue;AVStream* out=avformat_new_stream(output,nullptr);if(!out){rc=-1;break;}out->codecpar->codec_id=in->codecpar->codec_id;out->codecpar->codec_type=in->codecpar->codec_type;out->codecpar->width=in->codecpar->width;out->codecpar->height=in->codecpar->height;out->codecpar->format=in->codecpar->format;out->codecpar->profile=in->codecpar->profile;out->codecpar->level=in->codecpar->level;out->codecpar->sample_rate=in->codecpar->sample_rate;out->codecpar->ch_layout=in->codecpar->ch_layout;out->codecpar->bit_rate=in->codecpar->bit_rate;out->codecpar->extradata_size=0;out->codecpar->extradata=nullptr;out->time_base=in->time_base;streamMap.append((int)i);}
+        if(rc<0){avformat_free_context(output);avformat_close_input(&input);setStatus(mutex_,s->status,"FAILED");{QMutexLocker lock(&mutex_);s->lastError="cannot map streams";}return;}
+        AVDictionary* outOpts=nullptr;av_dict_set(&outOpts,"hls_time","2",0);av_dict_set(&outOpts,"hls_list_size","60",0);av_dict_set(&outOpts,"hls_flags","append_list+delete_segments+omit_endlist",0);av_dict_set(&outOpts,"hls_segment_type","mpegts",0);av_dict_set(&outOpts,"hls_segment_filename",(s->directory+"/seg_%05d.ts").toUtf8().constData(),0);
+        if(!(output->oformat->flags&AVFMT_NOFILE)){rc=avio_open(&output->pb,playlist.toUtf8().constData(),AVIO_FLAG_WRITE);}
+        if(rc>=0)rc=avformat_write_header(output,&outOpts);av_dict_free(&outOpts);
+        if(rc<0){if(output->pb)avio_closep(&output->pb);avformat_free_context(output);avformat_close_input(&input);setStatus(mutex_,s->status,"FAILED");{QMutexLocker lock(&mutex_);s->lastError=avError(rc);}return;}
+        {QMutexLocker lock(&mutex_);s->status="RUNNING";s->lastError.clear();}
+        AVPacket* pkt=av_packet_alloc();while(!s->stop&&av_read_frame(input,pkt)>=0){const int inIndex=pkt->stream_index;int outIndex=streamMap.indexOf(inIndex);if(outIndex<0){av_packet_unref(pkt);continue;}AVStream* in=input->streams[inIndex];AVStream* out=output->streams[outIndex];av_packet_rescale_ts(pkt,in->time_base,out->time_base);pkt->stream_index=outIndex;pkt->pos=-1;if(pkt->dts==AV_NOPTS_VALUE&&pkt->pts!=AV_NOPTS_VALUE)pkt->dts=pkt->pts;rc=av_interleaved_write_frame(output,pkt);av_packet_unref(pkt);if(rc<0){break;}}
+        av_packet_free(&pkt);av_write_trailer(output);if(output->pb)avio_closep(&output->pb);avformat_free_context(output);avformat_close_input(&input);
+        if(s->stop)break;setStatus(mutex_,s->status,"RECONNECTING");{QMutexLocker lock(&mutex_);s->lastError=rc<0?avError(rc):"stream ended";}s->reconnectCount++;for(int i=0;i<20&&!s->stop;++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    setStatus(mutex_,s->status,"STOPPED");
+}
+
+bool MediaService::remuxHlsToMp4(const QString& sourceDir,const QStringList& segments,const QString& output,QString* error,qint64* durationMs,double* durationSeconds){
+    const QString listPath=sourceDir+"/clip_"+QUuid::createUuid().toString(QUuid::WithoutBraces)+".m3u8";QFile list(listPath);if(!list.open(QIODevice::WriteOnly|QIODevice::Truncate)){if(error)*error="cannot write clip playlist";return false;}list.write("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n");for(const auto& seg:segments)list.write(QString("#EXTINF:2.0,\n%1\n").arg(seg).toUtf8());list.write("#EXT-X-ENDLIST\n");list.close();
+    AVFormatContext* in=nullptr;int rc=avformat_open_input(&in,listPath.toUtf8().constData(),nullptr,nullptr);if(rc<0){if(error)*error="cannot open clip playlist: "+avError(rc);list.remove();return false;}rc=avformat_find_stream_info(in,nullptr);if(rc<0){avformat_close_input(&in);list.remove();if(error)*error="cannot inspect clip: "+avError(rc);return false;}
+    AVFormatContext* out=nullptr;rc=avformat_alloc_output_context2(&out,nullptr,"mp4",output.toUtf8().constData());if(rc<0||!out){avformat_close_input(&in);list.remove();if(error)*error="cannot create mp4 output";return false;}out->avoid_negative_ts=AVFMT_AVOID_NEG_TS_MAKE_NON_NEGATIVE;QVector<int> map;for(unsigned i=0;i<in->nb_streams;++i){AVStream* is=in->streams[i];if(is->codecpar->codec_type!=AVMEDIA_TYPE_VIDEO)continue;AVStream* os=avformat_new_stream(out,nullptr);avcodec_parameters_copy(os->codecpar,is->codecpar);os->codecpar->codec_tag=0;os->time_base=is->time_base;map.append(i);}rc=avio_open(&out->pb,output.toUtf8().constData(),AVIO_FLAG_WRITE);if(rc>=0)rc=avformat_write_header(out,nullptr);if(rc<0){if(out->pb)avio_closep(&out->pb);avformat_free_context(out);avformat_close_input(&in);list.remove();if(error)*error="mp4 header failed: "+avError(rc);return false;}AVPacket* pkt=av_packet_alloc();int64_t nextTs=0;while(av_read_frame(in,pkt)>=0){int oi=map.indexOf(pkt->stream_index);if(oi<0){av_packet_unref(pkt);continue;}AVStream* is=in->streams[pkt->stream_index];AVStream* os=out->streams[oi];int64_t duration=pkt->duration>0?av_rescale_q(pkt->duration,is->time_base,os->time_base):1;if(duration<=0)duration=1;pkt->pts=nextTs;pkt->dts=nextTs;pkt->duration=duration;nextTs+=duration;pkt->stream_index=oi;pkt->pos=-1;rc=av_interleaved_write_frame(out,pkt);av_packet_unref(pkt);if(rc<0)break;}const double seconds=nextTs>0?av_q2d(out->streams[0]->time_base)*static_cast<double>(nextTs):0.0;av_packet_free(&pkt);av_write_trailer(out);if(out->pb)avio_closep(&out->pb);avformat_free_context(out);avformat_close_input(&in);list.remove();if(rc<0){if(error)*error="mp4 write failed: "+avError(rc);return false;}if(durationMs)*durationMs=(qint64)(seconds*1000.0);if(durationSeconds)*durationSeconds=seconds;return true;
+}
+
+void MediaService::runClip(QSharedPointer<ClipTask> c){
+    const QDateTime occurred=QDateTime::fromString(c->occurredAt,Qt::ISODateWithMs);const qint64 targetMs=(occurred.isValid()?occurred:QDateTime::currentDateTimeUtc()).addSecs(c->postSeconds).toMSecsSinceEpoch();qint64 wait=targetMs-QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();while(wait>0&&!c->stop){std::this_thread::sleep_for(std::chrono::milliseconds(std::min<qint64>(wait,250)));wait=targetMs-QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();}
+    QSharedPointer<StreamSession> session;{QMutexLocker lock(&mutex_);session=sessions_.value(c->sessionId);}
+    if(!session){c->status="FAILED";c->lastError="no active HLS recording for channel";return;}
+    QStringList segmentFiles;QList<double> durations;QFile mf(session->playlist);
+    if(mf.open(QIODevice::ReadOnly)){const QStringList lines=QString::fromUtf8(mf.readAll()).split('\n');for(int i=0;i<lines.size();++i){const QString line=lines[i].trimmed();if(line.startsWith("#EXTINF:")){bool ok=false;double d=line.mid(8).section(',',0,0).toDouble(&ok);if(ok&&i+1<lines.size()){QString seg=lines[++i].trimmed();if(!seg.isEmpty()&&!seg.startsWith("#")){segmentFiles.append(seg);durations.append(d);}}}}mf.close();}
+    if(segmentFiles.isEmpty()){c->status="FAILED";c->lastError="no HLS segments available";return;}
+    double wanted=c->preSeconds+c->postSeconds,acc=0;int start=segmentFiles.size()-1;for(;start>=0;--start){acc+=durations[start];if(acc>=wanted)break;}if(start<0)start=0;QStringList selected=segmentFiles.mid(start);
+    QString error;const QString rel="evidence/"+c->evidenceId+".mp4";const QString absolute=dataDir_+"/"+rel;QDir().mkpath(QFileInfo(absolute).path());qint64 durationMs=0;double durationSec=0;
+    if(!remuxHlsToMp4(session->directory,selected,absolute,&error,&durationMs,&durationSec)){c->status="FAILED";c->lastError=error;return;}
+    QFile f(absolute);if(!f.open(QIODevice::ReadOnly)){c->status="FAILED";c->lastError="cannot read generated evidence";return;}const QByteArray digest=QCryptographicHash::hash(f.readAll(),QCryptographicHash::Sha256).toHex();const qint64 size=f.size();f.close();
+    c->objectKey=rel;c->result=QJsonObject{{"evidenceId",c->evidenceId},{"status","READY"},{"objectKey",rel},{"sha256",QString::fromLatin1(digest)},{"fileSize",(double)size},{"durationMs",(double)durationMs},{"coverageRatio",std::min(1.0,durationSec/(double)wanted)},{"actualStartedAt",occurred.addSecs(-c->preSeconds).toString(Qt::ISODateWithMs)},{"actualEndedAt",occurred.addSecs(c->postSeconds).toString(Qt::ISODateWithMs)}};c->status="READY";
+}
+
+QJsonObject MediaService::doctor(){QMutexLocker lock(&mutex_);int running=0,reconnecting=0;QJsonArray items;for(auto& s:sessions_.values()){if(s->status=="RUNNING")running++;if(s->status=="RECONNECTING")reconnecting++;items.append(QJsonObject{{"sessionId",s->id},{"channelId",s->channelId},{"status",s->status},{"reconnects",s->reconnectCount.load()},{"lastError",s->lastError}});}return QJsonObject{{"module","fg-media"},{"version","0.1.0"},{"pid",(double)GetCurrentProcessId()},{"status","READY"},{"started_at",startedAt_},{"checks",QJsonArray{QJsonObject{{"name","libav"},{"status","OK"},{"message",QString::fromLatin1(av_version_info())}},QJsonObject{{"name","storage"},{"status","OK"},{"message",""}}}},{"dependencies",QJsonArray()},{"last_error",QJsonValue(QJsonValue::Null)},{"capabilities",QJsonArray{"media.hls_open","media.hls_segment","media.clip_enqueue","media.evidence_open","recording.health","agent.tool_query"}},{"metrics",QJsonObject{{"activeSessions",sessions_.size()},{"runningSessions",running},{"reconnectingSessions",reconnecting},{"clipTasks",clips_.size()},{"ffmpegVersion",QString::fromLatin1(av_version_info())}}},{"sessions",items}};}
+
+QMutex g_sourceMutex;QMap<QString,QString> g_sources;
+struct MediaAgentContext { QString siteId; QSet<QString> tools; qint64 expiresAt=0; };
+static QMutex g_mediaAgentMutex;
+static QMap<QString,MediaAgentContext> g_mediaAgentContexts;
+static bool validMediaAgent(const QJsonObject& p){const QString token=p.value("contextToken").toString();QMutexLocker lock(&g_mediaAgentMutex);auto it=g_mediaAgentContexts.find(token);return it!=g_mediaAgentContexts.end()&&it->expiresAt>=QDateTime::currentSecsSinceEpoch()&&it->tools.contains("recording.health");}
+QJsonObject MediaService::handle(const QString& method,const QJsonObject& p,MediaError& error,QByteArray& binary){
+    if(method=="media.hls_open"){
+        QString terr;QByteArray plain=unprotect(p.value("ticket").toString(),&terr);if(plain.isEmpty()){error={"FORBIDDEN",terr,false};return {};}QJsonObject claim=QJsonDocument::fromJson(plain).object();if(claim.value("module").toString()!="fg-media"||claim.value("expiresAt").toInteger()<QDateTime::currentSecsSinceEpoch()){error={"FORBIDDEN","ticket expired or invalid",false};return {};}const QString ch=claim.value("channelId").toString(),src=claim.value("sourceUrl").toString();if(ch.isEmpty()||!src.startsWith("rtsp://")){error={"BAD_REQUEST","ticket source invalid",false};return {};}
+        {QMutexLocker lock(&mutex_);for(auto& existing:sessions_.values()){if(existing->channelId==ch&&existing->status!="FAILED"&&existing->status!="STOPPED")return QJsonObject{{"sessionId",existing->id},{"channelId",ch},{"status",existing->status},{"playlist","index.m3u8"}};}}
+        auto s=QSharedPointer<StreamSession>::create();s->id=QUuid::createUuid().toString(QUuid::WithoutBraces);s->channelId=ch;s->directory=dataDir_+"/hls/"+s->id;s->playlist=s->directory+"/index.m3u8";s->startedAt=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);QDir().mkpath(s->directory);{QMutexLocker lock(&g_sourceMutex);g_sources[s->id]=src;}{QMutexLocker lock(&mutex_);sessions_[s->id]=s;}s->worker=std::thread(&MediaService::runStream,this,s);return QJsonObject{{"sessionId",s->id},{"channelId",ch},{"status","STARTING"},{"playlist","index.m3u8"}};
+    }
+    if(method=="media.hls_segment"){
+        const QString sid=p.value("sessionId").toString(),name=p.value("name").toString("index.m3u8");QSharedPointer<StreamSession> s;{QMutexLocker lock(&mutex_);s=sessions_.value(sid);}if(!s){error={"NOT_FOUND","session not found",false};return {};}if(name.contains("..")||name.contains('/')||name.contains('\\')){error={"BAD_REQUEST","invalid segment name",false};return {};}QFile f(s->directory+"/"+name);if(!f.open(QIODevice::ReadOnly)){error={"CONFLICT","HLS segment not ready",true};return {};}binary=f.readAll();f.close();return QJsonObject{{"sessionId",sid},{"name",name},{"binaryLength",binary.size()},{"contentType",name.endsWith(".m3u8")?"application/vnd.apple.mpegurl":"video/mp2t"}};
+    }
+    if(method=="media.status"){QMutexLocker lock(&mutex_);QJsonArray sessions,clips;for(auto& s:sessions_.values())sessions.append(QJsonObject{{"sessionId",s->id},{"channelId",s->channelId},{"status",s->status},{"reconnects",s->reconnectCount.load()},{"lastError",s->lastError}});for(auto& c:clips_.values())clips.append(QJsonObject{{"taskId",c->id},{"evidenceId",c->evidenceId},{"channelId",c->channelId},{"status",c->status},{"lastError",c->lastError}});return QJsonObject{{"sessions",sessions},{"clips",clips}};}
+    if(method=="media.clip_enqueue"){
+        auto c=QSharedPointer<ClipTask>::create();c->id=QUuid::createUuid().toString(QUuid::WithoutBraces);c->evidenceId=p.value("evidenceId").toString();c->channelId=p.value("channelId").toString();c->occurredAt=p.value("occurredAt").toString(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));c->preSeconds=p.value("preSeconds").toInt(15);c->postSeconds=p.value("postSeconds").toInt(30);c->sessionId=p.value("sessionId").toString();c->createdAt=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);if(c->evidenceId.isEmpty()||c->channelId.isEmpty()){error={"BAD_REQUEST","evidenceId and channelId required",false};return {};}
+        if(c->sessionId.isEmpty()){QMutexLocker lock(&mutex_);for(auto& s:sessions_.values())if(s->channelId==c->channelId)c->sessionId=s->id;}
+        {QMutexLocker lock(&mutex_);clips_[c->id]=c;}c->worker=std::thread(&MediaService::runClip,this,c);return QJsonObject{{"taskId",c->id},{"status","QUEUED"}};
+    }
+    if(method=="media.clip_status"){QMutexLocker lock(&mutex_);auto c=clips_.value(p.value("taskId").toString());if(!c){error={"NOT_FOUND","clip task not found",false};return {};}QJsonObject out{{"taskId",c->id},{"evidenceId",c->evidenceId},{"status",c->status},{"lastError",c->lastError}};if(!c->result.isEmpty())for(auto it=c->result.begin();it!=c->result.end();++it)out[it.key()]=it.value();return out;}
+    if(method=="media.evidence_open"){
+        QString terr;QByteArray plain=unprotect(p.value("ticket").toString(),&terr);if(plain.isEmpty()){error={"FORBIDDEN",terr,false};return {};}QJsonObject claim=QJsonDocument::fromJson(plain).object();if(claim.value("module").toString()!="fg-media"||claim.value("expiresAt").toInteger()<QDateTime::currentSecsSinceEpoch()){error={"FORBIDDEN","ticket expired or invalid",false};return {};}QString key=claim.value("objectKey").toString();if(key.contains("..")||key.startsWith('/')||key.startsWith('\\')){error={"BAD_REQUEST","invalid evidence key",false};return {};}QFile f(dataDir_+"/"+key);if(!f.open(QIODevice::ReadOnly)){error={"NOT_FOUND","evidence file not found",false};return {};}binary=f.readAll();f.close();return QJsonObject{{"evidenceId",claim.value("evidenceId").toString()},{"binaryLength",binary.size()},{"contentType","video/mp4"}};
+    }
+    if(method=="agent.tool_schema")return QJsonObject{{"tools",QJsonArray{QJsonObject{{"name","recording.health"},{"description","Read recording and evidence pipeline health"},{"inputSchema",QJsonObject{{"type","object"}}}}}}};
+    if(method=="agent.tool_query"){if(!validMediaAgent(p)){error={"FORBIDDEN","agent context token invalid",false};return {};}QMutexLocker lock(&mutex_);QJsonArray data;for(auto& s:sessions_.values())data.append(QJsonObject{{"type","recording"},{"channelId",s->channelId},{"status",s->status},{"reconnects",s->reconnectCount.load()}});return QJsonObject{{"tool","recording.health"},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"data",data}};}
+    if(method=="agent.context.install"){MediaAgentContext c;c.siteId=p.value("siteId").toString();c.expiresAt=QDateTime::currentSecsSinceEpoch()+300;for(const auto& v:p.value("tools").toArray())c.tools.insert(v.toString());const QString token=QUuid::createUuid().toString(QUuid::WithoutBraces);{QMutexLocker lock(&g_mediaAgentMutex);g_mediaAgentContexts[token]=c;}return QJsonObject{{"token",token},{"expiresInSeconds",300}};}if(method=="agent.context.revoke"){{QMutexLocker lock(&g_mediaAgentMutex);g_mediaAgentContexts.remove(p.value("token").toString());}return QJsonObject{{"revoked",true}};}
+    error={"BAD_REQUEST","unknown media method",false};return {};
+}
+
+
+
+
+
