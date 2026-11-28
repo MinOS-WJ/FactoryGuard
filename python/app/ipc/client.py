@@ -50,7 +50,7 @@ class PipeClient:
         self.timeout_ms = timeout_ms
 
     def _connect(self) -> int:
-        deadline = time.monotonic() + 3.0
+        deadline = time.monotonic() + max(0.1, self.timeout_ms / 1000)
         while True:
             handle = kernel32.CreateFileW(self.pipe_name, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
             if handle != INVALID_HANDLE_VALUE:

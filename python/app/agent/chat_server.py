@@ -12,6 +12,8 @@ PIPE_TYPE_BYTE = 0x00000000
 PIPE_READMODE_BYTE = 0x00000000
 PIPE_WAIT = 0x00000000
 PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
+PIPE_MAX_INSTANCES = 8
+PIPE_WORKERS = 4
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 PIPE_NAME = r"\\.\pipe\factoryguard-agent"
 
@@ -26,6 +28,8 @@ kernel32.ReadFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
 kernel32.ReadFile.restype = ctypes.c_int
 kernel32.WriteFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
 kernel32.WriteFile.restype = ctypes.c_int
+kernel32.FlushFileBuffers.argtypes = [ctypes.c_void_p]
+kernel32.FlushFileBuffers.restype = ctypes.c_int
 kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
 kernel32.CloseHandle.restype = ctypes.c_int
 
@@ -65,14 +69,16 @@ def _write_frame(handle: int, payload: dict[str, Any]) -> None:
     _write_exact(handle, len(raw).to_bytes(4, "little") + raw)
 
 
-def start_chat_server(handler: Callable[[dict[str, Any]], dict[str, Any]]) -> threading.Thread:
+def start_chat_server(handler: Callable[[dict[str, Any]], dict[str, Any]], workers: int = PIPE_WORKERS) -> list[threading.Thread]:
+    handler_lock = threading.Lock()
+
     def serve() -> None:
         while True:
             handle = kernel32.CreateNamedPipeW(
                 PIPE_NAME,
                 PIPE_ACCESS_DUPLEX,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
+                PIPE_MAX_INSTANCES,
                 1024 * 1024,
                 1024 * 1024,
                 5000,
@@ -95,7 +101,8 @@ def start_chat_server(handler: Callable[[dict[str, Any]], dict[str, Any]]) -> th
                                 "error": {"code": "BAD_REQUEST", "message": "unknown agent method", "retryable": False}}
                 else:
                     try:
-                        result = handler(request.get("params") or {})
+                        with handler_lock:
+                            result = handler(request.get("params") or {})
                         response = {"jsonrpc": "2.0", "id": request.get("id"), "result": result, "error": None}
                     except Exception as exc:
                         print(f"agent query handler error: {type(exc).__name__}", flush=True)
@@ -111,6 +118,9 @@ def start_chat_server(handler: Callable[[dict[str, Any]], dict[str, Any]]) -> th
                 kernel32.DisconnectNamedPipe(handle)
                 kernel32.CloseHandle(handle)
 
-    thread = threading.Thread(target=serve, name="factoryguard-agent-chat", daemon=True)
-    thread.start()
-    return thread
+    threads = []
+    for index in range(max(1, workers)):
+        thread = threading.Thread(target=serve, name=f"factoryguard-agent-chat-{index}", daemon=True)
+        thread.start()
+        threads.append(thread)
+    return threads
