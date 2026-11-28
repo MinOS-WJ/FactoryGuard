@@ -24,3 +24,9 @@
 - `reviews/02_数据与运维审核.md`
 - `reviews/03_设备与媒体审核.md`
 - `reviews/04_前端与端到端审核.md`
+
+## 验收与运行
+
+- `testing/验收报告.md`
+- `testing/已知问题.md`
+- 根目录 `README.md`：构建、启动和测试命令

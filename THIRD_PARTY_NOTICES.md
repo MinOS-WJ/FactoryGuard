@@ -23,3 +23,31 @@
 ## 其他依赖
 
 新增任何第三方库时，必须更新本文件，记录名称、版本、许可证、来源和 SHA-256。
+
+## Python runtime
+
+- FastAPI 0.165.0 — MIT
+- Uvicorn 0.54.0 — BSD-3-Clause
+- Pydantic 2.14.4 — MIT
+- HTTPX 0.29.0 — BSD-3-Clause
+- websockets 17.4 — BSD-3-Clause
+- pytest 9.1.1 — MIT
+- pytest-asyncio 1.5.0 — Apache-2.0
+- Ruff 0.17.6 — MIT
+
+这些依赖不直接访问 SQLite、媒体文件或设备协议。
+
+## Frontend
+
+- Vue 3.5.26 — MIT
+- Vue Router 4.6.4 — MIT
+- Pinia 3.0.4 — MIT
+- Element Plus 2.13.2 — MIT
+- hls.js 1.6.15 — Apache-2.0
+- Vite 7.3.1 — MIT
+- Node.js 24.22.3（仅构建工具，便携目录不提交）— MIT
+
+## Test-only tools
+
+- MediaMTX 1.21.4 — MIT。仅作为外部 RTSP 测试服务器，不进入产品安装包，也不作为 FactoryGuard 运行依赖。
+- FFmpeg CLI — 仅在模拟器生成测试画面或人工排障时调用；产品媒体主路径由 `fg-media` 直接链接 libav。

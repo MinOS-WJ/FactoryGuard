@@ -1,79 +1,158 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Windows 的 NVR、险情处置和安全态势平台。
-
-当前仓库处于开发初始化阶段，目标是在四天内跑通以下主链：
+FactoryGuard 智守 3.0 是面向 Windows 的 NVR、险情处置和安全态势平台。当前仓库已建立可运行的 4 天演示主链：
 
 ```text
 launcher
-  → root 登录
-  → 模拟设备/频道
-  → HLS 实时预览
-  → 模拟事件 → 险情
-  → MP4 证据
-  → 服务器运维状态
-  → Agent 安全态势摘要
-  → root 逐用户权限配置
+  -> root 登录
+  -> 4 路模拟 RTSP / 频道
+  -> HLS 实时预览
+  -> 模拟事件 -> 险情
+  -> MP4 证据
+  -> 运维状态
+  -> Agent 态势摘要
+  -> root 逐用户、逐项权限配置
 ```
 
-## 架构摘要
+## 架构边界
 
-- Python：全部应用层网络、前端网关、业务编排、Agent、LLM、Webhook、SMTP 和短信。
-- C++：4 个独立模块，负责重但边界清晰的 IO。
-  - `fg-device`：摄像头设备面协议和控制
-  - `fg-media`：RTSP/RTP、libav、录像、HLS、MP4 证据
-  - `fg-data`：唯一 SQLite 模块
-  - `fg-ops`：主机指标、模块健康和阈值判断
-- Python 与 C++ 使用独立 Windows Named Pipe，不使用网络端口承载模块 IPC。
-- C++ 模块之间不直接调用，跨模块流程由 Python 编排。
-- SQLite 只允许 `fg-data` 打开。
-- Agent 只读业务事实，只能写自身任务、置顶、优先级、运行状态和报告。
+- Python 负责浏览器 HTTP/WebSocket、HLS 代理、Webhook、SMTP、LLM 等全部应用层网络。
+- C++ 只有四个独立进程：`fg-device`、`fg-media`、`fg-data`、`fg-ops`。
+- Python 与 C++ 只通过独立 Windows Named Pipe 通信，控制帧为 4 字节小端长度前缀 + UTF-8 JSON，媒体字节使用独立二进制帧。
+- 只有 `fg-data` 打开 SQLite，并独占 `factoryguard.db` 与 `agent_scheduler.db`。
+- `fg-media` 直接链接固定版 FFmpeg n9.0 shared libav，不使用 FFmpeg CLI 作为产品媒体主链路。
+- Agent 只调用六个白名单只读工具；仅能写自身任务、置顶、优先级、运行状态和报告。
+- 系统只有一个应用 root；非 root 账号默认无权限，逐用户、逐项授权，无角色模板。
 
-## 仓库结构
+## 目录
 
 ```text
-docs/           设计文档、任务书、提示词和审核清单
-contracts/      IPC、HTTP API、错误码等冻结契约
-python/         Python Gateway、业务编排、Agent
-cpp/fg-device/  设备协议模块
-cpp/fg-media/   媒体、libav、HLS、证据模块
-cpp/fg-data/    唯一 SQLite 模块
-cpp/fg-ops/     运维观测模块
-web/            Vue 3 控制台
-simulators/     外部 Python 设备/媒体/事件模拟器
-config/         非敏感配置样例
-data/           运行时数据库目录，不提交 DB 文件
-logs/           运行日志目录
-reference/      2.0 旧资料，不提交 Git
-vendor/         外部依赖下载目录，不提交大包
+contracts/       冻结的 IPC、HTTP、错误码与权限目录
+cpp/fg-data/     唯一 SQLite 模块
+cpp/fg-device/   设备票据、模拟事件、设备健康
+cpp/fg-media/    RTSP、libav、HLS、录像缓存、MP4 证据
+cpp/fg-ops/      主机指标、模块健康、阈值快照
+python/          launcher、Gateway、Agent、网络适配
+web/             Vue 3 + TypeScript + Vite 控制台
+simulators/      外部 RTSP、事件与两小时稳定性脚本
+docs/            架构、团队任务、审核清单与测试说明
 ```
 
-## 开始开发
+## 环境
 
-1. 阅读根目录 [AGENTS.md](AGENTS.md)。
-2. 阅读 `docs/architecture/` 中的开发计划和数据设计。
-3. 检查 Python 依赖：
+- Windows 10/11 x64
+- Python 3.13：`C:\Users\13871\miniconda3\envs\factoryguard\python.exe`
+- CMake 3.30.5、Ninja 1.12.1、GCC 13.1.0、Qt 6.8.3
+- 固定 FFmpeg：`cpp/fg-media/ffmpeg/`
+- SQLite 3.54.1 amalgamation：`cpp/fg-data/third_party/sqlite/`
+- 前端：仓库内便携 Node 24。构建命令不使用系统 PATH。
+
+首次启动前设置本地口令。口令不得提交到 Git：
 
 ```powershell
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -c "import fastapi,uvicorn,pydantic,httpx,websockets,win32pipe; print('python-deps-ok')"
+$env:FG_ROOT_PASSWORD = '<选择强口令>'
+$env:FG_OPERATOR_PASSWORD = '<选择强口令>'
+$env:FG_SIMULATOR_TOKEN = '<本地随机测试令牌>'
 ```
 
-4. FFmpeg 已解压在 `cpp/fg-media/ffmpeg/`，SQLite 源码已放在 `cpp/fg-data/third_party/sqlite/`。
-5. 使用 `docs/prompts/00_CODEX总任务.md` 作为 Codex 开发入口。
-6. 四个审核人按照 `docs/reviews/` 下的清单审核 PR。
+若未设置 root/operator 口令，`fg-data` 首次初始化会分别生成：
 
-## Git 分支
+```text
+data/bootstrap-root-password.txt
+data/bootstrap-operator-password.txt
+```
 
-- `master`：稳定演示版本。
-- `develop`：日常集成分支。
-- `feat/<scope>`、`fix/<scope>`、`docs/<scope>`：短分支。
-- 禁止直接向 `master` 推送。
-- D4 从 `develop` 创建 `release/4day-demo`，验收后合入 `master`。
+这两个文件已被 `.gitignore` 排除；读取后应尽快改密并删除。
 
-## 重要约束
+## 构建
 
-- 不提交 FFmpeg 压缩包、解压目录、数据库、录像、证据、日志或任何密钥。
-- 不提交 `reference/` 和 `vendor/downloads/` 内容。
-- 所有 LLM/Webhook/SMTP 密钥由 `fg-data` 加密保存，Python 只能单次临时取用。
-- 所有权限由唯一应用 root 逐用户、逐条授权，不建立角色模板。
-- 四天目标是可运行主链，不包含真实摄像头全兼容认证和正式 NSIS 安装包。
+```powershell
+$env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Ninja;' + $env:PATH
+$cmake='C:\Qt\Tools\CMake_64\bin\cmake.exe'
+
+& $cmake -S cpp/fg-data   -B build/fg-data   -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+& $cmake -S cpp/fg-ops    -B build/fg-ops    -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+& $cmake -S cpp/fg-device -B build/fg-device -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+& $cmake -S cpp/fg-media  -B build/fg-media  -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DFFMPEG_ROOT=C:/Users/13871/Desktop/FG3.0/cpp/fg-media/ffmpeg
+
+foreach ($m in 'fg-data','fg-ops','fg-device','fg-media') {
+  & $cmake --build "build/$m"
+  & 'C:\Qt\Tools\CMake_64\bin\ctest.exe' --test-dir "build/$m" --output-on-failure
+}
+```
+
+前端构建：
+
+```powershell
+$nodeDir='C:\Users\13871\Desktop\FG3.0\.tools\node\node-v24.22.3-win-x64'
+$env:PATH="$nodeDir;$env:PATH"
+Push-Location web
+& "$nodeDir\npm.cmd" ci
+& "$nodeDir\npm.cmd" run build
+Pop-Location
+```
+
+## 启动
+
+推荐演示入口：
+
+```powershell
+pwsh -File scripts/start_demo.ps1
+```
+
+脚本在缺少口令时交互式读取，不会把口令写入文件；随后启动 4 路模拟源和 launcher。模拟源依赖位于 `.tools/mediamtx/`，仅用于外部测试，不属于产品依赖。
+
+```powershell
+# 终端 1：4 路 RTSP 模拟源
+& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' simulators/rtsp_source.py --channels 4 --duration 8100
+
+# 终端 2：launcher + Python Gateway + Agent + 4 个 C++ 模块
+& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' python/launcher.py
+```
+
+打开 `http://127.0.0.1:8000/`。前端生产资源由 FastAPI 托管，不依赖 Vite dev server。
+
+## 测试
+
+全量非实时验证：
+
+```powershell
+pwsh -File scripts/verify.ps1
+```
+
+分项命令：
+
+```powershell
+$env:FG_ROOT_PASSWORD='<本地口令>'
+$env:FG_OPERATOR_PASSWORD='<本地口令>'
+$env:FG_SIMULATOR_TOKEN='<本地测试令牌>'
+
+# 单元测试
+& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m pytest python/tests -q
+
+# 运行中主链测试
+$env:FG_RUN_LIVE='1'
+& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m pytest python/tests -q
+
+# 两小时稳定性，输出 logs/stability-*.jsonl 与报告 JSON
+& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' simulators/stability_test.py --hours 2 --interval 30
+```
+
+## 已验证主链
+
+- root 登录与 `/api/me`。
+- 未登录返回 401；无权限访问返回 403。
+- 4 路频道列表与 HLS 预览。
+- 模拟事件 → 险情 → SQLite Outbox → MP4 证据 → 下载。
+- SHA-256 与证据文件大小返回。
+- Agent 自动巡检、只读上下文令牌、报告与风险发现。
+- 运维 CPU/内存/磁盘/模块健康。
+- root 逐用户权限授权、撤销和场所范围。
+- 证据查看与导出权限分离。
+- `fg-data` 两个数据库的 `integrity_check` 和在线备份。
+
+详细结果见 `docs/testing/验收报告.md`，已知风险见 `docs/testing/已知问题.md`。
+
+## 许可
+
+项目自有源码使用根目录 MIT 许可。`fg-media` 直接链接并随二进制分发 GPL shared FFmpeg 时，相关分发部分按 GPL/version3 合规；第三方清单见 `THIRD_PARTY_NOTICES.md`。

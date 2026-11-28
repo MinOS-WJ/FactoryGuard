@@ -21,9 +21,14 @@ web/dist/
 web/.vite/
 web/.env.local
 
+# Local portable toolchain (Node/MediaMTX), never committed
+/.tools/
+
 # Runtime data
 data/*.db
 data/*.db-*
+data/backups/
+data/bootstrap-*.txt
 logs/*
 !logs/README.md
 !logs/.gitkeep
