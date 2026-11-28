@@ -9,7 +9,9 @@ Status: frozen for the four-day mainchain.
 - `fg-media`: `\\.\pipe\factoryguard-media`
 - `fg-data`: `\\.\pipe\factoryguard-data`
 - `fg-ops`: `\\.\pipe\factoryguard-ops`
+- Python Agent chat control: `\\.\pipe\factoryguard-agent`
 - Control frame: 4-byte little-endian unsigned length, then UTF-8 JSON. Maximum JSON frame is 1 MiB.
+- The Python Gateway to independent Python Agent chat channel uses the same local frame contract; it never exposes business write tools.
 - A method that returns media bytes writes the normal JSON response first, whose result contains `binaryLength`, then writes a second 4-byte length and the raw bytes. Media bytes never appear in JSON.
 
 ## Request
@@ -72,4 +74,3 @@ Status: `STARTING`, `READY`, `DEGRADED`, `FAILED`, `STOPPING`.
 ## Media ticket
 
 `media_stream_ticket` is DPAPI-protected opaque data issued by `fg-device`. It binds channel, source, action, nonce and expiry. Python forwards it but cannot inspect it. `evidence_ticket` is issued by `fg-data` and binds evidence id, relative object key, action and expiry. Only `fg-media` decrypts either ticket.
-

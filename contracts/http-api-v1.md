@@ -23,6 +23,7 @@ All routes are served by Python. Authentication uses an HttpOnly session cookie.
 | GET | `/api/permissions` | root |
 | GET/PUT | `/api/users/{id}/permissions` | root |
 | PUT | `/api/users/{id}/scopes` | root |
+| POST | `/api/agent/query` | agent.view; read-only conversational query with scoped facts |
 | GET | `/api/agent/situation` | agent.view |
 | GET | `/api/agent/reports` | agent.report.view |
 | GET | `/api/agent/reports/{id}` | agent.report.view |
@@ -56,5 +57,3 @@ All routes are served by Python. Authentication uses an HttpOnly session cookie.
 ```
 
 Errors use the codes in `error-codes.md`. A 403 response never includes object details.
-
-

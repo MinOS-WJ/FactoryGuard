@@ -124,6 +124,7 @@ class PipeClient:
         return await anyio.to_thread.run_sync(lambda: self.call(method, params, meta=meta))
 
 
+agent = PipeClient("agent", pipe_name=r"\\.\pipe\factoryguard-agent", timeout_ms=60_000)
 data = PipeClient("data", timeout_ms=15_000)
 device = PipeClient("device")
 media = PipeClient("media", timeout_ms=90_000)

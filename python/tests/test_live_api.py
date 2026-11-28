@@ -29,6 +29,13 @@ def test_mainchain_live() -> None:
         _, csrf = _login(client, "root", root_password)
         me = client.get("/api/me").json()
         assert me["user"]["isRoot"] is True
+        settings_page = client.get("/settings")
+        assert settings_page.status_code == 200
+        chat = client.post("/api/agent/query", headers={"X-CSRF-Token": csrf},
+                           json={"message": "当前安全态势如何？", "history": []})
+        assert chat.status_code == 200, chat.text
+        assert chat.json()["text"]
+        assert "citations" in chat.json()
         channels = client.get("/api/channels").json()["channels"]
         assert len(channels) >= 4
         channel = channels[0]
@@ -139,4 +146,3 @@ def test_mainchain_live() -> None:
             data.call("agent.tool_query", {"tool": "incident.list"})
         client.put(f"/api/users/{operator['id']}/permissions", headers={"X-CSRF-Token": csrf}, json={"permissionKeys": []})
         client.put(f"/api/users/{operator['id']}/scopes", headers={"X-CSRF-Token": csrf}, json={"siteIds": []})
-

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.ipc.client import IpcError, data, device, media, ops
+from app.ipc.client import agent as agent_client
 from app.network.security import LlmError, call_llm, verify_hmac
 from app.services.manager import manager
 
@@ -223,6 +224,11 @@ class PermissionBody(BaseModel):
 class ScopeBody(BaseModel):
     siteIds: list[str] = Field(default_factory=list)
 
+
+class AgentQueryBody(BaseModel):
+    message: str
+    siteId: str = ""
+    history: list[dict[str, Any]] = Field(default_factory=list)
 
 class ProviderBody(BaseModel):
     providerMode: str = "responses"
@@ -487,6 +493,35 @@ async def set_user_scopes(user_id: str, body: ScopeBody, request: Request,
     try:
         return (await data.acall("user.scope.set", {"requesterUserId": ctx["user"]["id"], "userId": user_id,
                                                      "siteIds": body.siteIds})).result
+    except IpcError as exc:
+        raise _http_error(exc) from exc
+
+@app.post("/api/agent/query")
+async def agent_query(body: AgentQueryBody, request: Request, ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+    _check_csrf(request)
+    await _require(ctx, "agent.view")
+    site_id = body.siteId or (ctx.get("siteIds") or [""])[0]
+    if not site_id or site_id not in ctx.get("siteIds", []):
+        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": "site scope denied"})
+    message = body.message.strip()
+    if not message or len(message) > 4000:
+        raise HTTPException(status_code=400, detail={"code": "BAD_REQUEST", "message": "message must be 1-4000 characters"})
+    history = []
+    for item in body.history[-10:]:
+        role = str(item.get("role", ""))
+        content = str(item.get("content", ""))[:2000]
+        if role in {"user", "assistant"} and content:
+            history.append({"role": role, "content": content})
+    allow = {
+        "incident": _has_permission(ctx, "incident.view"),
+        "evidence": _has_permission(ctx, "evidence.view"),
+        "device": _has_permission(ctx, "device.view") or _has_permission(ctx, "media.preview.view"),
+        "media": _has_permission(ctx, "media.preview.view") or _has_permission(ctx, "media.playback.view"),
+        "ops": _has_permission(ctx, "ops.server.view"),
+    }
+    try:
+        return (await agent_client.acall("agent.query", {"message": message, "siteId": site_id,
+                                                         "history": history, "allow": allow})).result
     except IpcError as exc:
         raise _http_error(exc) from exc
 
@@ -766,20 +801,3 @@ async def _outbox_loop() -> None:
                 with contextlib.suppress(Exception):
                     await data.acall("outbox.complete", {"id": claimed["id"], "status": "FAILED", "error": type(exc).__name__})
         await asyncio.sleep(1)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

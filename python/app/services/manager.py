@@ -103,10 +103,13 @@ class ModuleManager:
         self.started = False
         atexit.register(self.stop_all)
 
-    def _spawn(self, argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Popen[Any]:
-        proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                creationflags=CREATE_NO_WINDOW)
+    def _spawn(self, argv: list[str], cwd: Path, env: dict[str, str], name: str) -> subprocess.Popen[Any]:
+        log_dir = settings.repo_root / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with (log_dir / f"{name}.out.log").open("ab") as stdout, (log_dir / f"{name}.err.log").open("ab") as stderr:
+            proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
+                                    stdout=stdout, stderr=stderr,
+                                    creationflags=CREATE_NO_WINDOW)
         self.job.assign(proc)
         return proc
 
@@ -123,7 +126,7 @@ class ModuleManager:
         if name == "data":
             argv.extend(["--data-dir", str(settings.data_dir)])
         runtime = self.modules[name]
-        runtime.process = self._spawn(argv, settings.repo_root, env)
+        runtime.process = self._spawn(argv, settings.repo_root, env, exe_name)
         deadline = time.monotonic() + 15
         last_error = ""
         while time.monotonic() < deadline:
@@ -147,7 +150,7 @@ class ModuleManager:
             env = os.environ.copy()
             env["PYTHONPATH"] = str(settings.repo_root / "python")
             env["FG_DATA_DIR"] = str(settings.data_dir)
-            self.agent_process = self._spawn([sys.executable, "-m", "app.agent.runner"], settings.repo_root / "python", env)
+            self.agent_process = self._spawn([sys.executable, "-m", "app.agent.runner"], settings.repo_root / "python", env, "agent")
             self.started = True
 
     def restart(self, name: str) -> dict[str, Any]:
@@ -223,5 +226,3 @@ class ModuleManager:
 
 
 manager = ModuleManager()
-
-
