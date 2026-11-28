@@ -98,7 +98,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
         </div>
       </article>
       <article class="panel">
-        <div class="panel-head"><div><span>运维脉搏</span><small>5 秒采样快照</small></div></div>
+        <div class="panel-head"><div><span>运行状态</span><small>5 秒刷新</small></div></div>
         <template v-if="ops">
           <div class="meter-row"><span>CPU</span><el-progress :percentage="Math.round(ops.host.cpuPercent)" :show-text="false" /><b>{{ ops.host.cpuPercent.toFixed(1) }}%</b></div>
           <div class="meter-row"><span>内存</span><el-progress :percentage="ops.host.memoryPercent" :show-text="false" /><b>{{ ops.host.memoryPercent }}%</b></div>

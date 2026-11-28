@@ -7,6 +7,10 @@ interface AuditItem { id: number; actorUserId: string; action: string; resourceT
 const items = ref<AuditItem[]>([])
 const loading = ref(true)
 
+function resultLabel(value: string) {
+  return value === 'SUCCESS' ? '成功' : value === 'FAILED' ? '失败' : value
+}
+
 async function load() {
   loading.value = true
   try {
@@ -31,7 +35,7 @@ onMounted(load)
         <el-table-column prop="action" label="动作" width="200" />
         <el-table-column prop="resourceType" label="资源" width="140" />
         <el-table-column prop="resourceId" label="资源 ID" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="result" label="结果" width="100"><template #default="{ row }"><el-tag size="small" :type="row.result === 'SUCCESS' ? 'success' : 'danger'">{{ row.result }}</el-tag></template></el-table-column>
+        <el-table-column prop="result" label="结果" width="100"><template #default="{ row }"><el-tag size="small" :type="row.result === 'SUCCESS' ? 'success' : 'danger'">{{ resultLabel(row.result) }}</el-tag></template></el-table-column>
       </el-table>
       <div v-if="!items.length" class="empty-state">暂无审计记录</div>
     </section>

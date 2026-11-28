@@ -190,8 +190,6 @@ code { font-family: "Cascadia Code", Consolas, monospace; }
 .healthy-state { min-height: 120px; display: grid; place-items: center; align-content: center; gap: 7px; color: var(--fg-primary); }
 .healthy-state b { font-size: 13px; }
 .healthy-state small { color: var(--fg-muted); font-size: 10px; }
-.boundary-list { margin: 0; padding-left: 18px; line-height: 1.9; color: #475467; font-size: 11px; }
-.boundary-list code { color: var(--fg-primary); }
 
 .users-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
 .user-list { padding: 10px; }

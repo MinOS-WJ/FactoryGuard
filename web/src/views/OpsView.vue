@@ -17,6 +17,20 @@ const diskPercent = computed(() => {
   return Math.round((1 - data.value.host.diskFreeBytes / total) * 100)
 })
 
+function moduleLabel(name: string) {
+  return ({ data: '数据服务', ops: '运维服务', device: '设备服务', media: '媒体服务', agent: '安全助手' } as Record<string, string>)[name] || name
+}
+
+function moduleStatusLabel(status: string) {
+  return ({ READY: '正常', DEGRADED: '降级', FAILED: '异常', UNAVAILABLE: '不可用' } as Record<string, string>)[status] || status
+}
+
+function moduleStatusType(status: string) {
+  if (status === 'READY') return 'success'
+  if (status === 'DEGRADED') return 'warning'
+  return 'danger'
+}
+
 async function load() {
   loading.value = true
   try {
@@ -67,7 +81,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
       <div class="panel-head"><div><span>模块健康</span><small>独立进程 · 独立重启</small></div></div>
       <div class="module-grid">
         <article v-for="module in data?.moduleDoctors" :key="module.name" class="module-card" :class="module.status">
-          <div class="module-head"><span class="module-dot" /><b>{{ module.name }}</b><el-tag size="small">{{ module.status }}</el-tag></div>
+          <div class="module-head"><span class="module-dot" /><b>{{ moduleLabel(module.name) }}</b><el-tag size="small" :type="moduleStatusType(module.status)">{{ moduleStatusLabel(module.status) }}</el-tag></div>
           <div class="module-meta"><span>PID</span><b>{{ module.pid || '-' }}</b></div>
           <div class="module-meta"><span>版本</span><b>{{ module.version || '-' }}</b></div>
           <el-button v-if="auth.isRoot" size="small" text :loading="restarting === module.name" @click="restart(module.name)">独立重启</el-button>
@@ -75,21 +89,10 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
       </div>
     </section>
 
-    <section class="split-grid">
-      <article class="panel">
-        <div class="panel-head"><div><span>告警摘要</span><small>当前活动告警</small></div></div>
-        <div v-if="data?.alerts.length" class="empty-state">存在待处理告警</div>
-        <div v-else class="healthy-state"><span class="pulse-dot" /><b>当前无活动告警</b><small>所有采样检查正常</small></div>
-      </article>
-      <article class="panel">
-        <div class="panel-head"><div><span>数据边界</span><small>架构约束</small></div></div>
-        <ul class="boundary-list">
-          <li>只有 <code>fg-data</code> 打开 SQLite</li>
-          <li>Python 只通过 Named Pipe 读取状态</li>
-          <li><code>fg-ops</code> 不持久化数据库</li>
-          <li>重启单模块不影响其他进程</li>
-        </ul>
-      </article>
+    <section class="panel">
+      <div class="panel-head"><div><span>告警状态</span><small>当前活动告警</small></div></div>
+      <div v-if="data?.alerts.length" class="empty-state">存在待处理告警</div>
+      <div v-else class="healthy-state"><span class="pulse-dot" /><b>当前无活动告警</b><small>所有采样检查正常</small></div>
     </section>
   </div>
 </template>

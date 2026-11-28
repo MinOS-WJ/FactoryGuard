@@ -17,6 +17,20 @@ const restarting = ref('')
 const backingUp = ref(false)
 const lastBackup = ref('')
 
+function moduleLabel(name: string) {
+  return ({ data: '数据服务', ops: '运维服务', device: '设备服务', media: '媒体服务', agent: '安全助手' } as Record<string, string>)[name] || name
+}
+
+function moduleStatusLabel(status: string) {
+  return ({ READY: '正常', DEGRADED: '降级', FAILED: '异常', UNAVAILABLE: '不可用' } as Record<string, string>)[status] || status
+}
+
+function moduleStatusType(status: string) {
+  if (status === 'READY') return 'success'
+  if (status === 'DEGRADED') return 'warning'
+  return 'danger'
+}
+
 async function load() {
   loading.value = true
   try {
@@ -98,7 +112,7 @@ onMounted(load)
 
     <section class="settings-grid">
       <article class="panel settings-provider">
-        <div class="panel-head"><div><span>Agent / LLM Provider</span><small>Responses 或 Chat Completions 兼容接口</small></div><el-icon class="settings-icon"><Connection /></el-icon></div>
+        <div class="panel-head"><div><span>AI 服务配置</span><small>用于 Agent 对话的模型服务</small></div><el-icon class="settings-icon"><Connection /></el-icon></div>
         <el-form label-position="top">
           <div class="settings-form-grid">
             <el-form-item label="接口模式"><el-select v-model="provider.providerMode"><el-option label="OpenAI Responses" value="responses" /><el-option label="Chat Completions" value="chat_completions" /></el-select></el-form-item>
@@ -106,7 +120,7 @@ onMounted(load)
             <el-form-item label="Base URL" class="span-2"><el-input v-model="provider.baseUrl" placeholder="https://api.example.com/v1" /></el-form-item>
             <el-form-item label="API Key" class="span-2"><el-input v-model="provider.apiKey" type="password" show-password :placeholder="provider.hasApiKey ? '密钥已保存，留空不修改' : '输入 API Key'" /></el-form-item>
             <el-form-item label="超时（秒）"><el-input-number v-model="provider.timeoutSeconds" :min="5" :max="300" /></el-form-item>
-            <el-form-item label="最大输出 Tokens"><el-input-number v-model="provider.maxOutputTokens" :min="128" :max="8192" :step="128" /></el-form-item>
+            <el-form-item label="最大输出长度"><el-input-number v-model="provider.maxOutputTokens" :min="128" :max="8192" :step="128" /></el-form-item>
           </div>
           <div class="settings-actions">
             <el-switch v-model="provider.enabled" active-text="启用 LLM 增强" />
@@ -130,7 +144,7 @@ onMounted(load)
       <div class="panel-head"><div><span>运行模块</span><small>每个 C++ 模块独立进程，可独立重启</small></div><el-icon class="settings-icon"><Cpu /></el-icon></div>
       <div class="settings-module-grid">
         <article v-for="module in health?.modules" :key="module.name" class="settings-module" :class="module.status">
-          <div><span class="module-dot" /><b>{{ module.name }}</b><el-tag size="small">{{ module.status }}</el-tag></div>
+          <div><span class="module-dot" /><b>{{ moduleLabel(module.name) }}</b><el-tag size="small" :type="moduleStatusType(module.status)">{{ moduleStatusLabel(module.status) }}</el-tag></div>
           <small>PID {{ module.pid || '-' }} · {{ module.version || 'managed' }}</small>
           <el-button v-if="['data','ops','device','media'].includes(module.name)" size="small" text :loading="restarting === module.name" @click="restartModule(module.name)">独立重启</el-button>
         </article>

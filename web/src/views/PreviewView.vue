@@ -14,6 +14,10 @@ const starting = ref(false)
 
 const online = computed(() => channels.value.filter((item) => item.status === 'ONLINE').length)
 
+function channelStatusLabel(value: string) {
+  return ({ ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' } as Record<string, string>)[value] || value
+}
+
 async function loadChannels() {
   loading.value = true
   try {
@@ -47,7 +51,7 @@ onMounted(loadChannels)
 <template>
   <div v-loading="loading" class="page-stack">
     <section class="section-toolbar">
-      <p>浏览器只接收 Python 代理的 HLS 字节，不接触 RTSP 地址或设备凭据。</p>
+      <p>选择频道查看实时画面，当前使用 HLS 低延迟预览。</p>
       <div class="status-pill"><span class="pulse-dot" /> {{ online }}/{{ channels.length }} 路在线</div>
     </section>
 
@@ -55,7 +59,7 @@ onMounted(loadChannels)
       <article class="panel preview-main">
         <div class="panel-head">
           <div><span>{{ selected?.name || '选择频道' }}</span><small>{{ selected?.siteName }} · {{ selected?.deviceName }}</small></div>
-          <el-tag v-if="selected" :type="selected.status === 'ONLINE' ? 'success' : 'info'">{{ selected.status }}</el-tag>
+          <el-tag v-if="selected" :type="selected.status === 'ONLINE' ? 'success' : 'info'">{{ channelStatusLabel(selected.status) }}</el-tag>
         </div>
         <HlsPlayer v-if="playlist" :src="playlist" />
         <div v-else class="video-placeholder">
