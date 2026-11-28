@@ -133,6 +133,21 @@ code { font-family: "Cascadia Code", Consolas, monospace; }
 .status-text.OPEN, .status-text.REOPENED { color: var(--fg-danger); }
 .status-text.PROCESSING { color: var(--fg-primary); }
 .status-text.CLOSED { color: #98a2b3; }
+.device-name-cell { display: flex; align-items: center; gap: 9px; }
+.device-name-cell .el-icon { color: var(--fg-primary); font-size: 18px; }
+.device-name-cell b, .device-name-cell small { display: block; }
+.device-name-cell b { font-size: 12px; }
+.device-name-cell small, .block-muted { color: var(--fg-muted); font-size: 10px; margin-top: 3px; }
+.device-channel-list { padding: 6px 22px 8px 54px; display: grid; gap: 7px; }
+.device-channel-row { display: grid; grid-template-columns: 8px minmax(180px, 1fr) auto 120px; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 7px; background: var(--fg-surface-soft); }
+.device-channel-row b, .device-channel-row small { display: block; }
+.device-channel-row b { font-size: 11px; }
+.device-channel-row small { color: var(--fg-muted); font-size: 9px; margin-top: 2px; }
+.channel-dot { width: 7px; height: 7px; border-radius: 50%; background: #98a2b3; }
+.channel-dot.ONLINE { background: #12b76a; }
+.channel-dot.DEGRADED { background: var(--fg-warning); }
+.channel-source { color: var(--fg-muted); font-size: 10px; text-align: right; }
+.discovery-summary { display: flex; justify-content: space-between; padding: 0 0 12px; color: var(--fg-muted); font-size: 11px; }
 
 .preview-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
 .preview-main { padding: 12px; }

@@ -23,6 +23,51 @@ export interface Channel {
   siteId: string
   siteName: string
   deviceName: string
+  sourceRef?: string
+}
+
+export interface ManagedChannel {
+  id: string
+  code: string
+  name: string
+  status: string
+  sourceRef?: string
+}
+
+export interface ManagedDevice {
+  id: string
+  name: string
+  protocol: string
+  healthStatus: string
+  externalId: string
+  manufacturer: string
+  model: string
+  address: string
+  port: number
+  areaId: string
+  areaName: string
+  siteId: string
+  siteName: string
+  createdAt: string
+  updatedAt: string
+  channels: ManagedChannel[]
+  channelCount: number
+  onlineChannelCount: number
+}
+
+export interface DiscoveredDevice {
+  externalId: string
+  name: string
+  protocol: string
+  manufacturer: string
+  model: string
+  address: string
+  port: number
+  sourceRef: string
+  channelName?: string
+  channelCode?: string
+  managed: boolean
+  managedDeviceId?: string
 }
 
 export interface Evidence {
