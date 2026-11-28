@@ -1,13 +1,8 @@
-# External Simulators
+# Simulators
 
-测试专用外部模拟器，不属于产品安装包。
+外部测试工具，不属于产品安装包。
 
-计划：
+- `rtsp_source.py`：启动 MediaMTX，并通过 FFmpeg 发布 4 路 RTSP 测试画面。
+- `stability_test.py`：创建 4 路 HLS、触发一次事件切片、每 30 秒记录健康/媒体/进程指标，输出 `logs/stability-*`。
 
-- `rtsp_source.py`
-- `gb28181_sim.py`
-- `onvif_sim.py`
-- `event_control_sim.py`
-- 4 路并发启动脚本
-
-模拟器可以用 Python 控制测试视频生成和协议信令，但产品媒体主路径必须由 `fg-media` 直接链接 libav。
+MediaMTX 是独立便携可执行程序，不是 Python 库。FFmpeg CLI 只用于测试源，产品媒体路径由 `fg-media` 直接链接 libav。
