@@ -1,0 +1,55 @@
+# Permission Catalog v1
+
+The code-owned catalog is seeded into `fg-data`. Root implicitly owns all permissions. Non-root users start with no permissions. There are no roles or permission templates.
+
+| Module | Permission key | Management label | Root only |
+| --- | --- | --- | --- |
+| media | media.preview.view | no | no |
+| media | media.playback.view | no | no |
+| media | media.download | no | no |
+| media | media.snapshot | no | no |
+| evidence | evidence.view | no | no |
+| evidence | evidence.export | no | no |
+| evidence | evidence.delete | yes | no |
+| device | device.view | no | no |
+| device | device.manage | yes | no |
+| device | device.control | yes | no |
+| device | channel.manage | yes | no |
+| device | recording_policy.manage | yes | no |
+| site | site.manage | yes | no |
+| incident | incident.view | no | no |
+| incident | incident.report | no | no |
+| incident | incident.assign | yes | no |
+| incident | incident.handle | no | no |
+| incident | incident.review | yes | no |
+| incident | incident.close | yes | no |
+| incident | incident.reopen | yes | no |
+| incident | incident.false_positive | yes | no |
+| shift | shift.view | no | no |
+| shift | shift.manage | yes | no |
+| rule | event_rule.manage | yes | no |
+| agent | agent.view | no | no |
+| agent | agent.report.view | no | no |
+| agent | agent.finding.view | no | no |
+| agent | agent.schedule.manage | yes | no |
+| agent | agent.provider.manage | yes | no |
+| ops | ops.server.view | no | no |
+| ops | ops.server.detail | no | no |
+| ops | ops.media.view | no | no |
+| ops | ops.alert.view | no | no |
+| ops | ops.alert.ack | no | no |
+| ops | ops.alert.manage | yes | no |
+| ops | ops.export | no | no |
+| audit | audit.view | no | no |
+| audit | audit.export | yes | no |
+| system | system.user.manage | yes | yes |
+| system | system.permission.manage | yes | yes |
+| system | deployment.config.manage | yes | yes |
+| system | backup.restore | yes | yes |
+
+Dependency rules enforced by Python and C++:
+
+- `ops.server.detail` and `ops.media.view` require `ops.server.view` as the entry permission.
+- Evidence download requires `evidence.view` and `evidence.export` plus site scope.
+- Media preview uses `media.preview.view` plus site scope; `ops.server.view` never grants media access.
+- Only root can grant/revoke permissions or set user site scopes.
