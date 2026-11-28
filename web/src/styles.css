@@ -219,14 +219,15 @@ code { font-family: "Cascadia Code", Consolas, monospace; }
 .permission-name { font-size: 11px; }
 .permission-group small { color: var(--fg-subtle); font-size: 8px; }
 
-.agent-chat-page { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; min-height: calc(100vh - 122px); }
-.agent-chat-shell { min-height: 680px; background: var(--fg-surface); border: 1px solid var(--fg-border); border-radius: var(--fg-radius); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.agent-workspace { width: 100%; max-width: 1120px; margin: 0 auto; min-height: calc(100vh - 122px); display: grid; }
+.agent-chat-shell { min-height: calc(100vh - 122px); background: var(--fg-surface); border: 1px solid var(--fg-border); border-radius: var(--fg-radius); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
 .chat-header { padding: 17px 20px; display: flex; align-items: center; gap: 14px; background: var(--fg-surface); border-bottom: 1px solid var(--fg-border); }
 .chat-title { flex: 1; }
 .chat-title h2 { margin: 0 0 4px; font-size: 17px; }
 .chat-title p { margin: 0; color: var(--fg-muted); font-size: 10px; line-height: 1.5; }
 .chat-header-actions { display: flex; align-items: center; gap: 7px; }
-.chat-messages { overflow-y: auto; padding: 20px 22px 14px; background: #fafbfc; max-height: calc(100vh - 330px); }
+.chat-scope { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: 10px; }
+.chat-messages { overflow-y: auto; padding: 20px 22px 14px; background: #fafbfc; max-height: calc(100vh - 300px); }
 .chat-message { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 18px; }
 .chat-message.user { flex-direction: row-reverse; }
 .message-avatar { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--fg-primary); color: #fff; font-weight: 700; font-size: 10px; flex: 0 0 auto; }
@@ -250,23 +251,6 @@ code { font-family: "Cascadia Code", Consolas, monospace; }
 .quick-prompts button:hover { border-color: #9fcac6; color: var(--fg-primary); background: var(--fg-primary-soft); }
 .composer-box { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
 .chat-composer > small { display: block; margin-top: 6px; color: var(--fg-subtle); font-size: 9px; }
-.agent-context-rail { display: grid; align-content: start; gap: 12px; }
-.context-card { padding: 16px; }
-.context-label { color: var(--fg-muted); font-size: 10px; font-weight: 600; }
-.agent-status-card { border-left: 3px solid var(--fg-primary); }
-.agent-status-card.high { border-left-color: var(--fg-danger); }
-.agent-status-card.medium { border-left-color: var(--fg-warning); }
-.agent-status-card h3 { font-size: 23px; margin: 8px 0; }
-.agent-status-card p { color: var(--fg-muted); font-size: 10px; line-height: 1.65; }
-.context-meta { display: flex; justify-content: space-between; border-top: 1px solid #eef0f3; padding: 8px 0; font-size: 10px; color: var(--fg-muted); }
-.context-meta b { color: #344054; }
-.compact-finding { display: flex; gap: 7px; align-items: flex-start; border-top: 1px solid #eef0f3; padding: 9px 0; }
-.compact-finding:first-of-type { border-top: 0; }
-.compact-finding .el-icon { color: var(--fg-danger); margin-top: 2px; }
-.compact-finding b, .compact-finding small { display: block; }
-.compact-finding b { font-size: 10px; }
-.compact-finding small { color: var(--fg-muted); font-size: 9px; line-height: 1.45; margin-top: 3px; }
-
 .markdown-body { min-width: 0; }
 .markdown-body > :first-child { margin-top: 0; }
 .markdown-body > :last-child { margin-bottom: 0; }
@@ -328,7 +312,6 @@ code { font-family: "Cascadia Code", Consolas, monospace; }
 .forbidden-page p { color: var(--fg-muted); margin: 0 0 20px; font-size: 12px; }
 
 @media (max-width: 1400px) {
-  .agent-chat-page { grid-template-columns: minmax(0, 1fr) 260px; }
   .settings-page .settings-grid { grid-template-columns: 1fr .7fr; }
 }
 @media (max-width: 1220px) {
@@ -336,8 +319,6 @@ code { font-family: "Cascadia Code", Consolas, monospace; }
   .split-grid { grid-template-columns: 1fr; }
   .preview-layout { grid-template-columns: 1fr; }
   .channel-rail { grid-template-columns: repeat(2, 1fr); }
-  .agent-chat-page { grid-template-columns: 1fr; }
-  .agent-context-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-page .settings-grid { grid-template-columns: 1fr; }
   .users-layout { grid-template-columns: 240px minmax(0, 1fr); }
 }

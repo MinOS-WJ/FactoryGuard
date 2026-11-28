@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Delete, Promotion, Refresh, WarningFilled } from '@element-plus/icons-vue'
+import { Delete, Promotion } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import type { AgentReport } from '../api/types'
@@ -28,8 +28,6 @@ interface QueryResponse {
 
 const auth = useAuthStore()
 const situation = ref<AgentReport | null>(null)
-const reports = ref<AgentReport[]>([])
-const findings = ref<Array<Record<string, unknown>>>([])
 const messages = ref<ChatMessage[]>([])
 const input = ref('')
 const loading = ref(true)
@@ -70,12 +68,6 @@ async function loadContext() {
   try {
     const situationData = await api<AgentReport | { report: null }>('/api/agent/situation')
     situation.value = 'id' in situationData ? situationData : null
-    if (auth.can('agent.report.view')) {
-      reports.value = (await api<{ reports: AgentReport[] }>('/api/agent/reports')).reports
-    }
-    if (auth.can('agent.finding.view')) {
-      findings.value = (await api<{ findings: Array<Record<string, unknown>> }>('/api/agent/findings')).findings
-    }
   } catch (error) {
     ElMessage.error(errorMessage(error))
   } finally {
@@ -141,7 +133,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
 </script>
 
 <template>
-  <div class="agent-chat-page" v-loading="loading">
+  <div class="agent-workspace" v-loading="loading">
     <section class="agent-chat-shell">
       <header class="chat-header">
         <div class="chat-title">
@@ -149,7 +141,8 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
           <p>基于授权事实进行只读分析，提供来源引用，不执行处置</p>
         </div>
         <div class="chat-header-actions">
-          <el-tag effect="dark" :type="situation?.riskLevel === 'high' ? 'danger' : situation?.riskLevel === 'medium' ? 'warning' : 'success'">{{ riskText }}</el-tag>
+          <span class="chat-scope">{{ situation?.siteId || auth.siteIds[0] || '授权场所' }}</span>
+          <el-tag effect="plain" :type="situation?.riskLevel === 'high' ? 'danger' : situation?.riskLevel === 'medium' ? 'warning' : 'success'">{{ riskText }}</el-tag>
           <el-button circle :icon="Delete" title="清空对话" @click="clearChat" />
         </div>
       </header>
@@ -181,22 +174,6 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
       </footer>
     </section>
 
-    <aside class="agent-context-rail">
-      <article class="panel context-card agent-status-card" :class="situation?.riskLevel || 'low'">
-        <span class="context-label">当前态势</span>
-        <h3>{{ riskText }}</h3>
-        <p>{{ situation?.summary?.split('\n')[1] || '等待首份态势摘要' }}</p>
-        <div class="context-meta"><span>场所</span><b>{{ situation?.siteId || auth.siteIds[0] || '-' }}</b></div>
-        <div class="context-meta"><span>报告</span><b>{{ reports.length }}</b></div>
-      </article>
-      <article class="panel context-card">
-        <div class="panel-head"><div><span>风险发现</span><small>最近记录</small></div><el-button text :icon="Refresh" @click="loadContext" /></div>
-        <div v-for="finding in findings.slice(0, 5)" :key="String(finding.id)" class="compact-finding">
-          <el-icon><WarningFilled /></el-icon><div><b>{{ String(finding.title) }}</b><small>{{ String(finding.detail) }}</small></div>
-        </div>
-        <div v-if="!findings.length" class="empty-state compact">暂无风险发现</div>
-      </article>
 
-    </aside>
   </div>
 </template>

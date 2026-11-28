@@ -21,6 +21,17 @@ const moduleReady = computed(() => {
   const modules = Object.values(ops.value?.moduleDoctors || {})
   return modules.filter((item) => ['READY', 'DEGRADED'].includes(item.status)).length
 })
+const situationHeadline = computed(() => {
+  if (highIncidents.value.length) return `存在 ${highIncidents.value.length} 项高危或紧急险情`
+  if (openIncidents.value.length) return `有 ${openIncidents.value.length} 项险情待处理`
+  if (!situation.value) return '安全态势持续观察中'
+  return '当前没有未关闭险情'
+})
+const situationDetail = computed(() => {
+  const lines = situation.value?.summary?.split('\n') || []
+  return lines.filter((line) => line && !line.startsWith('数据时间') && !line.startsWith('覆盖场所')).slice(0, 3).join(' · ')
+    || '登录后已接入授权场所。险情、频道与模块状态将在这里实时汇总。'
+})
 
 async function load() {
   loading.value = true
@@ -56,8 +67,8 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
     <section class="overview-banner" :class="situation?.riskLevel || 'low'">
       <div class="overview-main">
         <span class="overview-label">当前安全态势</span>
-        <h2>{{ situation ? '安全态势摘要已更新' : '安全态势持续观察中' }}</h2>
-        <p>{{ situation?.summary?.split('\n').slice(0, 3).join(' · ') || '登录后已接入授权场所。险情、频道与模块状态将在这里实时汇总。' }}</p>
+        <h2>{{ situationHeadline }}</h2>
+        <p>{{ situationDetail }}</p>
         <div class="overview-actions">
           <el-button v-if="auth.can('incident.view')" type="primary" @click="router.push('/incidents')">查看险情</el-button>
           <el-button v-if="auth.can('media.preview.view')" plain @click="router.push('/preview')">实时预览</el-button>
