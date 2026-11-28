@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
+import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import quote
 
 ROOT = Path(os.environ.get("FG_REPO_ROOT", Path(__file__).resolve().parents[1])).resolve()
 
@@ -49,6 +53,57 @@ def publisher_command(index: int, duration: int, video: Path | None) -> list[str
     ]
 
 
+def _onvif_match(index: int, source_channel: int | None = None) -> bytes:
+    source_ref = quote(f"simulator:ch{source_channel or index}", safe="")
+    name = quote(f"东门网络摄像机 {index:02d}", safe="")
+    xaddr = f"http://127.0.0.1:{8080 + index}/onvif/device_service"
+    endpoint = f"urn:uuid:factoryguard-sim-{index:02d}"
+    scopes = " ".join([
+        "onvif://www.onvif.org/type/video_encoder",
+        f"onvif://www.onvif.org/name/{name}",
+        "onvif://www.onvif.org/manufacturer/FactoryGuard",
+        "onvif://www.onvif.org/model/FG-SIM-720P",
+        f"onvif://www.onvif.org/FactoryGuard/source/{source_ref}",
+    ])
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
+<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl">
+<e:Header><w:AppSequence InstanceId="1" MessageNumber="{index}"/></e:Header>
+<e:Body><d:ProbeMatches><d:ProbeMatch><w:EndpointReference><w:Address>{endpoint}</w:Address></w:EndpointReference><d:Types>dn:NetworkVideoTransmitter</d:Types><d:Scopes>{scopes}</d:Scopes><d:XAddrs>{xaddr}</d:XAddrs><d:MetadataVersion>1</d:MetadataVersion></d:ProbeMatch></d:ProbeMatches></e:Body>
+</e:Envelope>'''.encode("utf-8")
+
+
+def start_onvif_discovery(channels: int) -> None:
+    def serve() -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            try:
+                membership = struct.pack("=4s4s", socket.inet_aton("239.255.255.250"), socket.inet_aton("0.0.0.0"))
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+            except OSError:
+                pass
+            sock.bind(("0.0.0.0", 3702))
+        except OSError as exc:
+            print(f"ONVIF discovery simulator unavailable: {exc}", file=sys.stderr, flush=True)
+            sock.close()
+            return
+        print("ONVIF discovery simulator listening on UDP 3702", flush=True)
+        while True:
+            try:
+                payload, sender = sock.recvfrom(65535)
+            except OSError:
+                return
+            if b"Probe" not in payload:
+                continue
+            for index in [*range(1, max(1, min(channels, 4)) + 1), 5, 6]:
+                try:
+                    sock.sendto(_onvif_match(index, {5: 1, 6: 2}.get(index)), sender)
+                except OSError:
+                    return
+
+    threading.Thread(target=serve, name="factoryguard-onvif-discovery", daemon=True).start()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="FactoryGuard external RTSP simulator using MediaMTX")
     parser.add_argument("--channels", type=int, default=4)
@@ -65,6 +120,7 @@ def main() -> int:
     else:
         print("using synthetic test sources", flush=True)
     LOG_DIR.mkdir(exist_ok=True)
+    start_onvif_discovery(args.channels)
     server_log = open(LOG_DIR / "mediamtx.log", "wb")
     server = subprocess.Popen([str(MEDIAMTX)], cwd=str(MEDIAMTX.parent), stdout=subprocess.DEVNULL, stderr=server_log)
     publishers: list[tuple[int, subprocess.Popen[bytes], BinaryIO]] = []

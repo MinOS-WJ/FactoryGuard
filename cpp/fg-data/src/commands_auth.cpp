@@ -124,7 +124,8 @@ QJsonObject DataStore::methodUsers(const QString& method,const QJsonObject& p,Pr
 }
 
 QJsonObject DataStore::methodTopology(const QString& method,const QJsonObject& p,ProjectError& e){
-    const QString requester=p.value("requesterUserId").toString(); if(requester.isEmpty()){err(e,"UNAUTHORIZED","requester is required");return {};}
+    const QString requester=p.value("requesterUserId").toString();
+    if(requester.isEmpty()){err(e,"UNAUTHORIZED","requester is required");return {};}
     if(method=="topology.sites"){
         sqlite3_stmt* s=nullptr;QString q=isRoot(requester)?"SELECT id,name,status FROM site WHERE status='ACTIVE' ORDER BY name":
             "SELECT s.id,s.name,s.status FROM site s JOIN user_site_scope us ON us.site_id=s.id WHERE us.user_id=? ORDER BY s.name";
@@ -132,15 +133,105 @@ QJsonObject DataStore::methodTopology(const QString& method,const QJsonObject& p
         QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW)out.append(QJsonObject{{"id",text(s,0)},{"name",text(s,1)},{"status",text(s,2)}});sqlite3_finalize(s);
         return QJsonObject{{"sites",out}};
     }
+    if(method=="topology.devices"){
+        if(!authorize(requester,"device.view","",e))return {};
+        QString q="SELECT d.id,d.name,d.protocol,d.health_status,d.external_id,d.manufacturer,d.model,d.address,d.port,"
+                  "a.id,a.name,s.id,s.name,d.created_at,d.updated_at FROM device d "
+                  "JOIN area a ON a.id=d.area_id JOIN site s ON s.id=a.site_id";
+        if(!isRoot(requester))q+=" JOIN user_site_scope us ON us.site_id=s.id AND us.user_id=? ";
+        q+=" ORDER BY s.name,a.name,d.name";
+        sqlite3_stmt* s=nullptr;if(!prepare(db_,q,&s,nullptr)){err(e,"INTERNAL","device query failed");return {};}
+        if(!isRoot(requester))sqlite3_bind_text(s,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        QJsonArray devices;while(sqlite3_step(s)==SQLITE_ROW){
+            const QString deviceId=text(s,0);QJsonArray channels;int online=0;
+            sqlite3_stmt* cs=nullptr;
+            if(!prepare(db_,"SELECT c.id,c.channel_code,c.name,c.status,COALESCE((SELECT st.url_ref FROM stream st WHERE st.channel_id=c.id AND st.role='main' ORDER BY st.rowid LIMIT 1),'') FROM channel c WHERE c.device_id=? ORDER BY c.channel_code",&cs,nullptr)){sqlite3_finalize(s);err(e,"INTERNAL","channel query failed");return {};}
+            sqlite3_bind_text(cs,1,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            while(sqlite3_step(cs)==SQLITE_ROW){const QString status=text(cs,3);if(status=="ONLINE")++online;channels.append(QJsonObject{{"id",text(cs,0)},{"code",text(cs,1)},{"name",text(cs,2)},{"status",status},{"sourceRef",text(cs,4)}});}
+            sqlite3_finalize(cs);
+            devices.append(QJsonObject{{"id",deviceId},{"name",text(s,1)},{"protocol",text(s,2)},{"healthStatus",text(s,3)},
+                {"externalId",text(s,4)},{"manufacturer",text(s,5)},{"model",text(s,6)},{"address",text(s,7)},{"port",integer(s,8)},
+                {"areaId",text(s,9)},{"areaName",text(s,10)},{"siteId",text(s,11)},{"siteName",text(s,12)},
+                {"createdAt",text(s,13)},{"updatedAt",text(s,14)},{"channels",channels},{"channelCount",channels.size()},{"onlineChannelCount",online}});
+        }sqlite3_finalize(s);return QJsonObject{{"devices",devices}};
+    }
+    if(method=="topology.device.upsert"){
+        const QString siteId=p.value("siteId").toString(),externalId=p.value("externalId").toString().trimmed();
+        const QString name=p.value("name").toString().trimmed(),sourceRef=p.value("sourceRef").toString().trimmed();
+        if(siteId.isEmpty()||externalId.isEmpty()||name.isEmpty()||sourceRef.isEmpty()){err(e,"BAD_REQUEST","siteId, externalId, name and sourceRef are required");return {};}
+        if(externalId.size()>240||name.size()>120||sourceRef.size()>160){err(e,"BAD_REQUEST","device fields are too long");return {};}
+        if(!authorize(requester,"device.manage",siteId,e)||!authorize(requester,"channel.manage",siteId,e))return {};
+        const QString ts=now();QString areaId;sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"SELECT id FROM area WHERE site_id=? AND status='ACTIVE' ORDER BY created_at,id LIMIT 1",&s,nullptr)){err(e,"INTERNAL","area query failed");return {};}
+        sqlite3_bind_text(s,1,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(s)==SQLITE_ROW)areaId=text(s,0);sqlite3_finalize(s);
+        if(areaId.isEmpty()){
+            areaId=newId();if(!prepare(db_,"INSERT INTO area(id,site_id,parent_id,name,status,created_at) VALUES(?,?,NULL,?,'ACTIVE',?)",&s,nullptr)){err(e,"INTERNAL","area create failed");return {};}
+            sqlite3_bind_text(s,1,areaId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(s,3,"默认区域",-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);err(e,"INTERNAL","area create failed");return {};}sqlite3_finalize(s);
+        }
+        QString deviceId;if(!prepare(db_,"SELECT id FROM device WHERE external_id=?",&s,nullptr)){err(e,"INTERNAL","device lookup failed");return {};}
+        sqlite3_bind_text(s,1,externalId.toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(s)==SQLITE_ROW)deviceId=text(s,0);sqlite3_finalize(s);
+        if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){err(e,"INTERNAL","transaction failed");return {};}
+        const bool created=deviceId.isEmpty();if(created)deviceId=newId();
+        const QString protocol=p.value("protocol").toString("ONVIF"),health=p.value("healthStatus").toString("ONLINE");
+        const QString manufacturer=p.value("manufacturer").toString(),model=p.value("model").toString(),address=p.value("address").toString();
+        const int port=p.value("port").toInt(0);
+        const QString sql=created?
+            "INSERT INTO device(id,area_id,name,protocol,health_status,external_id,manufacturer,model,address,port,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)":
+            "UPDATE device SET area_id=?,name=?,protocol=?,health_status=?,external_id=?,manufacturer=?,model=?,address=?,port=?,updated_at=? WHERE id=?";
+        if(!prepare(db_,sql,&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","device write failed");return {};}
+        int i=1;
+        if(created){sqlite3_bind_text(s,i++,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,areaId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,name.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,protocol.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,externalId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,manufacturer.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,model.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,address.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_int(s,i++,port);sqlite3_bind_text(s,i++,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);}
+        else{sqlite3_bind_text(s,i++,areaId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,name.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,protocol.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,externalId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,manufacturer.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,model.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,address.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_int(s,i++,port);sqlite3_bind_text(s,i++,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);}
+        if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(db_,"ROLLBACK;",nullptr);err(e,"CONFLICT","device write failed");return {};}sqlite3_finalize(s);
+        QString channelId;if(!prepare(db_,"SELECT id FROM channel WHERE device_id=? ORDER BY created_at,id LIMIT 1",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","channel lookup failed");return {};}
+        sqlite3_bind_text(s,1,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(s)==SQLITE_ROW)channelId=text(s,0);sqlite3_finalize(s);
+        const bool channelCreated=channelId.isEmpty();if(channelCreated)channelId=newId();
+        const QString channelName=p.value("channelName").toString(name),channelCode=p.value("channelCode").toString("main");
+        if(!prepare(db_,channelCreated?"INSERT INTO channel(id,device_id,channel_code,name,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)":"UPDATE channel SET channel_code=?,name=?,status=?,updated_at=? WHERE id=?",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","channel write failed");return {};}
+        i=1;if(channelCreated){sqlite3_bind_text(s,i++,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,channelCode.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,channelName.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);}
+        else{sqlite3_bind_text(s,i++,channelCode.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,channelName.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,i++,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);}
+        if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(db_,"ROLLBACK;",nullptr);err(e,"CONFLICT","channel write failed");return {};}sqlite3_finalize(s);
+        if(!prepare(db_,"UPDATE stream SET url_ref=?,status='ACTIVE' WHERE channel_id=? AND role='main'",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","stream write failed");return {};}
+        sqlite3_bind_text(s,1,sourceRef.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_step(s);const int changed=sqlite3_changes(db_);sqlite3_finalize(s);
+        if(changed==0){if(!prepare(db_,"INSERT INTO stream(id,channel_id,role,url_ref,status) VALUES(?,?,'main',?,'ACTIVE')",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","stream write failed");return {};}sqlite3_bind_text(s,1,newId().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,sourceRef.toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","stream write failed");return {};}sqlite3_finalize(s);}
+        if(!prepare(db_,"INSERT OR IGNORE INTO recording_policy(id,channel_id,mode,retention_days,quota_bytes,version) VALUES(?,?,'hybrid',7,10737418240,1)",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","policy write failed");return {};}sqlite3_bind_text(s,1,newId().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
+        if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","commit failed");return {};}
+        audit(requester,"DEVICE_UPSERT","DEVICE",deviceId,"SUCCESS",externalId);
+        return QJsonObject{{"deviceId",deviceId},{"channelId",channelId},{"created",created}};
+    }
+    if(method=="topology.device.update"){
+        const QString deviceId=p.value("deviceId").toString(),name=p.value("name").toString().trimmed(),health=p.value("healthStatus").toString("ONLINE");
+        if(deviceId.isEmpty()||name.isEmpty()){err(e,"BAD_REQUEST","deviceId and name are required");return {};}
+        sqlite3_stmt* s=nullptr;QString siteId;if(!prepare(db_,"SELECT s.id FROM device d JOIN area a ON a.id=d.area_id JOIN site s ON s.id=a.site_id WHERE d.id=?",&s,nullptr)){err(e,"INTERNAL","device lookup failed");return {};}
+        sqlite3_bind_text(s,1,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(s)==SQLITE_ROW)siteId=text(s,0);sqlite3_finalize(s);
+        if(siteId.isEmpty()){err(e,"NOT_FOUND","device not found");return {};}
+        if(!authorize(requester,"device.manage",siteId,e))return {};
+        const QString ts=now();if(!prepare(db_,"UPDATE device SET name=?,health_status=?,updated_at=? WHERE id=?",&s,nullptr)){err(e,"INTERNAL","device update failed");return {};}
+        sqlite3_bind_text(s,1,name.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);err(e,"INTERNAL","device update failed");return {};}sqlite3_finalize(s);
+        const QString channelId=p.value("channelId").toString(),channelName=p.value("channelName").toString();
+        if(!channelId.isEmpty()&&!channelName.isEmpty()){
+            if(!prepare(db_,"UPDATE channel SET name=?,status=?,updated_at=? WHERE id=? AND device_id=?",&s,nullptr)){err(e,"INTERNAL","channel update failed");return {};}
+            sqlite3_bind_text(s,1,channelName.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);err(e,"INTERNAL","channel update failed");return {};}sqlite3_finalize(s);
+        }
+        audit(requester,"DEVICE_UPDATE","DEVICE",deviceId,"SUCCESS",name);
+        return QJsonObject{{"updated",true},{"deviceId",deviceId}};
+    }
     const QString channelId=p.value("channelId").toString();
-    QString q="SELECT c.id,c.name,c.channel_code,c.status,s.id,s.name,d.name FROM channel c JOIN device d ON d.id=c.device_id JOIN area a ON a.id=d.area_id JOIN site s ON s.id=a.site_id";
+    QString q="SELECT c.id,c.name,c.channel_code,c.status,s.id,s.name,d.name,"
+              "COALESCE((SELECT st.url_ref FROM stream st WHERE st.channel_id=c.id AND st.role='main' ORDER BY st.rowid LIMIT 1),'') "
+              "FROM channel c JOIN device d ON d.id=c.device_id JOIN area a ON a.id=d.area_id JOIN site s ON s.id=a.site_id";
     if(!isRoot(requester)) q+=" JOIN user_site_scope us ON us.site_id=s.id AND us.user_id=? ";
     if(!channelId.isEmpty()) q+=" WHERE c.id=? ";
     q+=" ORDER BY c.channel_code";
     sqlite3_stmt* s=nullptr;if(!prepare(db_,q,&s,nullptr)){err(e,"INTERNAL","channel query failed");return {};}
     int idx=1;if(!isRoot(requester))sqlite3_bind_text(s,idx++,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
     if(!channelId.isEmpty())sqlite3_bind_text(s,idx++,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
-    QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW)out.append(QJsonObject{{"id",text(s,0)},{"name",text(s,1)},{"code",text(s,2)},{"status",text(s,3)},{"siteId",text(s,4)},{"siteName",text(s,5)},{"deviceName",text(s,6)}});sqlite3_finalize(s);
+    QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW)out.append(QJsonObject{{"id",text(s,0)},{"name",text(s,1)},{"code",text(s,2)},{"status",text(s,3)},{"siteId",text(s,4)},{"siteName",text(s,5)},{"deviceName",text(s,6)},{"sourceRef",text(s,7)}});sqlite3_finalize(s);
     if(method=="topology.channel.get"){if(out.isEmpty()){err(e,"NOT_FOUND","channel not found");return {};}return out.first().toObject();}
     if(method=="topology.channels")return QJsonObject{{"channels",out}};
     err(e,"BAD_REQUEST","unknown topology method");return {};

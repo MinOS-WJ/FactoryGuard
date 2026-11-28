@@ -38,6 +38,11 @@ def test_mainchain_live() -> None:
         assert "citations" in chat.json()
         channels = client.get("/api/channels").json()["channels"]
         assert len(channels) >= 4
+        devices = client.get("/api/devices").json()["devices"]
+        assert devices and all("channels" in device for device in devices)
+        discovery = client.post("/api/devices/discover", headers={"X-CSRF-Token": csrf})
+        assert discovery.status_code == 200, discovery.text
+        assert discovery.json()["devices"]
         channel = channels[0]
         session = client.post(f"/api/channels/{channel['id']}/hls-session", headers={"X-CSRF-Token": csrf}).json()
         playlist = None

@@ -103,9 +103,12 @@ CREATE TABLE IF NOT EXISTS site (id TEXT PRIMARY KEY, name TEXT NOT NULL, status
 CREATE TABLE IF NOT EXISTS area (id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES site(id), parent_id TEXT,
   name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ACTIVE', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS device (id TEXT PRIMARY KEY, area_id TEXT NOT NULL REFERENCES area(id), name TEXT NOT NULL,
-  protocol TEXT NOT NULL, health_status TEXT NOT NULL DEFAULT 'ONLINE', created_at TEXT NOT NULL);
+  protocol TEXT NOT NULL, health_status TEXT NOT NULL DEFAULT 'ONLINE', external_id TEXT NOT NULL DEFAULT '',
+  manufacturer TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+  port INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS channel (id TEXT PRIMARY KEY, device_id TEXT NOT NULL REFERENCES device(id),
-  channel_code TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ONLINE', created_at TEXT NOT NULL);
+  channel_code TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ONLINE', created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS stream (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES channel(id),
   role TEXT NOT NULL, url_ref TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ACTIVE');
 CREATE TABLE IF NOT EXISTS recording_policy (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES channel(id),
@@ -176,6 +179,24 @@ CREATE TABLE IF NOT EXISTS integration_secret (
 CREATE INDEX IF NOT EXISTS ix_permission_module ON permission(module,permission_key);
 )SQL";
     if (!exec(db_, sql, error)) return false;
+    auto ensureColumn=[&](const QString& table,const QString& column,const QString& definition)->bool{
+        sqlite3_stmt* stmt=nullptr;
+        const QString pragma=QString("PRAGMA table_info(%1)").arg(table);
+        if(sqlite3_prepare_v2(db_,pragma.toUtf8().constData(),-1,&stmt,nullptr)!=SQLITE_OK)return false;
+        bool found=false;
+        while(sqlite3_step(stmt)==SQLITE_ROW){if(QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(stmt,1)))==column){found=true;break;}}
+        sqlite3_finalize(stmt);
+        if(found)return true;
+        return exec(db_,QString("ALTER TABLE %1 ADD COLUMN %2 %3").arg(table,column,definition),error);
+    };
+    if(!ensureColumn("device","external_id","TEXT NOT NULL DEFAULT ''") ||
+       !ensureColumn("device","manufacturer","TEXT NOT NULL DEFAULT ''") ||
+       !ensureColumn("device","model","TEXT NOT NULL DEFAULT ''") ||
+       !ensureColumn("device","address","TEXT NOT NULL DEFAULT ''") ||
+       !ensureColumn("device","port","INTEGER NOT NULL DEFAULT 0") ||
+       !ensureColumn("device","updated_at","TEXT NOT NULL DEFAULT ''") ||
+       !ensureColumn("channel","updated_at","TEXT NOT NULL DEFAULT ''")) return false;
+    if(!exec(db_,"CREATE UNIQUE INDEX IF NOT EXISTS ux_device_external_id ON device(external_id) WHERE external_id<>'';",error))return false;
     exec(db_, QString("INSERT INTO schema_version(version,applied_at) SELECT 1,'%1' WHERE NOT EXISTS(SELECT 1 FROM schema_version);").arg(now()), nullptr);
     return true;
 }
@@ -268,13 +289,13 @@ bool DataStore::seed(QString* error) {
       "INSERT OR IGNORE INTO device(id,area_id,name,protocol,health_status,created_at) VALUES"
       "('dev-ch1','area-east','东门通道 1','RTSP','ONLINE','%1'),('dev-ch2','area-east','东门通道 2','RTSP','ONLINE','%1'),"
       "('dev-ch3','area-east','东门通道 3','RTSP','ONLINE','%1'),('dev-ch4','area-east','东门通道 4','RTSP','ONLINE','%1');"
-      "INSERT OR IGNORE INTO channel(id,device_id,channel_code,name,status,created_at) VALUES"
+      "UPDATE device SET external_id=CASE id WHEN 'dev-ch1' THEN 'urn:uuid:factoryguard-sim-01' WHEN 'dev-ch2' THEN 'urn:uuid:factoryguard-sim-02' WHEN 'dev-ch3' THEN 'urn:uuid:factoryguard-sim-03' WHEN 'dev-ch4' THEN 'urn:uuid:factoryguard-sim-04' ELSE external_id END,manufacturer='FactoryGuard',model='FG-SIM-720P',address='127.0.0.1',port=8554,updated_at='%1' WHERE id IN ('dev-ch1','dev-ch2','dev-ch3','dev-ch4');" "INSERT OR IGNORE INTO channel(id,device_id,channel_code,name,status,created_at) VALUES"
       "('ch-1','dev-ch1','ch1','东门-01','ONLINE','%1'),('ch-2','dev-ch2','ch2','东门-02','ONLINE','%1'),"
       "('ch-3','dev-ch3','ch3','东门-03','ONLINE','%1'),('ch-4','dev-ch4','ch4','东门-04','ONLINE','%1');"
-      "INSERT OR IGNORE INTO stream(id,channel_id,role,url_ref,status) VALUES"
-      "('stream-ch1','ch-1','main','rtsp://127.0.0.1:8554/ch1','ACTIVE'),('stream-ch2','ch-2','main','rtsp://127.0.0.1:8555/ch2','ACTIVE'),"
-      "('stream-ch3','ch-3','main','rtsp://127.0.0.1:8556/ch3','ACTIVE'),('stream-ch4','ch-4','main','rtsp://127.0.0.1:8557/ch4','ACTIVE');"
-      "INSERT OR IGNORE INTO recording_policy(id,channel_id,mode,retention_days,quota_bytes,version) VALUES"
+      "UPDATE channel SET updated_at='%1' WHERE id IN ('ch-1','ch-2','ch-3','ch-4');" "INSERT OR IGNORE INTO stream(id,channel_id,role,url_ref,status) VALUES"
+      "('stream-ch1','ch-1','main','simulator:ch1','ACTIVE'),('stream-ch2','ch-2','main','simulator:ch2','ACTIVE'),"
+      "('stream-ch3','ch-3','main','simulator:ch3','ACTIVE'),('stream-ch4','ch-4','main','simulator:ch4','ACTIVE');"
+      "UPDATE stream SET url_ref=CASE channel_id WHEN 'ch-1' THEN 'simulator:ch1' WHEN 'ch-2' THEN 'simulator:ch2' WHEN 'ch-3' THEN 'simulator:ch3' WHEN 'ch-4' THEN 'simulator:ch4' ELSE url_ref END WHERE channel_id IN ('ch-1','ch-2','ch-3','ch-4');" "INSERT OR IGNORE INTO recording_policy(id,channel_id,mode,retention_days,quota_bytes,version) VALUES"
       "('policy-ch1','ch-1','hybrid',7,10737418240,1),('policy-ch2','ch-2','hybrid',7,10737418240,1),"
       "('policy-ch3','ch-3','hybrid',7,10737418240,1),('policy-ch4','ch-4','hybrid',7,10737418240,1);").arg(ts);
     if (!exec(db_,q,error)) return false;
@@ -336,7 +357,7 @@ QJsonObject DataStore::doctor() const {
     return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(GetCurrentProcessId())},
         {"status",db_&&agentDb_?"READY":"FAILED"},{"started_at",startedAt_},{"checks",checks},{"dependencies",QJsonArray()},
         {"last_error",lastError_.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(lastError_)},
-        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","incident.list","incident.create","evidence.lookup","agent.report_create","ops.ingest_batch"}},
+        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.report_create","ops.ingest_batch"}},
         {"metrics",QJsonObject{{"data_dir",dataDir_}}}};
 }
 
@@ -401,6 +422,3 @@ void DataStore::saveIdempotent(const QString& actor,const QString& endpoint,cons
     sqlite3_bind_text(s,3,key.toUtf8().constData(),-1,SQLITE_TRANSIENT); const QByteArray j=QJsonDocument(result).toJson(QJsonDocument::Compact);
     sqlite3_bind_text(s,4,j.constData(),j.size(),SQLITE_TRANSIENT);sqlite3_bind_text(s,5,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
 }
-
-
-

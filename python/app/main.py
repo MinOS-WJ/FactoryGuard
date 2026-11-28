@@ -121,7 +121,8 @@ async def _ensure_hls(channel_id: str, owner_user_id: str) -> str:
         for s in HLS_SESSIONS.values():
             if s["channelId"] == channel_id and s.get("status") == "RUNNING" and time.time() < s["expiresAt"]:
                 return s["mediaSessionId"]
-    ticket = (await device.acall("device.media_ticket", {"channelId": channel_id, "action": "preview"})).result
+    channel = (await data.acall("topology.channel.get", {"requesterUserId": ROOT_ACTOR, "channelId": channel_id})).result
+    ticket = (await device.acall("device.media_ticket", {"channelId": channel_id, "sourceRef": channel.get("sourceRef", ""), "action": "preview"})).result
     opened = (await media.acall("media.hls_open", {"ticket": ticket["ticket"], "channelId": channel_id})).result
     sid = opened["sessionId"]
     await _wait_for_hls(sid)
@@ -226,6 +227,32 @@ class ScopeBody(BaseModel):
     siteIds: list[str] = Field(default_factory=list)
 
 
+class DeviceCandidate(BaseModel):
+    externalId: str
+    name: str
+    protocol: str = "ONVIF"
+    manufacturer: str = ""
+    model: str = ""
+    address: str = ""
+    port: int = 0
+    sourceRef: str = ""
+    channelName: str = ""
+    channelCode: str = "main"
+    healthStatus: str = "ONLINE"
+
+
+class DeviceImportBody(BaseModel):
+    siteId: str
+    devices: list[DeviceCandidate] = Field(default_factory=list)
+
+
+class DeviceUpdateBody(BaseModel):
+    name: str
+    healthStatus: str = "ONLINE"
+    channelId: str = ""
+    channelName: str = ""
+
+
 class AgentQueryBody(BaseModel):
     message: str
     siteId: str = ""
@@ -298,6 +325,71 @@ async def channels(ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, An
         raise _http_error(exc) from exc
 
 
+@app.get("/api/devices")
+async def devices(ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+    await _require(ctx, "device.view")
+    try:
+        return (await data.acall("topology.devices", {"requesterUserId": ctx["user"]["id"]})).result
+    except IpcError as exc:
+        raise _http_error(exc) from exc
+
+
+@app.post("/api/devices/discover")
+async def discover_devices(request: Request, ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+    _check_csrf(request)
+    await _require(ctx, "device.manage")
+    try:
+        discovered = (await device.acall("device.discover")).result
+        managed = (await data.acall("topology.devices", {"requesterUserId": ctx["user"]["id"]})).result
+        managed_by_external = {
+            item.get("externalId"): item
+            for item in managed.get("devices", [])
+            if item.get("externalId")
+        }
+        for item in discovered.get("devices", []):
+            current = managed_by_external.get(item.get("externalId"))
+            item["managed"] = current is not None
+            item["managedDeviceId"] = current.get("id") if current else ""
+        return discovered
+    except IpcError as exc:
+        raise _http_error(exc) from exc
+
+
+@app.post("/api/devices/import")
+async def import_devices(body: DeviceImportBody, request: Request,
+                         ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+    _check_csrf(request)
+    await _require(ctx, "device.manage", body.siteId)
+    await _require(ctx, "channel.manage", body.siteId)
+    imported: list[dict[str, Any]] = []
+    try:
+        for item in body.devices:
+            if not item.sourceRef:
+                raise HTTPException(status_code=409, detail={"code": "CONFLICT", "message": "device has no media source"})
+            result = (await data.acall("topology.device.upsert", {
+                "requesterUserId": ctx["user"]["id"], "siteId": body.siteId,
+                **item.model_dump(),
+                "channelName": item.channelName or item.name,
+            })).result
+            imported.append(result)
+        return {"imported": imported, "count": len(imported)}
+    except IpcError as exc:
+        raise _http_error(exc) from exc
+
+
+@app.put("/api/devices/{device_id}")
+async def update_device(device_id: str, body: DeviceUpdateBody, request: Request,
+                        ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+    _check_csrf(request)
+    await _require(ctx, "device.manage")
+    try:
+        return (await data.acall("topology.device.update", {
+            "requesterUserId": ctx["user"]["id"], "deviceId": device_id, **body.model_dump(),
+        })).result
+    except IpcError as exc:
+        raise _http_error(exc) from exc
+
+
 @app.post("/api/channels/{channel_id}/hls-session")
 async def hls_session(channel_id: str, request: Request, ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
     _check_csrf(request)
@@ -306,7 +398,9 @@ async def hls_session(channel_id: str, request: Request, ctx: dict[str, Any] = D
     except IpcError as exc:
         raise _http_error(exc) from exc
     await _require(ctx, "media.preview.view", channel.get("siteId"))
-    ticket = (await device.acall("device.media_ticket", {"channelId": channel_id, "action": "preview"})).result
+    if channel.get("status") == "DISABLED":
+        raise HTTPException(status_code=409, detail={"code": "CONFLICT", "message": "channel is disabled"})
+    ticket = (await device.acall("device.media_ticket", {"channelId": channel_id, "sourceRef": channel.get("sourceRef", ""), "action": "preview"})).result
     opened = (await media.acall("media.hls_open", {"ticket": ticket["ticket"], "channelId": channel_id})).result
     sid = opened["sessionId"]
     await _wait_for_hls(sid)

@@ -11,6 +11,10 @@ All routes are served by Python. Authentication uses an HttpOnly session cookie.
 | GET | `/api/me` | authenticated |
 | GET | `/health` | public |
 | GET | `/api/channels` | media.preview.view + site scope |
+| GET | `/api/devices` | device.view + site scope |
+| POST | `/api/devices/discover` | device.manage |
+| POST | `/api/devices/import` | device.manage + channel.manage + site scope |
+| PUT | `/api/devices/{id}` | device.manage + site scope |
 | POST | `/api/channels/{id}/hls-session` | media.preview.view + site scope |
 | GET | `/api/hls/{sessionId}/index.m3u8` | bound HLS session |
 | GET | `/api/hls/{sessionId}/{segment}` | bound HLS session |
