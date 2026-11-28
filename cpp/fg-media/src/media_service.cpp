@@ -6,9 +6,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QUuid>
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <dpapi.h>
+#else
+#include <openssl/evp.h>
+#endif
 #include <algorithm>
 #include <QSet>
 #include <chrono>
@@ -20,8 +25,39 @@ extern "C" {
 }
 static QString avError(int err){char buf[256]{};av_strerror(err,buf,sizeof(buf));return QString::fromUtf8(buf);}
 static int interruptCallback(void* opaque){auto* stop=static_cast<std::atomic<bool>*>(opaque);return stop&&stop->load()?1:0;}
-static QByteArray unprotect(const QString& b64,QString* error=nullptr){const QByteArray cipher=QByteArray::fromBase64(b64.toLatin1());DATA_BLOB in{(DWORD)cipher.size(),(BYTE*)cipher.constData()},out{};if(!CryptUnprotectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)){if(error)*error=QString("ticket decrypt failed %1").arg(GetLastError());return {};}QByteArray r((char*)out.pbData,out.cbData);LocalFree(out.pbData);return r;}
-static void setStatus(QMutex& m,QString& target,const QString& value){QMutexLocker lock(&m);target=value;}
+#ifndef Q_OS_WIN
+static QByteArray ticketMasterKey(QString* error){
+    QString path=qEnvironmentVariable("FG_SECRET_KEY_FILE");
+    if(path.isEmpty()){
+        const QString dataDir=qEnvironmentVariable("FG_DATA_DIR");
+        path=(dataDir.isEmpty()?QDir::currentPath():dataDir)+"/.factoryguard.key";
+    }
+    QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()!=32){if(error)*error="ticket master key unavailable";return {};}
+    return file.readAll();
+}
+#endif
+
+static QByteArray unprotect(const QString& b64,QString* error=nullptr){
+    const QByteArray cipher=QByteArray::fromBase64(b64.toLatin1());
+#ifdef Q_OS_WIN
+    DATA_BLOB in{(DWORD)cipher.size(),(BYTE*)cipher.constData()},out{};
+    if(!CryptUnprotectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)){if(error)*error=QString("ticket decrypt failed %1").arg(GetLastError());return {};}
+    QByteArray result((char*)out.pbData,out.cbData);LocalFree(out.pbData);return result;
+#else
+    if(cipher.size()<32||!cipher.startsWith("FGA1")){if(error)*error="invalid ticket envelope";return {};}
+    const QByteArray key=ticketMasterKey(error);if(key.size()!=32)return {};
+    const QByteArray nonce=cipher.mid(4,12),tag=cipher.mid(16,16),payload=cipher.mid(32);
+    EVP_CIPHER_CTX* ctx=EVP_CIPHER_CTX_new();if(!ctx){if(error)*error="cipher init failed";return {};}
+    QByteArray plain(payload.size(),Qt::Uninitialized);int first=0,last=0;bool ok=EVP_DecryptInit_ex(ctx,EVP_aes_256_gcm(),nullptr,nullptr,nullptr)==1
+        &&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_IVLEN,nonce.size(),nullptr)==1
+        &&EVP_DecryptInit_ex(ctx,nullptr,nullptr,reinterpret_cast<const unsigned char*>(key.constData()),reinterpret_cast<const unsigned char*>(nonce.constData()))==1
+        &&EVP_DecryptUpdate(ctx,reinterpret_cast<unsigned char*>(plain.data()),&first,reinterpret_cast<const unsigned char*>(payload.constData()),payload.size())==1
+        &&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_TAG,tag.size(),const_cast<char*>(tag.constData()))==1
+        &&EVP_DecryptFinal_ex(ctx,reinterpret_cast<unsigned char*>(plain.data())+first,&last)==1;
+    EVP_CIPHER_CTX_free(ctx);if(!ok){if(error)*error="ticket authentication failed";return {};}
+    plain.resize(first+last);return plain;
+#endif
+}static void setStatus(QMutex& m,QString& target,const QString& value){QMutexLocker lock(&m);target=value;}
 MediaService::MediaService(QString dir):dataDir_(std::move(dir)),startedAt_(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)){QDir().mkpath(dataDir_+"/hls");QDir().mkpath(dataDir_+"/evidence");avformat_network_init();}
 MediaService::~MediaService(){QList<QSharedPointer<StreamSession>> ss;QList<QSharedPointer<ClipTask>> cs;{QMutexLocker lock(&mutex_);ss=sessions_.values();cs=clips_.values();}for(auto& s:ss)s->stop=true;for(auto& c:cs)c->stop=true;for(auto& s:ss)if(s->worker.joinable())s->worker.join();for(auto& c:cs)if(c->worker.joinable())c->worker.join();avformat_network_deinit();}
 bool MediaService::selftest(QString* error){if(avformat_version()==0){if(error)*error="libavformat unavailable";return false;}const QString probe=QDir::temp().filePath("fg-media-ticket-test");QFile f(probe);if(!f.open(QIODevice::WriteOnly)){if(error)*error="temp file unavailable";return false;}f.write("ok");f.close();f.remove();return true;}
@@ -75,7 +111,7 @@ void MediaService::runClip(QSharedPointer<ClipTask> c){
     c->objectKey=rel;c->result=QJsonObject{{"evidenceId",c->evidenceId},{"status","READY"},{"objectKey",rel},{"sha256",QString::fromLatin1(digest)},{"fileSize",(double)size},{"durationMs",(double)durationMs},{"coverageRatio",std::min(1.0,durationSec/(double)wanted)},{"actualStartedAt",occurred.addSecs(-c->preSeconds).toString(Qt::ISODateWithMs)},{"actualEndedAt",occurred.addSecs(c->postSeconds).toString(Qt::ISODateWithMs)}};c->status="READY";
 }
 
-QJsonObject MediaService::doctor(){QMutexLocker lock(&mutex_);int running=0,reconnecting=0;QJsonArray items;for(auto& s:sessions_.values()){if(s->status=="RUNNING")running++;if(s->status=="RECONNECTING")reconnecting++;items.append(QJsonObject{{"sessionId",s->id},{"channelId",s->channelId},{"status",s->status},{"reconnects",s->reconnectCount.load()},{"lastError",s->lastError}});}return QJsonObject{{"module","fg-media"},{"version","0.1.0"},{"pid",(double)GetCurrentProcessId()},{"status","READY"},{"started_at",startedAt_},{"checks",QJsonArray{QJsonObject{{"name","libav"},{"status","OK"},{"message",QString::fromLatin1(av_version_info())}},QJsonObject{{"name","storage"},{"status","OK"},{"message",""}}}},{"dependencies",QJsonArray()},{"last_error",QJsonValue(QJsonValue::Null)},{"capabilities",QJsonArray{"media.hls_open","media.hls_segment","media.clip_enqueue","media.evidence_open","recording.health","agent.tool_query"}},{"metrics",QJsonObject{{"activeSessions",sessions_.size()},{"runningSessions",running},{"reconnectingSessions",reconnecting},{"clipTasks",clips_.size()},{"ffmpegVersion",QString::fromLatin1(av_version_info())}}},{"sessions",items}};}
+QJsonObject MediaService::doctor(){QMutexLocker lock(&mutex_);int running=0,reconnecting=0;QJsonArray items;for(auto& s:sessions_.values()){if(s->status=="RUNNING")running++;if(s->status=="RECONNECTING")reconnecting++;items.append(QJsonObject{{"sessionId",s->id},{"channelId",s->channelId},{"status",s->status},{"reconnects",s->reconnectCount.load()},{"lastError",s->lastError}});}return QJsonObject{{"module","fg-media"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},{"status","READY"},{"started_at",startedAt_},{"checks",QJsonArray{QJsonObject{{"name","libav"},{"status","OK"},{"message",QString::fromLatin1(av_version_info())}},QJsonObject{{"name","storage"},{"status","OK"},{"message",""}}}},{"dependencies",QJsonArray()},{"last_error",QJsonValue(QJsonValue::Null)},{"capabilities",QJsonArray{"media.hls_open","media.hls_segment","media.clip_enqueue","media.evidence_open","recording.health","agent.tool_query"}},{"metrics",QJsonObject{{"activeSessions",sessions_.size()},{"runningSessions",running},{"reconnectingSessions",reconnecting},{"clipTasks",clips_.size()},{"ffmpegVersion",QString::fromLatin1(av_version_info())}}},{"sessions",items}};}
 
 QMutex g_sourceMutex;QMap<QString,QString> g_sources;
 struct MediaAgentContext { QString siteId; QSet<QString> tools; qint64 expiresAt=0; };

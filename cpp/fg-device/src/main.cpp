@@ -1,6 +1,7 @@
 #include "fg_device.h"
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12,9 +13,19 @@
 #include <QUdpSocket>
 #include <QXmlStreamReader>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QTimer>
+#include <cstdio>
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <dpapi.h>
-#include <cstdio>
+#else
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <unistd.h>
+#endif
 
 struct AgentContext { QString siteId; QSet<QString> tools; qint64 expiresAt=0; };
 static QMutex g_contextMutex;
@@ -25,12 +36,37 @@ static bool validContext(const QJsonObject& p,const QString& tool,QString* site=
     if(it==g_contexts.end()||it->expiresAt<QDateTime::currentSecsSinceEpoch()||!it->tools.contains(tool))return false;
     if(site)*site=it->siteId;return true;
 }
+#ifndef Q_OS_WIN
+static QByteArray ticketMasterKey(QString* error){
+    QString path=qEnvironmentVariable("FG_SECRET_KEY_FILE");
+    if(path.isEmpty()){
+        const QString dataDir=qEnvironmentVariable("FG_DATA_DIR");
+        path=(dataDir.isEmpty()?QDir::currentPath():dataDir)+"/.factoryguard.key";
+    }
+    QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()!=32){if(error)*error="ticket master key unavailable";return {};}
+    return file.readAll();
+}
+#endif
+
 static QByteArray protectTicket(const QByteArray& plain,QString* error=nullptr){
+#ifdef Q_OS_WIN
     DATA_BLOB in{(DWORD)plain.size(),(BYTE*)plain.constData()},out{};
     if(!CryptProtectData(&in,L"FactoryGuardDevice",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)){if(error)*error=QString("CryptProtectData %1").arg(GetLastError());return {};}
-    QByteArray r((char*)out.pbData,out.cbData);LocalFree(out.pbData);return r;
-}
-static QString sourceFor(const QString& channel){
+    QByteArray result((char*)out.pbData,out.cbData);LocalFree(out.pbData);return result;
+#else
+    const QByteArray key=ticketMasterKey(error);if(key.size()!=32)return {};
+    QByteArray nonce(12,Qt::Uninitialized);if(RAND_bytes(reinterpret_cast<unsigned char*>(nonce.data()),nonce.size())!=1){if(error)*error="nonce generation failed";return {};}
+    EVP_CIPHER_CTX* ctx=EVP_CIPHER_CTX_new();if(!ctx){if(error)*error="cipher init failed";return {};}
+    QByteArray cipher(plain.size()+16,Qt::Uninitialized);int first=0,last=0;bool ok=EVP_EncryptInit_ex(ctx,EVP_aes_256_gcm(),nullptr,nullptr,nullptr)==1
+        && EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_IVLEN,nonce.size(),nullptr)==1
+        && EVP_EncryptInit_ex(ctx,nullptr,nullptr,reinterpret_cast<const unsigned char*>(key.constData()),reinterpret_cast<const unsigned char*>(nonce.constData()))==1
+        && EVP_EncryptUpdate(ctx,reinterpret_cast<unsigned char*>(cipher.data()),&first,reinterpret_cast<const unsigned char*>(plain.constData()),plain.size())==1
+        && EVP_EncryptFinal_ex(ctx,reinterpret_cast<unsigned char*>(cipher.data())+first,&last)==1;
+    QByteArray tag(16,Qt::Uninitialized);ok=ok&&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,tag.size(),tag.data())==1;EVP_CIPHER_CTX_free(ctx);
+    if(!ok){if(error)*error="ticket encryption failed";return {};}
+    cipher.resize(first+last);return QByteArray("FGA1",4)+nonce+tag+cipher;
+#endif
+}static QString sourceFor(const QString& channel){
     if(channel=="ch-1")return "rtsp://127.0.0.1:8554/ch1";if(channel=="ch-2")return "rtsp://127.0.0.1:8554/ch2";
     if(channel=="ch-3")return "rtsp://127.0.0.1:8554/ch3";if(channel=="ch-4")return "rtsp://127.0.0.1:8554/ch4";return {};
 }
@@ -100,17 +136,13 @@ static QJsonArray discoverDevices(){
     return devices;
 }
 static QJsonObject doctor(){
-    return QJsonObject{{"module","fg-device"},{"version","0.1.0"},{"pid",(double)GetCurrentProcessId()},{"status","READY"},
+    return QJsonObject{{"module","fg-device"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},{"status","READY"},
         {"started_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"checks",QJsonArray{QJsonObject{{"name","ticket_crypto"},{"status","OK"},{"message",""}},QJsonObject{{"name","simulator_map"},{"status","OK"},{"message","4 channels"},{"name","onvif_discovery"},{"status","OK"},{"message","WS-Discovery"}}}},
         {"dependencies",QJsonArray()},{"last_error",QJsonValue(QJsonValue::Null)},
         {"capabilities",QJsonArray{"device.discover","device.media_ticket","event.candidate","device.health","agent.tool_query"}},
         {"metrics",QJsonObject{{"configuredChannels",4},{"activeSessions",0}}}};
 }
-static bool readExact(HANDLE h,char* d,DWORD n){DWORD t=0;while(t<n){DWORD g=0;if(!ReadFile(h,d+t,n-t,&g,nullptr)||!g)return false;t+=g;}return true;}
-static bool writeExact(HANDLE h,const char* d,DWORD n){DWORD t=0;while(t<n){DWORD w=0;if(!WriteFile(h,d+t,n-t,&w,nullptr)||!w)return false;t+=w;}return true;}
-static bool readFrame(HANDLE h,QByteArray& p){unsigned char b[4];if(!readExact(h,(char*)b,4))return false;quint32 n=b[0]|((quint32)b[1]<<8)|((quint32)b[2]<<16)|((quint32)b[3]<<24);if(!n||n>1048576)return false;p.resize(n);return readExact(h,p.data(),n);}
-static bool writeFrame(HANDLE h,const QByteArray& p){quint32 n=p.size();unsigned char b[4]={(unsigned char)(n&255),(unsigned char)((n>>8)&255),(unsigned char)((n>>16)&255),(unsigned char)((n>>24)&255)};return writeExact(h,(char*)b,4)&&writeExact(h,p.constData(),n);}
 static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject& error){
     if(method=="device.discover"){
         QElapsedTimer timer;timer.start();const QJsonArray devices=discoverDevices();
@@ -141,8 +173,96 @@ static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject
     }
     error=QJsonObject{{"code","BAD_REQUEST"},{"message","unknown method"},{"retryable",false}};return {};
 }
-int main(int argc,char** argv){
-    QCoreApplication app(argc,argv);if(app.arguments().contains("--selftest")){QString err;auto t=protectTicket("selftest",&err);return t.isEmpty()?1:0;}
-    HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\FactoryGuard.fg-device.singleton");if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS)return 2;fprintf(stderr,"fg-device ready\n");bool stop=false;
-    while(!stop){HANDLE pipe=CreateNamedPipeW(factoryguard::device::kPipeName,PIPE_ACCESS_DUPLEX,PIPE_TYPE_BYTE|PIPE_READMODE_BYTE|PIPE_WAIT|PIPE_REJECT_REMOTE_CLIENTS,1,1048576,1048576,5000,nullptr);if(pipe==INVALID_HANDLE_VALUE)break;if(!ConnectNamedPipe(pipe,nullptr)&&GetLastError()!=ERROR_PIPE_CONNECTED){CloseHandle(pipe);continue;}QByteArray frame;if(!readFrame(pipe,frame)){DisconnectNamedPipe(pipe);CloseHandle(pipe);continue;}QJsonDocument doc=QJsonDocument::fromJson(frame);QJsonValue id;QJsonObject result,error;if(!doc.isObject())error=QJsonObject{{"code","BAD_REQUEST"},{"message","invalid JSON"},{"retryable",false}};else{auto req=doc.object();id=req.value("id");const QString method=req.value("method").toString();if(method=="ping")result=QJsonObject{{"pong",true}};else if(method=="version.get")result=QJsonObject{{"module","fg-device"},{"version","0.1.0"}};else if(method=="doctor.get")result=doctor();else if(method=="shutdown"){result=QJsonObject{{"stopping",true}};stop=true;}else result=handle(method,req.value("params").toObject(),error);}QJsonObject response{{"jsonrpc","2.0"},{"id",id},{"result",error.isEmpty()?QJsonValue(result):QJsonValue(QJsonValue::Null)},{"error",error.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(error)}};writeFrame(pipe,QJsonDocument(response).toJson(QJsonDocument::Compact));FlushFileBuffers(pipe);DisconnectNamedPipe(pipe);CloseHandle(pipe);}if(mutex)CloseHandle(mutex);return 0;
+static QString localServerName(const QString& module) {
+#ifdef Q_OS_WIN
+    return "factoryguard-" + module;
+#else
+    QString directory = qEnvironmentVariable("FG_IPC_DIR");
+    if (directory.isEmpty()) {
+        const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+        directory = runtime.isEmpty() ? QDir::tempPath() + QString("/factoryguard-%1").arg(getuid()) : runtime + "/factoryguard";
+    }
+    QDir().mkpath(directory);
+    QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    return QDir(directory).filePath("factoryguard-" + module + ".sock");
+#endif
+}
+
+static QByteArray framed(const QByteArray& payload) {
+    const quint32 length = static_cast<quint32>(payload.size());
+    QByteArray out(4, Qt::Uninitialized);
+    for (int i = 0; i < 4; ++i) out[i] = static_cast<char>((length >> (8 * i)) & 0xff);
+    return out + payload;
+}
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    if (app.arguments().contains("--selftest")) {
+        QString error;
+        const QByteArray ticket = protectTicket("selftest", &error);
+        return ticket.isEmpty() ? 1 : 0;
+    }
+    const QString serverName = localServerName("device");
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    if (!server.listen(serverName)) {
+#ifndef Q_OS_WIN
+        QLocalServer::removeServer(serverName);
+        if (!server.listen(serverName)) return 2;
+#else
+        return 2;
+#endif
+    }
+#ifndef Q_OS_WIN
+    QFile::setPermissions(serverName, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
+    fprintf(stderr, "fg-device ready\n");
+
+    QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
+        while (QLocalSocket* socket = server.nextPendingConnection()) {
+            auto* buffer = new QByteArray;
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer] {
+                buffer->append(socket->readAll());
+                if (buffer->size() < 4) return;
+                const quint32 length = static_cast<quint32>(static_cast<unsigned char>((*buffer)[0]))
+                    | (static_cast<quint32>(static_cast<unsigned char>((*buffer)[1])) << 8)
+                    | (static_cast<quint32>(static_cast<unsigned char>((*buffer)[2])) << 16)
+                    | (static_cast<quint32>(static_cast<unsigned char>((*buffer)[3])) << 24);
+                if (length == 0 || length > 1024 * 1024 || buffer->size() < static_cast<int>(4 + length)) return;
+                const QJsonDocument doc = QJsonDocument::fromJson(buffer->mid(4, length));
+                buffer->clear();
+                QJsonValue id(QJsonValue::Null);
+                QJsonObject result, error;
+                bool stopping = false;
+                if (!doc.isObject()) {
+                    error = QJsonObject{{"code", "BAD_REQUEST"}, {"message", "invalid JSON"}, {"retryable", false}};
+                } else {
+                    const QJsonObject request = doc.object();
+                    id = request.value("id");
+                    const QString method = request.value("method").toString();
+                    if (method == "ping") result = QJsonObject{{"pong", true}};
+                    else if (method == "version.get") result = QJsonObject{{"module", "fg-device"}, {"version", "0.1.0"}};
+                    else if (method == "doctor.get") result = doctor();
+                    else if (method == "shutdown") { result = QJsonObject{{"stopping", true}}; stopping = true; }
+                    else result = handle(method, request.value("params").toObject(), error);
+                }
+                QJsonObject response{{"jsonrpc", "2.0"}, {"id", id}, {"result", error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
+                                     {"error", error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error)}};
+                socket->write(framed(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+                socket->flush();
+                socket->waitForBytesWritten(1000);
+                socket->disconnectFromServer();
+                if (stopping) QTimer::singleShot(0, &app, &QCoreApplication::quit);
+            });
+            QObject::connect(socket, &QLocalSocket::disconnected, socket, [socket, buffer] {
+                delete buffer;
+                socket->deleteLater();
+            });
+        }
+    });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&] {
+        server.close();
+        QLocalServer::removeServer(serverName);
+    });
+    return app.exec();
 }

@@ -6,9 +6,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QUuid>
 #include <cstdlib>
-#include <windows.h>
 
 static void setErr(ProjectError& e, const QString& code, const QString& message, bool retryable = false) {
     e.code = code; e.message = message; e.retryable = retryable;
@@ -54,6 +54,7 @@ QString DataStore::hashToken(const QString& token) const {
 }
 
 bool DataStore::open(QString* error) {
+    if (!fgEnsureSecretKey(error)) return false;
     QDir().mkpath(dataDir_);
     dbPath_ = QDir(dataDir_).filePath("factoryguard.db");
     agentDbPath_ = QDir(dataDir_).filePath("agent_scheduler.db");
@@ -354,7 +355,7 @@ QJsonObject DataStore::doctor() const {
     QJsonArray checks;
     checks.append(QJsonObject{{"name","sqlite"},{"status",db_?"OK":"FAILED"},{"message",db_?"":"database not open"}});
     checks.append(QJsonObject{{"name","agent_scheduler"},{"status",agentDb_?"OK":"FAILED"},{"message",agentDb_?"":"agent database not open"}});
-    return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(GetCurrentProcessId())},
+    return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},
         {"status",db_&&agentDb_?"READY":"FAILED"},{"started_at",startedAt_},{"checks",checks},{"dependencies",QJsonArray()},
         {"last_error",lastError_.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(lastError_)},
         {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.report_create","ops.ingest_batch"}},

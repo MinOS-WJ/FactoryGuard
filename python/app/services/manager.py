@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import atexit
-import ctypes
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -14,64 +14,72 @@ from typing import Any
 from app.config import settings
 from app.ipc.client import IpcError, data, device, media, ops
 
+IS_WINDOWS = sys.platform == "win32"
 CREATE_NO_WINDOW = 0x08000000
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JobObjectExtendedLimitInformation = 9
 
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
-kernel32.CreateJobObjectW.restype = ctypes.c_void_p
-kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
-kernel32.SetInformationJobObject.restype = ctypes.c_int
-kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-kernel32.AssignProcessToJobObject.restype = ctypes.c_int
-kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-kernel32.CloseHandle.restype = ctypes.c_int
+if IS_WINDOWS:
+    import ctypes
 
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.SetInformationJobObject.restype = ctypes.c_int
+    kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.AssignProcessToJobObject.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
 
-class IO_COUNTERS(ctypes.Structure):
-    _fields_ = [
-        ("ReadOperationCount", ctypes.c_ulonglong), ("WriteOperationCount", ctypes.c_ulonglong),
-        ("OtherOperationCount", ctypes.c_ulonglong), ("ReadTransferCount", ctypes.c_ulonglong),
-        ("WriteTransferCount", ctypes.c_ulonglong), ("OtherTransferCount", ctypes.c_ulonglong),
-    ]
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_ulonglong), ("WriteOperationCount", ctypes.c_ulonglong),
+            ("OtherOperationCount", ctypes.c_ulonglong), ("ReadTransferCount", ctypes.c_ulonglong),
+            ("WriteTransferCount", ctypes.c_ulonglong), ("OtherTransferCount", ctypes.c_ulonglong),
+        ]
 
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
+            ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32), ("SchedulingClass", ctypes.c_uint32),
+        ]
 
-class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-        ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
-        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
-        ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32), ("SchedulingClass", ctypes.c_uint32),
-    ]
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION), ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
 
+    class _WindowsProcessJob:
+        def __init__(self) -> None:
+            self.handle = kernel32.CreateJobObjectW(None, None)
+            if not self.handle:
+                raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
+            info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not kernel32.SetInformationJobObject(self.handle, JobObjectExtendedLimitInformation, ctypes.byref(info), ctypes.sizeof(info)):
+                raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
 
-class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION), ("IoInfo", IO_COUNTERS),
-        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
-    ]
+        def assign(self, process: subprocess.Popen[Any]) -> None:
+            if not kernel32.AssignProcessToJobObject(self.handle, ctypes.c_void_p(process._handle)):  # type: ignore[attr-defined]
+                raise OSError(ctypes.get_last_error(), f"AssignProcessToJobObject failed for pid {process.pid}")
 
+        def close(self) -> None:
+            if self.handle:
+                kernel32.CloseHandle(self.handle)
+                self.handle = None
 
-class WindowsJob:
-    def __init__(self) -> None:
-        self.handle = kernel32.CreateJobObjectW(None, None)
-        if not self.handle:
-            raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
-        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not kernel32.SetInformationJobObject(self.handle, JobObjectExtendedLimitInformation, ctypes.byref(info), ctypes.sizeof(info)):
-            raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
+else:
+    class _PosixProcessJob:
+        def assign(self, process: subprocess.Popen[Any]) -> None:
+            return
 
-    def assign(self, process: subprocess.Popen[Any]) -> None:
-        if not kernel32.AssignProcessToJobObject(self.handle, ctypes.c_void_p(process._handle)):  # type: ignore[attr-defined]
-            raise OSError(ctypes.get_last_error(), f"AssignProcessToJobObject failed for pid {process.pid}")
-
-    def close(self) -> None:
-        if self.handle:
-            kernel32.CloseHandle(self.handle)
-            self.handle = None
+        def close(self) -> None:
+            return
 
 
 @dataclass
@@ -83,6 +91,8 @@ class ModuleRuntime:
     action: str = ""
 
 
+ProcessJob = _WindowsProcessJob if IS_WINDOWS else _PosixProcessJob
+
 MODULE_SPECS: dict[str, tuple[str, list[str]]] = {
     "data": ("fg-data", []),
     "ops": ("fg-ops", []),
@@ -93,7 +103,7 @@ MODULE_SPECS: dict[str, tuple[str, list[str]]] = {
 
 class ModuleManager:
     def __init__(self) -> None:
-        self.job = WindowsJob()
+        self.job = ProcessJob()
         self.lock = threading.RLock()
         self.modules: dict[str, ModuleRuntime] = {
             "data": ModuleRuntime("data", data), "ops": ModuleRuntime("ops", ops),
@@ -106,20 +116,63 @@ class ModuleManager:
     def _spawn(self, argv: list[str], cwd: Path, env: dict[str, str], name: str) -> subprocess.Popen[Any]:
         log_dir = settings.repo_root / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
+        options: dict[str, Any] = {}
+        if IS_WINDOWS:
+            options["creationflags"] = CREATE_NO_WINDOW
+        else:
+            options["start_new_session"] = True
         with (log_dir / f"{name}.out.log").open("ab") as stdout, (log_dir / f"{name}.err.log").open("ab") as stderr:
             proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                                    stdout=stdout, stderr=stderr,
-                                    creationflags=CREATE_NO_WINDOW)
+                                    stdout=stdout, stderr=stderr, **options)
         self.job.assign(proc)
         return proc
 
+    @staticmethod
+    def _kill_process(proc: subprocess.Popen[Any]) -> None:
+        if proc.poll() is not None:
+            return
+        if IS_WINDOWS:
+            proc.kill()
+            return
+        try:
+            killpg = getattr(os, "killpg", None)
+            getpgid = getattr(os, "getpgid", None)
+            if killpg and getpgid:
+                killpg(getpgid(proc.pid), getattr(signal, "SIGKILL", signal.SIGTERM))
+        except ProcessLookupError:
+            return
+
+    def _terminate_process(self, proc: subprocess.Popen[Any], timeout: float = 4) -> None:
+        if proc.poll() is not None:
+            return
+        if IS_WINDOWS:
+            proc.terminate()
+        else:
+            try:
+                killpg = getattr(os, "killpg", None)
+                getpgid = getattr(os, "getpgid", None)
+                if killpg and getpgid:
+                    killpg(getpgid(proc.pid), getattr(signal, "SIGTERM", 15))
+            except ProcessLookupError:
+                return
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self._kill_process(proc)
+            proc.wait(timeout=3)
+
     def _start_cpp(self, name: str) -> None:
         exe_name, extra = MODULE_SPECS[name]
-        exe = settings.build_dir / exe_name / f"{exe_name}.exe"
+        binary_name = f"{exe_name}.exe" if IS_WINDOWS else exe_name
+        exe = settings.build_dir / exe_name / binary_name
         if not exe.exists():
-            raise RuntimeError(f"missing module executable: {exe}")
+            raise RuntimeError(f"module binary not found: {exe}")
         env = os.environ.copy()
-        env["PATH"] = r"C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;" + env.get("PATH", "")
+        env["FG_DATA_DIR"] = str(settings.data_dir)
+        env["FG_SECRET_KEY_FILE"] = str(settings.secret_key_file)
+        if settings.ipc_dir:
+            env["FG_IPC_DIR"] = str(settings.ipc_dir)
+        env["FG_ROOT_USERNAME"] = settings.root_username
         env["FG_ROOT_PASSWORD"] = settings.root_password
         env["FG_OPERATOR_PASSWORD"] = settings.operator_password
         argv = [str(exe), *extra]
@@ -136,7 +189,7 @@ class ModuleManager:
                 runtime.doctor = runtime.client.call("doctor.get").result
                 if runtime.doctor.get("status") in {"READY", "DEGRADED"}:
                     return
-            except Exception as exc:  # startup races are expected
+            except Exception as exc:
                 last_error = str(exc)
             time.sleep(0.15)
         raise RuntimeError(f"{name} did not become ready: {last_error}")
@@ -149,6 +202,9 @@ class ModuleManager:
                 self._start_cpp(name)
             env = os.environ.copy()
             env["FG_DATA_DIR"] = str(settings.data_dir)
+            env["FG_SECRET_KEY_FILE"] = str(settings.secret_key_file)
+            if settings.ipc_dir:
+                env["FG_IPC_DIR"] = str(settings.ipc_dir)
             if getattr(sys, "frozen", False):
                 agent_argv = [sys.executable, "--agent"]
                 agent_cwd = settings.repo_root
@@ -172,8 +228,7 @@ class ModuleManager:
                 try:
                     runtime.process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    runtime.process.kill()
-                    runtime.process.wait(timeout=3)
+                    self._terminate_process(runtime.process, timeout=3)
             self._start_cpp(name)
             return {"module": name, "status": "READY", "doctor": runtime.doctor}
 
@@ -217,16 +272,9 @@ class ModuleManager:
                         pass
             for runtime in self.modules.values():
                 if runtime.process and runtime.process.poll() is None:
-                    try:
-                        runtime.process.wait(timeout=4)
-                    except subprocess.TimeoutExpired:
-                        runtime.process.kill()
+                    self._terminate_process(runtime.process)
             if self.agent_process and self.agent_process.poll() is None:
-                self.agent_process.terminate()
-                try:
-                    self.agent_process.wait(timeout=4)
-                except subprocess.TimeoutExpired:
-                    self.agent_process.kill()
+                self._terminate_process(self.agent_process)
             self.started = False
             self.job.close()
 

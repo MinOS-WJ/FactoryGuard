@@ -5,7 +5,6 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QFile>
-#include <windows.h>
 
 QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,const QJsonObject&,ProjectError& e){
     try {
