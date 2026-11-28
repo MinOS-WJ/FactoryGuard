@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -612,6 +613,8 @@ async def test_provider(request: Request, ctx: dict[str, Any] = Depends(_current
         raise _http_error(exc) from exc
     except LlmError as exc:
         raise HTTPException(status_code=502, detail={"code": "UNAVAILABLE", "message": str(exc)}) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail={"code": "UNAVAILABLE", "message": f"provider request failed: {type(exc).__name__}"}) from exc
 
 @app.get("/api/ops/status")
 async def ops_status(ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:

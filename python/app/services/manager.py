@@ -148,9 +148,15 @@ class ModuleManager:
             for name in ("data", "ops", "device", "media"):
                 self._start_cpp(name)
             env = os.environ.copy()
-            env["PYTHONPATH"] = str(settings.repo_root / "python")
             env["FG_DATA_DIR"] = str(settings.data_dir)
-            self.agent_process = self._spawn([sys.executable, "-m", "app.agent.runner"], settings.repo_root / "python", env, "agent")
+            if getattr(sys, "frozen", False):
+                agent_argv = [sys.executable, "--agent"]
+                agent_cwd = settings.repo_root
+            else:
+                env["PYTHONPATH"] = str(settings.repo_root / "python")
+                agent_argv = [sys.executable, "-m", "app.agent.runner"]
+                agent_cwd = settings.repo_root / "python"
+            self.agent_process = self._spawn(agent_argv, agent_cwd, env, "agent")
             self.started = True
 
     def restart(self, name: str) -> dict[str, Any]:

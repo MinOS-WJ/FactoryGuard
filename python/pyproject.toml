@@ -14,6 +14,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "mypy==2.4.1",
+  "pyinstaller==6.22.3",
   "pytest==9.1.1",
   "pytest-asyncio==1.5.0",
   "ruff==0.17.6",
@@ -30,5 +31,3 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
-
-

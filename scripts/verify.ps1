@@ -11,9 +11,9 @@ Set-Location $root
 $env:PATH = "C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Ninja;$NodeRoot;$env:PATH"
 
 foreach ($module in @('fg-data', 'fg-ops', 'fg-device', 'fg-media')) {
-  & $CMake --build "build/$module"
+  & $CMake --build "cpp/$module/build"
   if ($LASTEXITCODE -ne 0) { throw "build failed: $module" }
-  & $CTest --test-dir "build/$module" --output-on-failure
+  & $CTest --test-dir "cpp/$module/build" --output-on-failure
   if ($LASTEXITCODE -ne 0) { throw "ctest failed: $module" }
 }
 

@@ -70,14 +70,14 @@ data/bootstrap-operator-password.txt
 $env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Ninja;' + $env:PATH
 $cmake='C:\Qt\Tools\CMake_64\bin\cmake.exe'
 
-& $cmake -S cpp/fg-data   -B build/fg-data   -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
-& $cmake -S cpp/fg-ops    -B build/fg-ops    -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
-& $cmake -S cpp/fg-device -B build/fg-device -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
-& $cmake -S cpp/fg-media  -B build/fg-media  -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DFFMPEG_ROOT=C:/Users/13871/Desktop/FG3.0/cpp/fg-media/ffmpeg
+& $cmake -S cpp/fg-data   -B cpp/fg-data/build   -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+& $cmake -S cpp/fg-ops    -B cpp/fg-ops/build    -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+& $cmake -S cpp/fg-device -B cpp/fg-device/build -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+& $cmake -S cpp/fg-media  -B cpp/fg-media/build  -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DFFMPEG_ROOT=C:/Users/13871/Desktop/FG3.0/cpp/fg-media/ffmpeg
 
 foreach ($m in 'fg-data','fg-ops','fg-device','fg-media') {
-  & $cmake --build "build/$m"
-  & 'C:\Qt\Tools\CMake_64\bin\ctest.exe' --test-dir "build/$m" --output-on-failure
+  & $cmake --build "cpp/$m/build"
+  & 'C:\Qt\Tools\CMake_64\bin\ctest.exe' --test-dir "cpp/$m/build" --output-on-failure
 }
 ```
 
@@ -91,6 +91,26 @@ Push-Location web
 & "$nodeDir\npm.cmd" run build
 Pop-Location
 ```
+
+## 独立 testbuild 测试包
+
+四个 C++ 模块均在各自目录下构建：`cpp/<module>/build`。根目录不再生成 `build/`。
+
+组装独立测试目录：
+
+```powershell
+pwsh -File scripts/build_test_bundle.ps1
+```
+
+产物位于 `C:\Users\13871\Desktop\FG3.0\testbuild`，包含 PyInstaller 单目录 Python 运行环境、四个 C++ 模块及 DLL、前端生产资源、MediaMTX、视频素材、配置和启动脚本。
+
+```powershell
+cd C:\Users\13871\Desktop\FG3.0\testbuild
+pwsh -File .\start.ps1
+pwsh -File .\stop.ps1
+```
+
+测试账号写入 `testbuild/data/test-credentials.txt`，不进入 Git。测试 LLM 非敏感配置在 `testbuild/config/test-provider.json`；API Key 通过系统设置保存到 `fg-data` 的 DPAPI 加密存储。
 
 ## 启动
 

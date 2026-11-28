@@ -1,3 +1,6 @@
+# Independent test bundle
+/testbuild/
+
 # Build outputs
 /build/
 /**/build/
