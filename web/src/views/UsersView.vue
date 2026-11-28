@@ -82,9 +82,9 @@ onMounted(load)
 
 <template>
   <div v-loading="loading" class="page-stack">
-    <section class="page-intro">
+    <section class="section-toolbar">
       <p>只有唯一应用 root 可以授权。没有角色、没有模板，每一项权限独立勾选。</p>
-      <div class="status-pill"><el-icon><Lock /></el-icon> ROOT ONLY</div>
+      <div class="status-pill"><el-icon><Lock /></el-icon>仅 root 可管理</div>
     </section>
 
     <section class="users-layout">
@@ -100,7 +100,7 @@ onMounted(load)
 
       <section class="permission-workspace panel" v-if="selected">
         <div class="permission-head">
-          <div><div class="eyebrow">ACCOUNT POLICY</div><h3>{{ selected.displayName }}</h3><p>{{ selected.isRoot ? 'root 隐式拥有全部权限，不可编辑。' : '默认无权限，按功能模块逐项勾选。' }}</p></div>
+          <div><h3>{{ selected.displayName }}</h3><p>{{ selected.isRoot ? 'root 隐式拥有全部权限，不可编辑。' : '默认无权限，按功能模块逐项勾选。' }}</p></div>
           <el-button v-if="!selected.isRoot" type="primary" :loading="saving" @click="save">保存授权</el-button>
         </div>
 

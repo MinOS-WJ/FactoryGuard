@@ -50,7 +50,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
 
 <template>
   <div v-loading="loading" class="page-stack">
-    <section class="page-intro">
+    <section class="section-toolbar">
       <p>主机指标与模块健康快照，每 5 秒刷新；服务器状态权限不参与媒体预览授权。</p>
       <el-button :icon="Refresh" @click="load">刷新快照</el-button>
     </section>

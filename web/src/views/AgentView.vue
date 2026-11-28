@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ChatDotRound, Delete, Promotion, Refresh, WarningFilled } from '@element-plus/icons-vue'
+import { Delete, Promotion, Refresh, WarningFilled } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import type { AgentReport } from '../api/types'
@@ -144,11 +144,9 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
   <div class="agent-chat-page" v-loading="loading">
     <section class="agent-chat-shell">
       <header class="chat-header">
-        <div class="agent-mark"><el-icon><ChatDotRound /></el-icon></div>
         <div class="chat-title">
-          <div class="eyebrow">FACTORYGUARD READ-ONLY AGENT</div>
-          <h2>FactoryGuard 安全助手</h2>
-          <p>只读事实 · 来源引用 · 不执行处置</p>
+          <h2>安全助手</h2>
+          <p>基于授权事实进行只读分析，提供来源引用，不执行处置</p>
         </div>
         <div class="chat-header-actions">
           <el-tag effect="dark" :type="situation?.riskLevel === 'high' ? 'danger' : situation?.riskLevel === 'medium' ? 'warning' : 'success'">{{ riskText }}</el-tag>
@@ -185,7 +183,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
 
     <aside class="agent-context-rail">
       <article class="panel context-card agent-status-card" :class="situation?.riskLevel || 'low'">
-        <div class="eyebrow">CURRENT POSTURE</div>
+        <span class="context-label">当前态势</span>
         <h3>{{ riskText }}</h3>
         <p>{{ situation?.summary?.split('\n')[1] || '等待首份态势摘要' }}</p>
         <div class="context-meta"><span>场所</span><b>{{ situation?.siteId || auth.siteIds[0] || '-' }}</b></div>
@@ -198,9 +196,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
         </div>
         <div v-if="!findings.length" class="empty-state compact">暂无风险发现</div>
       </article>
-      <article class="panel context-card privacy-note">
-        <b>权限边界</b><p>菜单显示不代表授权。每次问询仍按当前账号险情、证据、设备和运维权限裁剪事实。</p>
-      </article>
+
     </aside>
   </div>
 </template>

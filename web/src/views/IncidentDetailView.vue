@@ -78,7 +78,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
     <template v-if="incident">
       <section class="incident-hero">
         <div>
-          <div class="eyebrow">{{ incident.incidentNo }}</div>
+          <span class="record-id">{{ incident.incidentNo }}</span>
           <h2>{{ incident.title }}</h2>
           <p>{{ incident.siteName }} · {{ incident.channelName }} · {{ new Date(incident.occurredAt).toLocaleString() }}</p>
         </div>
@@ -130,5 +130,3 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
     </template>
   </div>
 </template>
-
-

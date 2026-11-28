@@ -91,9 +91,9 @@ onMounted(load)
 
 <template>
   <div v-loading="loading" class="page-stack settings-page">
-    <section class="page-intro">
+    <section class="section-toolbar">
       <p>仅唯一应用 root 可进入。账号权限仍在“用户权限”页面逐项配置。</p>
-      <div class="status-pill"><el-icon><Setting /></el-icon> ROOT ONLY</div>
+      <div class="status-pill"><el-icon><Setting /></el-icon>仅 root 可管理</div>
     </section>
 
     <section class="settings-grid">

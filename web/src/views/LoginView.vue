@@ -35,19 +35,13 @@ async function submit() {
           <div><strong>FactoryGuard</strong><span>智守 3.0</span></div>
         </div>
         <div class="story-copy">
-          <div class="eyebrow">UNIFIED SECURITY OPERATIONS</div>
-          <h1>把设备事实、险情责任与安全态势放在同一条主链上。</h1>
-          <p>实时预览、证据闭环、逐用户授权与只读 Agent 摘要，面向工厂值班场景统一交付。</p>
+          <h1>工厂安全运营，一处掌握。</h1>
+          <p>统一查看实时视频、险情处置、MP4 证据、模块状态与只读安全摘要。</p>
         </div>
-        <div class="story-metrics">
-          <div><b>4×</b><span>模拟频道</span></div>
-          <div><b>≤15s</b><span>HLS 目标延迟</span></div>
-          <div><b>≤60s</b><span>MP4 证据目标</span></div>
-        </div>
+        <div class="login-story-note">仅授权账号可访问，关键操作全程记录审计。</div>
       </section>
       <section class="login-panel">
         <div class="login-form">
-          <div class="eyebrow">SECURE CONSOLE</div>
           <h2>登录控制台</h2>
           <p class="muted">仅授权账号可访问。所有高风险操作均记录审计。</p>
           <el-form label-position="top" @submit.prevent="submit">

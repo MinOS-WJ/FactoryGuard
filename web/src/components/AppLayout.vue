@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, DataAnalysis, House, Lock, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
+import { DataAnalysis, House, Lock, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -80,12 +80,10 @@ onBeforeUnmount(() => {
     </aside>
     <section class="main-area">
       <header class="topbar">
-        <div>
-          <div class="eyebrow">FACTORY SAFETY OPERATIONS</div>
+        <div class="topbar-title">
           <h1>{{ navItems.find((item) => item.to !== '/' && route.path.startsWith(item.to))?.label || '安全总览' }}</h1>
         </div>
         <div class="top-actions">
-          <el-badge :value="0" :show-zero="false"><el-icon class="top-icon"><Bell /></el-icon></el-badge>
           <el-dropdown>
             <button class="user-chip">
               <span class="avatar">{{ auth.user?.displayName?.slice(0, 1) || 'R' }}</span>

@@ -53,19 +53,19 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
 <template>
   <div v-loading="loading" class="page-stack">
     <el-alert v-if="warning" :title="warning" type="warning" show-icon :closable="false" />
-    <section class="hero-card">
-      <div>
-        <div class="eyebrow">LIVE SECURITY POSTURE</div>
-        <h2>{{ situation ? '当前安全态势需要关注' : '安全态势持续观察中' }}</h2>
+    <section class="overview-banner" :class="situation?.riskLevel || 'low'">
+      <div class="overview-main">
+        <span class="overview-label">当前安全态势</span>
+        <h2>{{ situation ? '安全态势摘要已更新' : '安全态势持续观察中' }}</h2>
         <p>{{ situation?.summary?.split('\n').slice(0, 3).join(' · ') || '登录后已接入授权场所。险情、频道与模块状态将在这里实时汇总。' }}</p>
-        <div class="hero-actions">
+        <div class="overview-actions">
           <el-button v-if="auth.can('incident.view')" type="primary" @click="router.push('/incidents')">查看险情</el-button>
           <el-button v-if="auth.can('media.preview.view')" plain @click="router.push('/preview')">实时预览</el-button>
         </div>
       </div>
-      <div class="risk-orbit" :class="situation?.riskLevel || 'low'">
-        <span>RISK</span>
-        <b>{{ situation ? severityLabel(situation.riskLevel) : '观察' }}</b>
+      <div class="risk-summary">
+        <span>风险等级</span>
+        <strong>{{ situation ? severityLabel(situation.riskLevel) : '观察' }}</strong>
       </div>
     </section>
 
@@ -100,4 +100,3 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
     </section>
   </div>
 </template>
-

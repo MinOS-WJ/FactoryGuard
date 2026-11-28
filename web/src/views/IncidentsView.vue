@@ -44,18 +44,17 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
 
 <template>
   <div class="page-stack">
-    <section class="page-intro">
-      <p>从事件事实到责任闭环，动作与审计保持完整时间线。</p>
-      <div class="intro-stat"><b>{{ openCount }}</b><span>未关闭</span></div>
-    </section>
     <section class="toolbar-card">
-      <el-select v-model="status" placeholder="全部状态" clearable style="width: 160px" @change="load">
-        <el-option label="待受理" value="OPEN" /><el-option label="处置中" value="PROCESSING" /><el-option label="已关闭" value="CLOSED" />
-      </el-select>
-      <el-select v-model="severity" placeholder="全部等级" clearable style="width: 160px" @change="load">
-        <el-option label="高危" value="high" /><el-option label="紧急" value="critical" /><el-option label="关注" value="medium" />
-      </el-select>
-      <el-button :icon="Search" @click="load">刷新</el-button>
+      <div class="toolbar-heading"><b>险情列表</b><span>{{ openCount }} 个未关闭</span></div>
+      <div class="toolbar-actions">
+        <el-select v-model="status" placeholder="全部状态" clearable style="width: 150px" @change="load">
+          <el-option label="待受理" value="OPEN" /><el-option label="处置中" value="PROCESSING" /><el-option label="已关闭" value="CLOSED" />
+        </el-select>
+        <el-select v-model="severity" placeholder="全部等级" clearable style="width: 150px" @change="load">
+          <el-option label="高危" value="high" /><el-option label="紧急" value="critical" /><el-option label="关注" value="medium" />
+        </el-select>
+        <el-button :icon="Search" @click="load">刷新</el-button>
+      </div>
     </section>
     <section class="panel table-panel" v-loading="loading">
       <el-table :data="filtered" @row-click="(row: Incident) => router.push(`/incidents/${row.id}`)">

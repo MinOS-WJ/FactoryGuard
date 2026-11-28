@@ -22,7 +22,7 @@ onMounted(load)
 
 <template>
   <div class="page-stack">
-    <section class="page-intro">
+    <section class="section-toolbar">
       <p>登录、授权、险情动作与证据访问的只追加记录。</p><el-button @click="load">刷新</el-button></section>
     <section class="panel table-panel" v-loading="loading">
       <el-table :data="items">
