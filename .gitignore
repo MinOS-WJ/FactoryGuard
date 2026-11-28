@@ -24,6 +24,9 @@ web/.env.local
 # Local portable toolchain (Node/MediaMTX), never committed
 /.tools/
 
+# User-provided test recordings
+/videos-for-test/
+
 # Runtime data
 data/*.db
 data/*.db-*

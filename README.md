@@ -100,7 +100,9 @@ Pop-Location
 pwsh -File scripts/start_demo.ps1
 ```
 
-脚本在缺少口令时交互式读取，不会把口令写入文件；随后启动 4 路模拟源和 launcher。模拟源依赖位于 `.tools/mediamtx/`，仅用于外部测试，不属于产品依赖。
+脚本在缺少口令时交互式读取，不会把口令写入文件；随后启动 4 路模拟源和 launcher。模拟源依赖位于 `.tools/mediamtx/`，仅用于外部测试，不属于产品依赖。若存在 `videos-for-test/`，模拟器会优先使用其中的真实监控录像，并循环补齐 4 路。
+
+root 登录后可从“系统设置”页面配置 LLM Provider、重启独立模块、检查数据库完整性并执行在线备份；“Agent 对话”页面提供带权限裁剪的只读聊天。
 
 ```powershell
 # 终端 1：4 路 RTSP 模拟源
