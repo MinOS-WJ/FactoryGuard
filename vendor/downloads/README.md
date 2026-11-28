@@ -7,7 +7,7 @@
 - `ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip`
   - SHA-256：`9761E7E5099D3E33503D2075C9EDA8DC6A7C297C6044E6F61D59952381C1BC49`
 
-运行 `scripts/install-ffmpeg.ps1` 校验并解压。
+手工校验 SHA-256 后解压到 `cpp/fg-media/ffmpeg/`。
 
 - `sqlite-amalgamation-3540100.zip`
   - SQLite 3.54.1，来源 https://www.sqlite.org/download.html

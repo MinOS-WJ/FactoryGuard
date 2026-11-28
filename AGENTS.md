@@ -45,7 +45,6 @@
 | `web/` | Vue 3 控制台 |
 | `simulators/` | 外部 Python 协议和媒体模拟器 |
 | `contracts/` | IPC/API/错误码契约，由开发任务统一维护 |
-| `scripts/` | 环境、启动、联调和稳定性测试脚本 |
 | `docs/` | 架构、团队任务、Codex 提示词和审核清单 |
 
 ## 4. Git 工作流
@@ -64,9 +63,9 @@
   - `test(e2e): ...`
 - 每个提交尽量对应一个可验证增量。
 - 禁止 force push。
-- 禁止直接提交到 `main`。
+- 禁止直接提交到 `master`。
 - 合并到 `develop` 前必须完成对应审核清单。
-- D4 创建 `release/4day-demo`，四项审核全部通过后合入 `main`。
+- D4 创建 `release/4day-demo`，四项审核全部通过后合入 `master`。
 
 ## 5. 每个任务的完成条件
 
@@ -101,4 +100,4 @@
 - 设备与媒体：`docs/reviews/03_设备与媒体审核.md`
 - 前端与端到端：`docs/reviews/04_前端与端到端审核.md`
 
-没有审核意见闭环，不合并到 `main`。
+没有审核意见闭环，不合并到 `master`。

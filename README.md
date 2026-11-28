@@ -41,7 +41,6 @@ cpp/fg-data/    唯一 SQLite 模块
 cpp/fg-ops/     运维观测模块
 web/            Vue 3 控制台
 simulators/     外部 Python 设备/媒体/事件模拟器
-scripts/        环境检查、启动和联调脚本
 config/         非敏感配置样例
 data/           运行时数据库目录，不提交 DB 文件
 logs/           运行日志目录
@@ -53,28 +52,23 @@ vendor/         外部依赖下载目录，不提交大包
 
 1. 阅读根目录 [AGENTS.md](AGENTS.md)。
 2. 阅读 `docs/architecture/` 中的开发计划和数据设计。
-3. 运行环境检查：
+3. 检查 Python 依赖：
 
 ```powershell
-.\scripts\verify-env.ps1
+& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -c "import fastapi,uvicorn,pydantic,httpx,websockets,win32pipe; print('python-deps-ok')"
 ```
 
-4. 安装 FFmpeg 依赖：
-
-```powershell
-.\scripts\install-ffmpeg.ps1
-```
-
+4. FFmpeg 已解压在 `cpp/fg-media/ffmpeg/`，SQLite 源码已放在 `cpp/fg-data/third_party/sqlite/`。
 5. 使用 `docs/prompts/00_CODEX总任务.md` 作为 Codex 开发入口。
 6. 四个审核人按照 `docs/reviews/` 下的清单审核 PR。
 
 ## Git 分支
 
-- `main`：稳定演示版本。
+- `master`：稳定演示版本。
 - `develop`：日常集成分支。
 - `feat/<scope>`、`fix/<scope>`、`docs/<scope>`：短分支。
-- 禁止直接向 `main` 推送。
-- D4 从 `develop` 创建 `release/4day-demo`，验收后合入 `main`。
+- 禁止直接向 `master` 推送。
+- D4 从 `develop` 创建 `release/4day-demo`，验收后合入 `master`。
 
 ## 重要约束
 

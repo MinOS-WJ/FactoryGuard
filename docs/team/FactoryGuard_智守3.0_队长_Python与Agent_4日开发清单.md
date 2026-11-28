@@ -111,7 +111,6 @@ $env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Nin
 | `python/` | 队长 | 业务网关、模块管理、Agent、任务调度 |
 | `python/app/network/` | 队长 | LLM、Webhook、SMTP/短信和重试调度 |
 | `contracts/` | 队长 | IPC、HTTP、错误码和 doctor 契约 |
-| `scripts/` | 队长 | 启停、联调、两小时测试脚本 |
 | `cpp/fg-data/`、`cpp/fg-ops/` | C++ A | 不得由队长直接改写实现 |
 | `cpp/fg-device/`、`cpp/fg-media/` | C++ B | 不得由队长直接改写实现 |
 | `web/` | 前端成员 | 队长只提供 API 契约 |

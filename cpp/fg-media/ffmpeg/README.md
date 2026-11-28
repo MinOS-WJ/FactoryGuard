@@ -1,6 +1,6 @@
 # FFmpeg Runtime Directory
 
-运行 `scripts/install-ffmpeg.ps1` 后，本目录应出现：
+解压固定 FFmpeg 包后，本目录应出现：
 
 ```text
 bin/
