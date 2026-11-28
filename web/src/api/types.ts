@@ -1,0 +1,110 @@
+export interface User {
+  id: string
+  username: string
+  displayName: string
+  isRoot: boolean
+  mustChangePassword?: boolean
+}
+
+export interface AuthContext {
+  user: User
+  permissions: string[]
+  siteIds: string[]
+  authzVersion: number
+  csrfToken?: string
+  expiresAt?: string
+}
+
+export interface Channel {
+  id: string
+  name: string
+  code: string
+  status: string
+  siteId: string
+  siteName: string
+  deviceName: string
+}
+
+export interface Evidence {
+  id: string
+  status: string
+  sha256: string
+  fileSize: number
+  durationMs: number
+  coverageRatio: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Incident {
+  id: string
+  incidentNo: string
+  title: string
+  description?: string
+  status: string
+  severity: string
+  assigneeUserId?: string
+  dueAt?: string
+  occurredAt: string
+  version: number
+  siteId: string
+  siteName: string
+  channelId: string
+  channelName: string
+  actions?: Array<Record<string, unknown>>
+  evidence?: Evidence[]
+}
+
+export interface PermissionDefinition {
+  key: string
+  module: string
+  name: string
+  rootOnly: boolean
+  management: boolean
+}
+
+export interface ManagedUser extends User {
+  status: string
+  authzVersion: number
+  permissions: string[]
+  siteIds: string[]
+}
+
+export interface AgentReport {
+  id: string
+  runId: string
+  siteId: string
+  reportType: string
+  riskLevel: string
+  summary: string
+  status: string
+  publishedAt: string
+  citations: Array<{ type: string; targetId: string; label: string }>
+}
+
+export interface OpsModule {
+  name: string
+  running: boolean
+  status: string
+  pid?: number
+  version?: string
+  last_error?: string | null
+}
+
+export interface OpsStatus {
+  status: string
+  sampledAt: string
+  host: {
+    cpuPercent: number
+    memoryPercent: number
+    memoryUsedBytes: number
+    diskFreeBytes: number
+    diskTotalBytes: number
+    handleCount: number
+    processId: number
+  }
+  modules: Array<{ module: string; status: string; pid?: number }>
+  moduleDoctors: Record<string, OpsModule>
+  summary: { onlineModules: number; activeAlerts: number }
+  alerts: Array<Record<string, unknown>>
+}

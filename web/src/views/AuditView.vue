@@ -1,0 +1,38 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { api, errorMessage } from '../api/client'
+
+interface AuditItem { id: number; actorUserId: string; action: string; resourceType: string; resourceId: string; result: string; detail: string; createdAt: string }
+const items = ref<AuditItem[]>([])
+const loading = ref(true)
+
+async function load() {
+  loading.value = true
+  try {
+    items.value = (await api<{ audit: AuditItem[] }>('/api/audit')).audit
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+</script>
+
+<template>
+  <div class="page-stack">
+    <section class="page-intro"><div><div class="eyebrow">AUDIT TRAIL</div><h2>审计日志</h2><p>登录、授权、险情动作与证据访问的只追加记录。</p></div><el-button @click="load">刷新</el-button></section>
+    <section class="panel table-panel" v-loading="loading">
+      <el-table :data="items">
+        <el-table-column prop="createdAt" label="时间" width="220"><template #default="{ row }">{{ new Date(row.createdAt).toLocaleString() }}</template></el-table-column>
+        <el-table-column prop="actorUserId" label="操作者" width="180" />
+        <el-table-column prop="action" label="动作" width="200" />
+        <el-table-column prop="resourceType" label="资源" width="140" />
+        <el-table-column prop="resourceId" label="资源 ID" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="result" label="结果" width="100"><template #default="{ row }"><el-tag size="small" :type="row.result === 'SUCCESS' ? 'success' : 'danger'">{{ row.result }}</el-tag></template></el-table-column>
+      </el-table>
+      <div v-if="!items.length" class="empty-state">暂无审计记录</div>
+    </section>
+  </div>
+</template>
