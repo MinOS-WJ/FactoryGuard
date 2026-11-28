@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Delete, Promotion, Refresh, WarningFilled } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
+import MarkdownContent from '../components/MarkdownContent.vue'
 import type { AgentReport } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
@@ -13,6 +14,7 @@ interface ChatMessage {
   text: string
   citations?: Citation[]
   mode?: string
+  error?: boolean
   createdAt: string
 }
 
@@ -44,7 +46,12 @@ function nowLabel() {
 function restoreMessages() {
   try {
     const saved = localStorage.getItem(storageKey.value)
-    if (saved) messages.value = JSON.parse(saved)
+    if (saved) {
+      const parsed = JSON.parse(saved)
+      if (Array.isArray(parsed)) {
+        messages.value = parsed.filter((item) => item && typeof item.text === 'string' && !item.error && !(item.role === 'assistant' && item.text.startsWith('暂时无法完成查询：')))
+      }
+    }
   } catch {
     messages.value = []
   }
@@ -90,10 +97,11 @@ async function send(prefill = '') {
   sending.value = true
   await scrollToBottom()
   try {
-    const history = messages.value.slice(-10).map((item) => ({ role: item.role, content: item.text }))
+    const history = messages.value.filter((item) => !item.error).slice(-10).map((item) => ({ role: item.role, content: item.text }))
     const result = await api<QueryResponse>('/api/agent/query', {
       method: 'post',
       data: { message: text, history, siteId: situation.value?.siteId || auth.siteIds[0] || '' },
+      timeout: 120_000,
     })
     messages.value.push({
       id: crypto.randomUUID(), role: 'assistant', text: result.text,
@@ -101,7 +109,7 @@ async function send(prefill = '') {
     })
   } catch (error) {
     messages.value.push({
-      id: crypto.randomUUID(), role: 'assistant',
+      id: crypto.randomUUID(), role: 'assistant', error: true,
       text: `暂时无法完成查询：${errorMessage(error)}`, createdAt: nowLabel(),
     })
   } finally {
@@ -139,7 +147,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
         <div class="agent-mark"><el-icon><ChatDotRound /></el-icon></div>
         <div class="chat-title">
           <div class="eyebrow">FACTORYGUARD READ-ONLY AGENT</div>
-          <h2>安全态势对话</h2>
+          <h2>FactoryGuard 安全助手</h2>
           <p>只读事实 · 来源引用 · 不执行处置</p>
         </div>
         <div class="chat-header-actions">
@@ -153,7 +161,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
           <div class="message-avatar">{{ message.role === 'assistant' ? 'FG' : (auth.user?.displayName?.slice(0, 1) || '我') }}</div>
           <div class="message-content">
             <div class="message-meta"><b>{{ message.role === 'assistant' ? 'FactoryGuard Agent' : auth.user?.displayName }}</b><span>{{ message.createdAt }}</span><el-tag v-if="message.mode" size="small" effect="plain">{{ message.mode === 'llm' ? 'LLM 增强' : message.mode === 'rule_fallback' ? '规则降级' : '规则摘要' }}</el-tag></div>
-            <div class="message-bubble">{{ message.text }}</div>
+            <div class="message-bubble"><MarkdownContent v-if="message.role === 'assistant'" :content="message.text" /><span v-else class="plain-message">{{ message.text }}</span></div>
             <div v-if="message.citations?.length" class="message-citations">
               <span>引用</span><el-tag v-for="citation in message.citations" :key="citation.type + citation.targetId" size="small" effect="plain">{{ citation.label }}</el-tag>
             </div>

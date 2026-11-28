@@ -47,7 +47,7 @@ onMounted(loadChannels)
 <template>
   <div v-loading="loading" class="page-stack">
     <section class="page-intro">
-      <div><div class="eyebrow">LIVE PREVIEW</div><h2>实时视频</h2><p>浏览器只接收 Python 代理的 HLS 字节，不接触 RTSP 地址或设备凭据。</p></div>
+      <p>浏览器只接收 Python 代理的 HLS 字节，不接触 RTSP 地址或设备凭据。</p>
       <div class="status-pill"><span class="pulse-dot" /> {{ online }}/{{ channels.length }} 路在线</div>
     </section>
 

@@ -45,7 +45,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
 <template>
   <div class="page-stack">
     <section class="page-intro">
-      <div><div class="eyebrow">INCIDENT OPERATIONS</div><h2>险情处置</h2><p>从事件事实到责任闭环，动作与审计保持完整时间线。</p></div>
+      <p>从事件事实到责任闭环，动作与审计保持完整时间线。</p>
       <div class="intro-stat"><b>{{ openCount }}</b><span>未关闭</span></div>
     </section>
     <section class="toolbar-card">
@@ -70,4 +70,3 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
     </section>
   </div>
 </template>
-

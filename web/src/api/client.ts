@@ -39,7 +39,7 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '请求失败'
 }
 
-export async function api<T>(path: string, options: { method?: string; data?: unknown; params?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, options: { method?: string; data?: unknown; params?: unknown; timeout?: number } = {}): Promise<T> {
   const response = await http.request<T>({ url: path, ...options })
   return response.data
 }

@@ -22,7 +22,8 @@ onMounted(load)
 
 <template>
   <div class="page-stack">
-    <section class="page-intro"><div><div class="eyebrow">AUDIT TRAIL</div><h2>审计日志</h2><p>登录、授权、险情动作与证据访问的只追加记录。</p></div><el-button @click="load">刷新</el-button></section>
+    <section class="page-intro">
+      <p>登录、授权、险情动作与证据访问的只追加记录。</p><el-button @click="load">刷新</el-button></section>
     <section class="panel table-panel" v-loading="loading">
       <el-table :data="items">
         <el-table-column prop="createdAt" label="时间" width="220"><template #default="{ row }">{{ new Date(row.createdAt).toLocaleString() }}</template></el-table-column>

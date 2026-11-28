@@ -83,7 +83,7 @@ onMounted(load)
 <template>
   <div v-loading="loading" class="page-stack">
     <section class="page-intro">
-      <div><div class="eyebrow">EXPLICIT AUTHORIZATION</div><h2>逐用户权限</h2><p>只有唯一应用 root 可以授权。没有角色、没有模板，每一项权限独立勾选。</p></div>
+      <p>只有唯一应用 root 可以授权。没有角色、没有模板，每一项权限独立勾选。</p>
       <div class="status-pill"><el-icon><Lock /></el-icon> ROOT ONLY</div>
     </section>
 

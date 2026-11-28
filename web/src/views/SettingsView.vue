@@ -51,7 +51,7 @@ async function saveProvider() {
 async function testProvider() {
   testing.value = true
   try {
-    const result = await api<{ preview: string }>('/api/agent/provider/test', { method: 'post' })
+    const result = await api<{ preview: string }>('/api/agent/provider/test', { method: 'post', timeout: (provider.timeoutSeconds + 10) * 1000 })
     ElMessage.success(`连接成功：${result.preview.slice(0, 60)}`)
   } catch (error) {
     ElMessage.error(errorMessage(error))
@@ -92,7 +92,7 @@ onMounted(load)
 <template>
   <div v-loading="loading" class="page-stack settings-page">
     <section class="page-intro">
-      <div><div class="eyebrow">ROOT ADMINISTRATION</div><h2>系统设置</h2><p>仅唯一应用 root 可进入。账号权限仍在“用户权限”页面逐项配置。</p></div>
+      <p>仅唯一应用 root 可进入。账号权限仍在“用户权限”页面逐项配置。</p>
       <div class="status-pill"><el-icon><Setting /></el-icon> ROOT ONLY</div>
     </section>
 
