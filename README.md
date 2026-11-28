@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Windows 的 NVR、险情处置和安全态势平台。当前仓库已建立可运行的 4 天演示主链：
+FactoryGuard 智守 3.0 是面向 Windows 10/11 和 Ubuntu 22.04/24.04 的 NVR、险情处置和安全态势平台。当前仓库已建立可运行的 4 天演示主链：
 
 ```text
 launcher
@@ -18,7 +18,7 @@ launcher
 
 - Python 负责浏览器 HTTP/WebSocket、HLS 代理、Webhook、SMTP、LLM 等全部应用层网络。
 - C++ 只有四个独立进程：`fg-device`、`fg-media`、`fg-data`、`fg-ops`。
-- Python 与 C++ 只通过独立 Windows Named Pipe 通信，控制帧为 4 字节小端长度前缀 + UTF-8 JSON，媒体字节使用独立二进制帧。
+- Python 与 C++ 只通过独立本机 IPC 通信：Windows 使用 Named Pipe，Ubuntu 使用受权限保护的 Unix Domain Socket；控制帧为 4 字节小端长度前缀 + UTF-8 JSON，媒体字节使用独立二进制帧。
 - 只有 `fg-data` 打开 SQLite，并独占 `factoryguard.db` 与 `agent_scheduler.db`。
 - `fg-media` 直接链接固定版 FFmpeg n9.0 shared libav，不使用 FFmpeg CLI 作为产品媒体主链路。
 - Agent 只调用六个白名单只读工具；仅能写自身任务、置顶、优先级、运行状态和报告。
@@ -40,12 +40,11 @@ docs/            架构、团队任务、审核清单与测试说明
 
 ## 环境
 
-- Windows 10/11 x64
-- Python 3.13：`C:\Users\13871\miniconda3\envs\factoryguard\python.exe`
-- CMake 3.30.5、Ninja 1.12.1、GCC 13.1.0、Qt 6.8.3
-- 固定 FFmpeg：`cpp/fg-media/ffmpeg/`
+- Windows 10/11 x64、Ubuntu 22.04/24.04 x64
+- Windows：Python 3.13、Qt 6.8.3 MinGW、CMake/Ninja、固定 FFmpeg 包
+- Ubuntu：Python 3.12+、Qt 6 Base/Network、系统 FFmpeg/libav、OpenSSL 3、CMake/Ninja
 - SQLite 3.54.1 amalgamation：`cpp/fg-data/third_party/sqlite/`
-- 前端：仓库内便携 Node 24。构建命令不使用系统 PATH。
+- 前端：Windows 使用仓库内便携 Node 24；Ubuntu 使用系统 Node/npm。
 
 首次启动前设置本地口令。口令不得提交到 Git：
 
@@ -110,7 +109,7 @@ pwsh -File .\start.ps1
 pwsh -File .\stop.ps1
 ```
 
-测试账号写入 `testbuild/data/test-credentials.txt`，不进入 Git。测试 LLM 非敏感配置在 `testbuild/config/test-provider.json`；API Key 通过系统设置保存到 `fg-data` 的 DPAPI 加密存储。
+测试账号写入 `testbuild/data/test-credentials.txt`，不进入 Git。测试 LLM 非敏感配置在 `testbuild/config/test-provider.json`；API Key 通过系统设置保存到 `fg-data`：Windows 使用 DPAPI，Ubuntu 使用 AES-256-GCM 与 0600 主密钥文件。
 
 ## 启动
 
@@ -132,7 +131,7 @@ root 登录后可从“系统设置”页面配置 LLM Provider、重启独立�
 & 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' python/launcher.py
 ```
 
-打开 `http://127.0.0.1:9995/`。前端生产资源由 FastAPI 托管，不依赖 Vite dev server。
+打开 `http://127.0.0.1:9995/`。前端生产资源由 FastAPI 托管，不依赖 Vite dev server。`
 
 ## 测试
 
@@ -174,6 +173,35 @@ $env:FG_RUN_LIVE='1'
 - `fg-data` 两个数据库的 `integrity_check` 和在线备份。
 
 详细结果见 `docs/testing/验收报告.md`，已知风险见 `docs/testing/已知问题.md`。
+
+## Ubuntu 构建与测试包
+
+安装基础依赖：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake ninja-build pkg-config \
+  qt6-base-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+  libssl-dev python3 python3-pip nodejs npm curl ffmpeg
+```
+
+构建 Ubuntu 测试目录：
+
+```bash
+export MEDIAMTX_BIN=/path/to/mediamtx-linux-x86_64
+export FFMPEG_BIN=/usr/bin/ffmpeg
+bash scripts/build_test_bundle_linux.sh
+```
+
+产物位于 `testbuild-linux/`：
+
+```bash
+cd testbuild-linux
+./start.sh
+./stop.sh
+```
+
+Linux 本地 IPC 使用 `$XDG_RUNTIME_DIR/factoryguard/` 或 `/tmp/factoryguard-$UID/` 下的 Unix Domain Socket。跨平台设计细节见 `docs/architecture/FactoryGuard_智守3.0_跨平台部署设计.md`。
 
 ## 许可
 

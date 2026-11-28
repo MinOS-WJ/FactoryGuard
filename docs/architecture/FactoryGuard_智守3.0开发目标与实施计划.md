@@ -34,8 +34,8 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 3. Python 业务层由 launcher 手动启动，不设置开机自启，不自动拉起；Python 崩溃后由人工重启。
 4. Python 业务层负责全部应用层网络和复杂调度，不直接访问 SQLite、媒体文件、FFmpeg 或摄像头设备协议。
 5. 全部 SQLite 访问和数据库持久化只由唯一 C++ 数据库模块 `fg-data` 完成；其他 C++ 模块不打开 SQLite。
-6. 每个 C++ 模块拥有独立 Named Pipe、独立进程、独立公开头文件和独立 `doctor` 诊断接口；不共享编译接口库，不依赖其他模块源码。
-7. Python 与 C++、C++ 模块之间不通过 TCP/UDP 通信；Python 与 C++ 使用独立 Windows Named Pipe，C++ 模块之间不直接调用。
+6. 每个 C++ 模块拥有独立本机 IPC 端点、独立进程、独立公开头文件和独立 `doctor` 诊断接口；不共享编译接口库，不依赖其他模块源码。
+7. Python 与 C++、C++ 模块之间不通过 TCP/UDP 通信；Python 与 C++ 使用独立本机 IPC（本机 IPC；Ubuntu Unix Domain Socket），C++ 模块之间不直接调用。
 8. `fg-data` 管理 `factoryguard.db` 和独立文件 `agent_scheduler.db`。两者逻辑隔离，但同属唯一数据库模块。
 9. FFmpeg 由 `fg-media` 直接链接 libavformat、libavcodec、libavutil、libswscale、libswresample，不以 FFmpeg CLI 作为主媒体路径。
 10. FFmpeg 固定使用 GPL shared 9.0 包；项目自有源码优先 MIT，无法 MIT 的直接链接或分发部分按 GPL/version3 合规处理。
@@ -68,7 +68,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 | Agent 任务、运行、工具调用、报告与引用 | `fg-data` | `agent_scheduler.db` | 独立数据库文件，不与业务主库混表 |
 | 录像、HLS、MP4 证据和缩略图 | `fg-media` | 媒体目录 | 文件本体不进入数据库 |
 | 运维当前快照 | `fg-ops` | 进程内环形缓冲 | Python 编排后交 `fg-data` 持久化 |
-| LLM Provider 配置与密钥 | `fg-data` | DPAPI 加密配置 | Python 调用网络时经 IPC 临时取用密钥，不持久化、不记录明文 |
+| LLM Provider 配置与密钥 | `fg-data` | Windows DPAPI / Linux AES-256-GCM 加密配置 | Python 调用网络时经 IPC 临时取用密钥，不持久化、不记录明文 |
 
 ### 2.3 权限关键澄清
 
@@ -153,7 +153,7 @@ flowchart LR
   MDB[("factoryguard.db")]
   ADB[("agent_scheduler.db")]
   FILES[("录像 / 证据 / HLS")]
-  SECRET[("DPAPI 加密配置")]
+  SECRET[("Windows DPAPI / Linux AES-256-GCM 加密配置")]
   EXT["LLM / Webhook / SMTP / 短信"]
   WEB["浏览器"]
 
@@ -233,7 +233,7 @@ flowchart LR
 
 - launcher 只启动 Python 业务层，不注册开机自启。
 - Python 业务层以常驻进程运行；崩溃后人工重启，不做自动拉起。
-- Python 为 Agent 和 C++ 子进程创建 Windows Job Object；Python 异常退出时子进程被统一终止，避免孤儿进程、重复实例和端口占用。
+- Windows 使用 Job Object、Ubuntu 使用 POSIX 进程组回收 Agent 和 C++ 子进程；Python 异常退出时不留下孤儿进程、重复实例或端口占用。
 - 启动时加载配置、日志和模块清单。
 - 按需启动、停止和独立重启 C++ 模块。
 - 读取每个模块的 `doctor`，把规范化健康快照交给 `fg-ops`。
@@ -375,7 +375,7 @@ cpp/fg-media/ffmpeg/
 
 ## 9. 接口与 IPC
 
-- 每个 C++ 模块拥有独立 Named Pipe。
+- 每个 C++ 模块拥有独立本机 IPC 端点。
 - IPC 不占用网络端口。
 - 控制消息使用 4 字节长度前缀加 UTF-8 JSON，首版采用 JSON-RPC 2.0 风格。
 - 媒体和 HLS 使用独立二进制分帧与会话 ID，不把大文件塞入 JSON。

@@ -18,7 +18,7 @@
 3. C++ 负责摄像头设备面网络、RTSP/RTP 媒体、文件、SQLite 和主机指标。
 4. Python 不打开 SQLite、不读取录像/证据文件、不链接 FFmpeg、不直接接摄像头协议。
 5. 只有 `fg-data` 可以打开 SQLite；其他 C++ 模块和 Python 不得包含 SQLite 客户端依赖。
-6. Python 与 C++ 只通过独立 Windows Named Pipe 通信，不占用网络端口承载 IPC。
+6. Python 与 C++ 只通过本机 IPC 通信，不占用网络端口承载 IPC：Windows 使用 Named Pipe，Ubuntu/Linux 使用受权限保护的 Unix Domain Socket。
 7. C++ 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
 8. 每个 C++ 模块拥有独立进程、独立 CMake 工程、独立 `doctor` 和独立重启能力。
 9. 首版不提供模块热更新。
@@ -29,7 +29,7 @@
 14. 系统只有一个应用 root；其他账号权限由 root 逐用户、逐条授权，无角色模板。
 15. `ops.server.view` 不参与预览授权；预览使用 `media.preview.view` 加场所范围。
 16. 证据下载使用 `evidence.view + evidence.export`。
-17. LLM/Webhook/SMTP/短信密钥由 `fg-data` 使用 DPAPI 加密保存；Python 仅在单次请求内临时取用。
+17. LLM/Webhook/SMTP/短信密钥由 `fg-data` 加密保存：Windows 使用 DPAPI；Linux 使用 AES-256-GCM 与权限为 0600 的本地主密钥文件。Python 仅在单次请求内临时取用。
 18. 禁止在日志、前端、IPC 事件或提交中写入密钥、密码、令牌和设备凭据。
 19. 不提交 `reference/`、`vendor/downloads/`、FFmpeg 解压目录、数据库、媒体文件、日志和构建产物。
 
@@ -37,10 +37,10 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `python/` | Gateway、业务编排、Agent、网络适配、模块管理、launcher |
+| `python/` | Gateway、业务编排、Agent、网络适配、跨平台模块管理、launcher |
 | `cpp/fg-device/` | GB/T 28181、ONVIF、RTSP 控制、事件、媒体票据 |
 | `cpp/fg-media/` | RTSP/RTP、libav、录像、HLS、MP4 证据 |
-| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥存储 |
+| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、跨平台密钥存储 |
 | `cpp/fg-ops/` | 主机指标、模块健康、阈值判断 |
 | `web/` | Vue 3 控制台 |
 | `simulators/` | 外部 Python 协议和媒体模拟器 |

@@ -49,10 +49,10 @@
 ### 2.3 必须保持的设计不变量
 
 - **频道是录像、事件、证据和时间索引的统一粒度**。设备可以承载多个频道，但业务不以“摄像头画面”这一模糊概念建索引。
-- **C++ 模块层由多个完全独立模块组成**。每个模块独立进程、独立 Named Pipe、独立 CMake 工程和独立公开接口，不存在单一后端核心进程。
+- **C++ 模块层由多个完全独立模块组成**。每个模块独立进程、独立本机 IPC、独立 CMake 工程和独立公开接口，不存在单一后端核心进程。
 - **SQLite 由 `fg-data` 模块独占管理**。Python Gateway 不打开数据库文件、不持有数据库连接、不执行 SQL、不读取录像或证据文件。
 - **Python Gateway 只负责浏览器侧页面、HTTP/WebSocket、认证会话和高层业务调度**。业务决策可以留在 Python，但所有业务数据读取和持久化必须通过 IPC 命令完成；Python 仅可读取自身发布包内的前端静态资源，不能访问数据目录。
-- **Python 与 C++ 只通过本机 IPC 通信**。首版仅 Windows，每个 C++ 模块使用独立 Named Pipe。
+- **Python 与 C++ 只通过本机 IPC 通信**。Windows 使用 Named Pipe，Ubuntu 使用受权限保护的 Unix Domain Socket。
 - **媒体字节由 C++ 通过 IPC 流提供**。Python 只做浏览器侧 HTTP/WebSocket 转发，不解析、不转封装、不切片、不读取媒体文件。
 - **SQLite 不保存视频、缩略图或大文件二进制**，只保存路径、大小、编码、校验值、状态和时间范围。
 - **大模型不直接访问数据库、文件系统或设备凭据**。授权事实由 C++ 模块层 查询后经 IPC 提供给 Python，再由 Python 构造受控问询。
@@ -122,7 +122,7 @@
 - 测试至少覆盖 4 个模拟频道并连续运行 2 小时；实际频道数量、磁盘容量和录像配额可配置。
 - 首版仅支持 Windows 10/11 x64，所有进程位于同一台服务器。
 - 浏览器只访问 Python 业务服务的 HTTPS/WSS。Python 与 C++ 的 IPC 不使用网络端口；`fg-device` 和 `fg-media` 可按协议要求开放受控的设备控制或媒体接收端口，这些端口不承载业务 API。
-- Python 业务服务与每个 C++ 模块使用独立 Named Pipe 通信。
+- Python 业务服务与每个 C++ 模块使用独立本机 IPC 通信。
 - SQLite 数据库文件必须放在本地磁盘，不放在 SMB/NFS 共享目录，并且只由 `fg-data` 打开；录像和证据可以放本地盘或 NAS，但只由 `fg-media` 访问。
 - 连续录像与证据片段分开目录、分开配额、分开清理策略。
 - 关键业务时间统一保存为 UTC 时间戳，展示时使用现场时区。
@@ -149,7 +149,7 @@
 
 首版不存在单一后端核心进程。C++ 由以下完全独立模块组成：
 
-| 模块 | 职责 | 数据库权限 | 独立 Named Pipe |
+| 模块 | 职责 | 数据库权限 | 独立本机 IPC |
 | --- | --- | --- | --- |
 | `fg-device` | GB/T 28181、ONVIF、RTSP 设备发现/配置、事件和控制信令 | 无 | `\\.\pipe\factoryguard-device` |
 | `fg-media` | RTSP 媒体接入、libav*、录像、HLS、MP4 证据、缩略图和文件校验 | 无 | `\\.\pipe\factoryguard-media` |
@@ -200,7 +200,7 @@ FFmpeg 压缩包解压后要求 `cpp/fg-media/ffmpeg/include`、`lib`、`bin`、
 - launcher 只启动 Python 业务层。
 - Python 业务层是由 launcher 手动启动的 Windows 常驻进程。
 - Python 业务层按需启停 C++ 模块，读取 doctor、维护版本和健康握手；首版不做热更新。
-- Python 为 Agent 和 C++ 子进程建立 Windows Job Object；Python 异常退出时统一终止子进程，避免端口和 Named Pipe 残留。
+- Windows 使用 Job Object、Linux 使用 POSIX 进程组回收 Agent 和 C++ 子进程；Python 异常退出时统一终止子进程，避免端口和 Named Pipe 残留。
 - Python 业务层负责页面、会话、高层编排、IPC 调度和全部应用层网络：LLM、Webhook、SMTP/短信、浏览器 HTTP/WebSocket 和 HLS 代理。
 - Python 不打开 SQLite 文件，不读取媒体文件、不链接 FFmpeg、不直接接摄像头协议；LLM API Key 等持久化密钥仍由 `fg-data` 加密保存，Python 仅在单次网络请求期间临时取用。
 - 分工原则：Python 承载低带宽但调度复杂的应用层网络；C++ 承载重但边界清晰的设备面、媒体、文件和数据库 IO。
@@ -340,7 +340,7 @@ flowchart TB
   end
 
   subgraph IPC["本机 IPC"]
-    I1["每模块独立 Named Pipe"]
+    I1["每模块独立本机 IPC"]
     I2["Python 模块管理器"]
     I3["JSON 命令与事件"]
     I4["媒体字节流"]
@@ -474,7 +474,7 @@ flowchart TB
 | 运维当前状态 | CPU、内存、磁盘、网络、模块和媒体健康快照 | `fg-ops` 采集与阈值判断 | `fg-ops` 进程内存 | Python 编排持久化 |
 | 运维历史 | 指标样本、聚合、告警规则和告警状态 | Python 编排 | `fg-data` / `factoryguard.db` | C++ 批量写入和查询 |
 | 审计 | 登录、播放、下载、权限、配置、告警和 Agent 运行 | C++ 记录 | `fg-data` / `factoryguard.db` 追加表 | 关键审计长期保留 |
-| LLM Provider | 模式、地址、模型、超时和密钥引用 | root 或授权账号配置；Python 网络调用 | `fg-data` / DPAPI 加密配置 | 密钥仅由 Python 单次请求临时取用，不持久化、不记录 |
+| LLM Provider | 模式、地址、模型、超时和密钥引用 | root 或授权账号配置；Python 网络调用 | `fg-data` / Windows DPAPI / Linux AES-256-GCM 加密配置 | 密钥仅由 Python 单次请求临时取用，不持久化、不记录 |
 | 权限配置 | 权限点目录、用户权限、数据范围、授权审计 | 只有 root 操作；`fg-data` 持久化 | `fg-data` / `factoryguard.db` | 权限点由系统目录定义 |
 | 前端页面 | Vue 静态资源、REST/WebSocket | Python Gateway | Python 进程内存/静态目录 | 不接触业务数据库 |
 
@@ -500,17 +500,17 @@ flowchart LR
   DB[("factoryguard.db")]
   AGS[("agent_scheduler.db")]
   FILES[("录像盘 / 证据目录")]
-  SECRET[("DPAPI 加密配置")]
+  SECRET[("Windows DPAPI / Linux AES-256-GCM 加密配置")]
   CAM["模拟摄像头 / 模拟 NVR / 编码器"]
   EXT["外部服务<br/>Webhook / SMTP / LLM"]
 
   L --> PY
   U <-->|"HTTPS / WSS"| PY
   PY --> AG
-  PY <-->|"独立 Named Pipe"| DEV
-  PY <-->|"独立 Named Pipe"| MED
-  PY <-->|"独立 Named Pipe"| DATA
-  PY <-->|"独立 Named Pipe"| OPS
+  PY <-->|"独立本机 IPC"| DEV
+  PY <-->|"独立本机 IPC"| MED
+  PY <-->|"独立本机 IPC"| DATA
+  PY <-->|"独立本机 IPC"| OPS
   AG <-->|"只读 Tool API"| DEV
   AG <-->|"只读 Tool API"| MED
   AG <-->|"只读 Tool API"| DATA
@@ -527,7 +527,7 @@ flowchart LR
 
 边界说明：
 
-- 首版 Windows only，每个 C++ 模块使用独立 Named Pipe；没有单一后端核心进程。
+- 首版 Windows only，每个 C++ 模块使用独立本机 IPC；没有单一后端核心进程。
 - Python 业务层是全部应用层网络的唯一承载者、唯一浏览器入口、模块管理者和跨模块编排者。
 - Python Agent 是业务层下的独立进程；通过 Python 网络客户端调用 LLM，只读 C++ 信息，不控制 C++ 模块。
 - `fg-data` 是唯一 SQLite 模块，其他 C++ 模块和 Python 均不访问数据库。
@@ -546,7 +546,7 @@ flowchart LR
     AG["Python Agent"]
   end
 
-  subgraph IPC["独立 Named Pipe"]
+  subgraph IPC["独立本机 IPC"]
     PDEV["device pipe"]
     PMED["media pipe"]
     PDATA["data pipe"]
@@ -563,7 +563,7 @@ flowchart LR
   DB[("factoryguard.db")]
   ADB[("agent_scheduler.db")]
   FILES[("录像盘 / 证据目录")]
-  SECRET[("DPAPI 加密配置")]
+  SECRET[("Windows DPAPI / Linux AES-256-GCM 加密配置")]
   EXT["外部服务 / LLM"]
 
   PAGE --> FLOW
@@ -2111,7 +2111,7 @@ SQLite 使用逻辑类型映射：
 
 传输方式：
 
-- Windows only：每个 C++ 模块使用独立 Named Pipe，ACL 仅允许运行账户和授权服务账户。
+- Windows only：每个 C++ 模块使用独立本机 IPC，ACL 仅允许运行账户和授权服务账户。
 - Python 与 C++ 的 IPC 不占用 TCP/UDP 端口。`fg-device` 可按协议需要监听 SIP、ONVIF HTTP 或 WS-Discovery 端口；`fg-media` 可按协议打开 RTSP/RTP 媒体接收端口。
 - 控制消息使用 UTF-8 JSON，加 4 字节长度前缀；首版采用 JSON-RPC 2.0 风格。
 - HLS/MP4 使用独立媒体会话 ID 和二进制分片帧，不把大文件塞入 JSON。
@@ -2119,7 +2119,7 @@ SQLite 使用逻辑类型映射：
 
 模块与 IPC 边界：
 
-| 模块 | 独立 Named Pipe | 主要命令 |
+| 模块 | 独立本机 IPC | 主要命令 |
 | --- | --- | --- |
 | `fg-device` | `\\.\pipe\factoryguard-device` | 设备、事件、控制和媒体会话 |
 | `fg-media` | `\\.\pipe\factoryguard-media` | HLS、录像、切片、证据和 libav* |
@@ -2183,7 +2183,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 
 ### 12.3 IPC 安全与约束
 
-- 每个 C++ 模块使用独立 Windows Named Pipe，并设置只允许运行账户访问的 ACL。
+- 每个 C++ 模块使用独立 本机 IPC，并设置只允许运行账户访问的 ACL。
 - 各 C++ 模块校验对端进程身份，首版至少校验运行用户和单实例令牌。
 - 不接受任意 SQL、任意文件路径或任意 URL。
 - 控制消息限制大小，媒体流单独分帧，防止内存膨胀。
@@ -2383,7 +2383,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 
 ### 13.7 数据保护
 
-- 设备凭据只保存在 `fg-device` 的 DPAPI 加密配置或受控凭据存储中，不写入业务数据库明文。
+- 设备凭据只保存在 `fg-device` 的 Windows DPAPI / Linux AES-256-GCM 加密配置或受控凭据存储中，不写入业务数据库明文。
 - `fg-device` 为实时媒体生成 `media_stream_ticket`，`fg-data` 为回放和证据生成 `recording_ticket`/`evidence_ticket`；两类票据都使用 `fg-media` 公钥加密并绑定频道、对象、会话和有效期。Python 只转发票据，不能解密设备地址、文件路径或凭据。
 - SQLite 文件放在本地磁盘，由 `fg-data` 管理数据库文件和备份。
 - 数据库加密和软件 RAID 不属于 3.0 应用范围；3.0 不提供相关配置、监控、API、`doctor` 字段或验收项。
@@ -2528,7 +2528,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 ### 第 1 步：Python 业务服务与独立 C++ 模块骨架
 
 - 建立 Python 业务服务、launcher、模块管理器和 4 个 C++ 模块的独立进程入口。
-- 为每个 C++ 模块实现独立 Named Pipe、版本握手、doctor 健康检查和独立重启；首版不热更新。
+- 为每个 C++ 模块实现独立本机 IPC、版本握手、doctor 健康检查和独立重启；首版不热更新。
 - 定义长度前缀 JSON 消息、统一错误模型、事件游标和 Python IPC 客户端。
 - 完成每模块独立 CMake 配置、编译和契约测试。
 
@@ -2591,7 +2591,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 | 数据库模块 | 已确定 | 只有 `fg-data` 访问 SQLite，管理 `factoryguard.db` 和独立 `agent_scheduler.db` |
 | 其他模块数据库权限 | 已确定 | 其他 C++ 模块和 Python 均不链接、不打开、不持有 SQLite |
 | `fg-ops` 数据边界 | 已确定 | 只维护当前快照和阈值判断，不写数据库；历史由 Python 编排 `fg-data` 持久化 |
-| IPC | 已确定 | 每个 C++ 模块独立 Windows Named Pipe，IPC 不占用网络端口 |
+| IPC | 已确定 | 每个 C++ 模块独立 本机 IPC，IPC 不占用网络端口 |
 | launcher/服务 | 已确定 | launcher 手动启动 Python 常驻进程；不开机自启；Python 崩溃人工重启 |
 | 模块生命周期 | 已确定 | Python 业务层启停、独立重启模块；首版不热更新 |
 | FFmpeg | 已确定 | GPL shared，C++ 直接链接 libavformat/libavcodec/libavutil/libswscale/libswresample |
@@ -2631,7 +2631,7 @@ Windows Launcher
 ```
 
 - 没有单一后端核心进程。
-- 每个 C++ 模块独立 CMake、独立公开接口、独立进程、独立 Named Pipe 和独立重启。
+- 每个 C++ 模块独立 CMake、独立公开接口、独立进程、独立本机 IPC 和独立重启。
 - Python 业务服务负责浏览器入口、模块生命周期和跨模块编排，不直接访问 IO、文件或数据库。
 - `fg-data` 是唯一 SQLite 模块，管理 `factoryguard.db` 和独立 `agent_scheduler.db`。
 - `fg-ops` 只采集和判断当前状态，历史数据由 Python 编排 `fg-data` 写入。
@@ -2667,7 +2667,7 @@ Windows Launcher
 ## 附录 B. Mermaid 使用说明
 
 - 本文所有图均为 Mermaid 源码，可直接在 GitHub、GitLab、VS Code Markdown Preview、Typora、Obsidian 或支持 Mermaid 的文档平台渲染。
-- 3.0 的边界图为架构图；每个 C++ 模块使用独立 Windows Named Pipe。IPC 不占用网络端口，只有 `fg-device` 和 `fg-media` 可开放设备协议或媒体接收端口。
+- 3.0 的边界图为架构图；每个 C++ 模块使用独立 本机 IPC。IPC 不占用网络端口，只有 `fg-device` 和 `fg-media` 可开放设备协议或媒体接收端口。
 - 若渲染器不支持 `erDiagram` 或 `stateDiagram-v2`，升级 Mermaid 版本，或仅复制对应代码块到 Mermaid Live Editor 预览。
 - 图中节点使用中文显示名，实体和字段使用英文，便于后续映射数据库和代码。
 - 修改业务对象或状态时，应同步修改本文、数据库迁移、OpenAPI、前端状态和测试用例，避免文档与实现漂移。
