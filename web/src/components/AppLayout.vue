@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, DataAnalysis, House, Lock, Monitor, Operation, User, Warning } from '@element-plus/icons-vue'
+import { Bell, DataAnalysis, House, Lock, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -14,9 +14,10 @@ const navItems = computed(() => [
   { to: '/', label: '安全总览', icon: House, show: true },
   { to: '/preview', label: '实时预览', icon: Monitor, show: auth.can('media.preview.view') },
   { to: '/incidents', label: '险情处置', icon: Warning, show: auth.can('incident.view') },
-  { to: '/agent', label: 'Agent 态势', icon: DataAnalysis, show: auth.can('agent.view') },
+  { to: '/agent', label: 'Agent 对话', icon: DataAnalysis, show: auth.can('agent.view') },
   { to: '/ops', label: '运维监控', icon: Operation, show: auth.can('ops.server.view') },
   { to: '/users', label: '用户权限', icon: User, show: auth.isRoot },
+  { to: '/settings', label: '系统设置', icon: Setting, show: auth.isRoot },
   { to: '/audit', label: '审计日志', icon: Lock, show: auth.can('audit.view') },
 ])
 

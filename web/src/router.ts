@@ -14,6 +14,7 @@ const router = createRouter({
         { path: 'incidents', name: 'incidents', component: () => import('./views/IncidentsView.vue'), meta: { permission: 'incident.view' } },
         { path: 'incidents/:id', name: 'incident-detail', component: () => import('./views/IncidentDetailView.vue'), meta: { permission: 'incident.view' } },
         { path: 'agent', name: 'agent', component: () => import('./views/AgentView.vue'), meta: { permission: 'agent.view' } },
+        { path: 'settings', name: 'settings', component: () => import('./views/SettingsView.vue'), meta: { rootOnly: true } },
         { path: 'ops', name: 'ops', component: () => import('./views/OpsView.vue'), meta: { permission: 'ops.server.view' } },
         { path: 'users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { rootOnly: true } },
         { path: 'audit', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { permission: 'audit.view' } },
@@ -38,4 +39,3 @@ router.beforeEach(async (to) => {
 })
 
 export default router
-

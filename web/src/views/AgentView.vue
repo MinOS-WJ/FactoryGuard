@@ -1,31 +1,74 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { DataAnalysis, Document, WarningFilled } from '@element-plus/icons-vue'
+import { ChatDotRound, Delete, Promotion, Refresh, WarningFilled } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import type { AgentReport } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
+interface Citation { type: string; targetId: string; label: string }
+interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  citations?: Citation[]
+  mode?: string
+  createdAt: string
+}
+
+interface QueryResponse {
+  text: string
+  citations: Citation[]
+  riskLevel: string
+  mode: string
+  generatedAt: string
+}
+
 const auth = useAuthStore()
 const situation = ref<AgentReport | null>(null)
-const provider = reactive({ providerMode: 'responses', baseUrl: '', model: '', apiKey: '', timeoutSeconds: 45, maxOutputTokens: 1200, enabled: false, hasApiKey: false, configured: false })
 const reports = ref<AgentReport[]>([])
 const findings = ref<Array<Record<string, unknown>>>([])
+const messages = ref<ChatMessage[]>([])
+const input = ref('')
 const loading = ref(true)
-
+const sending = ref(false)
+const messageList = ref<HTMLElement>()
+const storageKey = computed(() => `fg-agent-chat-${auth.user?.id || 'anonymous'}`)
 const riskText = computed(() => ({ high: '高风险', medium: '需关注', low: '总体平稳' } as Record<string, string>)[situation.value?.riskLevel || ''] || '待分析')
+const prompts = ['当前安全态势如何？', '有哪些未关闭险情？', '设备和频道是否正常？', '录像和证据有没有异常？']
 
-async function load() {
+function nowLabel() {
+  return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function restoreMessages() {
+  try {
+    const saved = localStorage.getItem(storageKey.value)
+    if (saved) messages.value = JSON.parse(saved)
+  } catch {
+    messages.value = []
+  }
+  if (!messages.value.length) {
+    messages.value.push({
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      text: '你好，我是 FactoryGuard 安全态势 Agent。我只能读取你有权限查看的险情、设备、录像、证据和运维事实，并输出文字建议，不会执行任何业务动作。你想先了解什么？',
+      createdAt: nowLabel(),
+    })
+  }
+}
+
+async function loadContext() {
   loading.value = true
   try {
-    const [situationData, reportData, findingData] = await Promise.all([
-      api<AgentReport | { report: null }>('/api/agent/situation'),
-      api<{ reports: AgentReport[] }>('/api/agent/reports'),
-      api<{ findings: Array<Record<string, unknown>> }>('/api/agent/findings'),
-    ])
+    const situationData = await api<AgentReport | { report: null }>('/api/agent/situation')
     situation.value = 'id' in situationData ? situationData : null
-    reports.value = reportData.reports
-    findings.value = findingData.findings
+    if (auth.can('agent.report.view')) {
+      reports.value = (await api<{ reports: AgentReport[] }>('/api/agent/reports')).reports
+    }
+    if (auth.can('agent.finding.view')) {
+      findings.value = (await api<{ findings: Array<Record<string, unknown>> }>('/api/agent/findings')).findings
+    }
   } catch (error) {
     ElMessage.error(errorMessage(error))
   } finally {
@@ -33,94 +76,123 @@ async function load() {
   }
 }
 
-async function loadProvider() {
-  if (!auth.can('agent.provider.manage')) return
-  const data = await api<Record<string, unknown>>('/api/agent/provider')
-  Object.assign(provider, data, { apiKey: '' })
+async function scrollToBottom() {
+  await nextTick()
+  if (messageList.value) messageList.value.scrollTop = messageList.value.scrollHeight
 }
 
-async function saveProvider() {
+async function send(prefill = '') {
+  const text = (prefill || input.value).trim()
+  if (!text || sending.value) return
+  input.value = ''
+  const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text, createdAt: nowLabel() }
+  messages.value.push(userMessage)
+  sending.value = true
+  await scrollToBottom()
   try {
-    await api('/api/agent/provider', { method: 'put', data: { ...provider, apiKey: provider.apiKey || undefined } })
-    ElMessage.success('LLM Provider 配置已加密保存')
-    await loadProvider()
+    const history = messages.value.slice(-10).map((item) => ({ role: item.role, content: item.text }))
+    const result = await api<QueryResponse>('/api/agent/query', {
+      method: 'post',
+      data: { message: text, history, siteId: situation.value?.siteId || auth.siteIds[0] || '' },
+    })
+    messages.value.push({
+      id: crypto.randomUUID(), role: 'assistant', text: result.text,
+      citations: result.citations, mode: result.mode, createdAt: nowLabel(),
+    })
   } catch (error) {
-    ElMessage.error(errorMessage(error))
+    messages.value.push({
+      id: crypto.randomUUID(), role: 'assistant',
+      text: `暂时无法完成查询：${errorMessage(error)}`, createdAt: nowLabel(),
+    })
+  } finally {
+    sending.value = false
+    await scrollToBottom()
   }
 }
 
-async function testProvider() {
-  try {
-    const result = await api<{ ok: boolean; preview: string }>('/api/agent/provider/test', { method: 'post' })
-    ElMessage.success(`连通性通过：${result.preview.slice(0, 40)}`)
-  } catch (error) {
-    ElMessage.error(errorMessage(error))
+function clearChat() {
+  messages.value = []
+  restoreMessages()
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    send()
   }
 }
 
+watch(messages, (value) => localStorage.setItem(storageKey.value, JSON.stringify(value.slice(-100))), { deep: true })
 onMounted(() => {
-  loadProvider().catch(() => undefined)
-  load()
-  window.addEventListener('fg:event', load)
+  restoreMessages()
+  loadContext()
+  scrollToBottom()
+  window.addEventListener('fg:event', loadContext)
 })
-onBeforeUnmount(() => window.removeEventListener('fg:event', load))
+onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
 </script>
 
 <template>
-  <div v-loading="loading" class="page-stack">
-    <section class="agent-hero" :class="situation?.riskLevel || 'low'">
-      <div class="agent-symbol"><el-icon><DataAnalysis /></el-icon></div>
-      <div class="agent-copy">
-        <div class="eyebrow">READ-ONLY SECURITY AGENT</div>
-        <h2>{{ riskText }}</h2>
-        <p>{{ situation?.summary?.split('\n')[0] || 'Agent 正在建立首份只读态势摘要。' }}</p>
+  <div class="agent-chat-page" v-loading="loading">
+    <section class="agent-chat-shell">
+      <header class="chat-header">
+        <div class="agent-mark"><el-icon><ChatDotRound /></el-icon></div>
+        <div class="chat-title">
+          <div class="eyebrow">FACTORYGUARD READ-ONLY AGENT</div>
+          <h2>安全态势对话</h2>
+          <p>只读事实 · 来源引用 · 不执行处置</p>
+        </div>
+        <div class="chat-header-actions">
+          <el-tag effect="dark" :type="situation?.riskLevel === 'high' ? 'danger' : situation?.riskLevel === 'medium' ? 'warning' : 'success'">{{ riskText }}</el-tag>
+          <el-button circle :icon="Delete" title="清空对话" @click="clearChat" />
+        </div>
+      </header>
+
+      <div ref="messageList" class="chat-messages">
+        <article v-for="message in messages" :key="message.id" class="chat-message" :class="message.role">
+          <div class="message-avatar">{{ message.role === 'assistant' ? 'FG' : (auth.user?.displayName?.slice(0, 1) || '我') }}</div>
+          <div class="message-content">
+            <div class="message-meta"><b>{{ message.role === 'assistant' ? 'FactoryGuard Agent' : auth.user?.displayName }}</b><span>{{ message.createdAt }}</span><el-tag v-if="message.mode" size="small" effect="plain">{{ message.mode === 'llm' ? 'LLM 增强' : message.mode === 'rule_fallback' ? '规则降级' : '规则摘要' }}</el-tag></div>
+            <div class="message-bubble">{{ message.text }}</div>
+            <div v-if="message.citations?.length" class="message-citations">
+              <span>引用</span><el-tag v-for="citation in message.citations" :key="citation.type + citation.targetId" size="small" effect="plain">{{ citation.label }}</el-tag>
+            </div>
+          </div>
+        </article>
+        <article v-if="sending" class="chat-message assistant">
+          <div class="message-avatar">FG</div>
+          <div class="message-content"><div class="message-meta"><b>FactoryGuard Agent</b><span>正在分析授权事实</span></div><div class="message-bubble typing"><i /><i /><i /></div></div>
+        </article>
       </div>
-      <div class="agent-scope"><span>分析范围</span><b>{{ situation?.siteId || '授权场所' }}</b><small>不提供业务写工具</small></div>
+
+      <footer class="chat-composer">
+        <div class="quick-prompts"><button v-for="prompt in prompts" :key="prompt" @click="send(prompt)">{{ prompt }}</button></div>
+        <div class="composer-box">
+          <el-input v-model="input" type="textarea" :rows="2" resize="none" placeholder="询问当前险情、设备、录像、证据或运维状态…" @keydown="onKeydown" />
+          <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="!input.trim()" @click="send()">发送</el-button>
+        </div>
+        <small>Enter 发送，Shift + Enter 换行。Agent 只能读取授权范围内的只读事实。</small>
+      </footer>
     </section>
 
-    <section class="split-grid agent-grid">
-      <article class="panel">
-        <div class="panel-head"><div><span>态势摘要</span><small>带数据时间与引用</small></div></div>
-        <pre v-if="situation" class="summary-text">{{ situation.summary }}</pre>
-        <div v-else class="empty-state">Agent 尚未生成报告</div>
-        <div v-if="situation?.citations?.length" class="citation-list">
-          <span>引用</span>
-          <el-tag v-for="citation in situation.citations" :key="citation.type + citation.targetId" size="small" effect="plain">{{ citation.label }}</el-tag>
-        </div>
+    <aside class="agent-context-rail">
+      <article class="panel context-card agent-status-card" :class="situation?.riskLevel || 'low'">
+        <div class="eyebrow">CURRENT POSTURE</div>
+        <h3>{{ riskText }}</h3>
+        <p>{{ situation?.summary?.split('\n')[1] || '等待首份态势摘要' }}</p>
+        <div class="context-meta"><span>场所</span><b>{{ situation?.siteId || auth.siteIds[0] || '-' }}</b></div>
+        <div class="context-meta"><span>报告</span><b>{{ reports.length }}</b></div>
       </article>
-      <article class="panel">
-        <div class="panel-head"><div><span>风险发现</span><small>规则与事实驱动</small></div></div>
-        <div v-for="finding in findings.slice(0, 6)" :key="String(finding.id)" class="finding-row">
-          <el-icon><WarningFilled /></el-icon>
-          <div><b>{{ String(finding.title) }}</b><small>{{ String(finding.detail) }}</small></div>
-          <el-tag size="small" type="danger" effect="dark">{{ Math.round(Number(finding.confidence || 0) * 100) }}%</el-tag>
+      <article class="panel context-card">
+        <div class="panel-head"><div><span>风险发现</span><small>最近记录</small></div><el-button text :icon="Refresh" @click="loadContext" /></div>
+        <div v-for="finding in findings.slice(0, 5)" :key="String(finding.id)" class="compact-finding">
+          <el-icon><WarningFilled /></el-icon><div><b>{{ String(finding.title) }}</b><small>{{ String(finding.detail) }}</small></div>
         </div>
-        <div v-if="!findings.length" class="empty-state">当前没有新增风险发现</div>
+        <div v-if="!findings.length" class="empty-state compact">暂无风险发现</div>
       </article>
-    </section>
-
-    <section v-if="auth.can('agent.provider.manage')" class="panel provider-panel">
-      <div class="panel-head"><div><span>LLM Provider</span><small>密钥由 fg-data 使用 DPAPI 加密保存</small></div></div>
-      <div class="provider-form">
-        <el-select v-model="provider.providerMode" style="width: 190px"><el-option label="Responses API" value="responses" /><el-option label="Chat Completions" value="chat_completions" /></el-select>
-        <el-input v-model="provider.baseUrl" placeholder="Base URL（需在允许列表）" />
-        <el-input v-model="provider.model" placeholder="模型名称" />
-        <el-input v-model="provider.apiKey" type="password" show-password :placeholder="provider.hasApiKey ? '已保存密钥，留空不修改' : 'API Key'" />
-        <el-switch v-model="provider.enabled" active-text="启用增强" />
-        <el-button type="primary" @click="saveProvider">保存</el-button>
-        <el-button :disabled="!provider.configured || !provider.enabled" @click="testProvider">测试连接</el-button>
-      </div>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><div><span>态势报告</span><small>自动巡检历史</small></div></div>
-      <div v-for="report in reports.slice(0, 10)" :key="report.id" class="report-row">
-        <el-icon><Document /></el-icon>
-        <div><b>{{ report.reportType }}</b><small>{{ new Date(report.publishedAt).toLocaleString() }}</small></div>
-        <el-tag size="small" :type="report.riskLevel === 'high' ? 'danger' : report.riskLevel === 'medium' ? 'warning' : 'success'">{{ report.riskLevel }}</el-tag>
-      </div>
-      <div v-if="!reports.length" class="empty-state">暂无报告</div>
-    </section>
+      <article class="panel context-card privacy-note">
+        <b>权限边界</b><p>菜单显示不代表授权。每次问询仍按当前账号险情、证据、设备和运维权限裁剪事实。</p>
+      </article>
+    </aside>
   </div>
 </template>
-
-

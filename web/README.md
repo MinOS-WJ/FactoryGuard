@@ -2,6 +2,8 @@
 
 Vue 3 + TypeScript + Vite 控制台。
 
+主要页面包括安全总览、实时 HLS 预览、险情与证据、对话式 Agent、运维监控、逐用户权限和 root 专用的系统设置。
+
 ## 构建
 
 ```powershell
