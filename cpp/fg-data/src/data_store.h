@@ -1,0 +1,69 @@
+#pragma once
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QString>
+#include <sqlite3.h>
+
+struct ProjectError {
+    QString code;
+    QString message;
+    bool retryable = false;
+    QJsonObject details;
+    bool isError() const { return !code.isEmpty(); }
+};
+
+class DataStore {
+public:
+    explicit DataStore(QString dataDir);
+    ~DataStore();
+    bool open(QString* error);
+    bool selftest(QString* error);
+    QJsonObject dispatch(const QString& method, const QJsonObject& params, const QJsonObject& meta, ProjectError& error);
+    QJsonObject doctor() const;
+
+private:
+    QString dataDir_;
+    QString dbPath_;
+    QString agentDbPath_;
+    sqlite3* db_ = nullptr;
+    sqlite3* agentDb_ = nullptr;
+    QString startedAt_;
+    QString lastError_;
+
+    bool exec(sqlite3* db, const QString& sql, QString* error);
+    bool prepare(sqlite3* db, const QString& sql, sqlite3_stmt** stmt, QString* error);
+    bool migrate(QString* error);
+    bool migrateAgent(QString* error);
+    bool seed(QString* error);
+    QString text(sqlite3_stmt* stmt, int col) const;
+    qint64 integer(sqlite3_stmt* stmt, int col) const;
+    void audit(const QString& actorId, const QString& action, const QString& resourceType,
+               const QString& resourceId, const QString& result, const QString& detail = {});
+    QJsonObject userContext(const QString& userId, ProjectError& error);
+    bool authorize(const QString& userId, const QString& permission, const QString& siteId, ProjectError& error);
+    bool isRoot(const QString& userId);
+    bool userInSite(const QString& userId, const QString& siteId);
+    QString newId() const;
+    QString now() const;
+    QString hashToken(const QString& token) const;
+    QJsonObject loadIncident(const QString& userId, const QString& incidentId, ProjectError& error, bool includeDetails);
+    QJsonObject loadReport(const QString& reportId, ProjectError& error);
+    bool recoverIdempotent(const QString& actor, const QString& endpoint, const QString& key,
+                           QJsonObject& result, ProjectError& error);
+    void saveIdempotent(const QString& actor, const QString& endpoint, const QString& key,
+                        const QJsonObject& result);
+    QJsonObject methodAuthLogin(const QJsonObject& p, ProjectError& e);
+    QJsonObject methodAuthValidate(const QJsonObject& p, ProjectError& e);
+    QJsonObject methodAuthLogout(const QJsonObject& p, ProjectError& e);
+    QJsonObject methodAuthz(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodUsers(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodTopology(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodEvents(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodIncidents(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodEvidence(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodAgent(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodOps(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodProvider(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodOutbox(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodAudit(const QString& method, const QJsonObject& p, ProjectError& e);
+};
