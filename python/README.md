@@ -1,28 +1,26 @@
 # Python Layer
 
-Python 负责：
-
-- FastAPI/Uvicorn 网关
-- REST、WebSocket、HLS 代理
-- 认证会话和权限流程
-- 跨 C++ 模块编排
-- LLM、Webhook、SMTP、短信
-- Agent 独立进程
-
-Python 不直接访问 SQLite、媒体文件、FFmpeg 或摄像头协议。
-
-推荐目录：
+Python 负责全部应用层网络：FastAPI/Uvicorn、WebSocket、HLS 代理、LLM、Webhook、SMTP、通知和跨模块编排。
 
 ```text
 python/
   launcher.py
   app/
-    main.py
-    ipc/
-    network/
-    services/
-    routes/
-    agent/
+    main.py          Gateway、认证、HLS、险情、权限、Agent API
+    ipc/client.py    Windows Named Pipe 客户端与二进制媒体帧
+    services/manager.py  子进程、Job Object、doctor、独立重启
+    network/security.py  HMAC 与 LLM 适配
+    network/notify.py    Webhook / SMTP
+    agent/runner.py      独立只读 Agent 进程
 ```
 
-D1 需建立最小可启动骨架。
+Python 不导入 SQLite、不读取媒体/证据文件、不调用 FFmpeg CLI 或设备协议。
+
+启动：
+
+```powershell
+$env:FG_ROOT_PASSWORD='<local strong password>'
+$env:FG_OPERATOR_PASSWORD='<local strong password>'
+$env:FG_SIMULATOR_TOKEN='<local test token>'
+python launcher.py
+```
