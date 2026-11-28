@@ -1,75 +1,62 @@
+# Build outputs
+/build/
+/**/build/
+/cmake-build-*/
+/**/out/
+/CMakeUserPresets.json
+
 # Python
 __pycache__/
 *.py[cod]
-*.pyd
-.Python
-.venv/
-venv/
-.conda/
-*.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
-coverage.xml
+.venv/
+/env/
+*.egg-info/
 
-# Build and packaging
-build/
-build-*/
-dist/
-*.spec.bak
-*.exe
-*.msi
-*.msix
-*.zip
+# Node
+web/node_modules/
+web/dist/
+web/.vite/
+web/.env.local
 
-# Runtime data and evidence
-data/
-events-media/
-exports/
-backups/
-diagnostics/
-logs/
-runtime/
-test-package/
-real-computer-test-package/
-*.db
-*.sqlite
-*.sqlite3
-*.db-shm
-*.db-wal
+# Runtime data
+data/*.db
+data/*.db-*
+logs/*
+!logs/README.md
+!logs/.gitkeep
+media/
+evidence/
+hls/
 *.log
-*.mp4
-*.mov
-*.avi
-*.mkv
-*.wav
-监控录像*/
 
-# Local configuration and secrets
+# Secrets and local config
 .env
 .env.*
 !.env.example
-config/local/
-config/factoryguard.json
-config/*.local.json
-docs/testing/evidence/footage-recording.json
-secrets/
-*.secret
-*.pem
 *.key
+*.pem
+*.pfx
+*.p12
+config/*.local.json
 
-# Models and third-party binaries
-*.onnx
-models/cache/
-third_party/
-ffmpeg-*/
+# Vendored/downloaded binaries
+vendor/downloads/*
+!vendor/downloads/README.md
+cpp/fg-media/ffmpeg/*
+!cpp/fg-media/ffmpeg/README.md
+simulators/media/*
+!simulators/media/README.md
 
-# IDE and OS files
-.vscode/
-.idea/
+# 2.0 reference material: large, nested repositories, not part of 3.0
+/reference/
+
+# OS / IDE
 .DS_Store
 Thumbs.db
 desktop.ini
+.vs/
+.vscode/
+.idea/

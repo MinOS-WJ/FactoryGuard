@@ -1,20 +1,85 @@
-# FactoryGuard 3.0
+# FactoryGuard 智守 3.0
 
-本分支已清空 FactoryGuard 2.0 的产品代码与文档，作为 3.0 开发的干净起点。
+FactoryGuard 智守 3.0 是面向 Windows 的 NVR、险情处置和安全态势平台。
 
-## 版本归档
+当前仓库处于开发初始化阶段，目标是在四天内跑通以下主链：
 
-- FactoryGuard 2.0 完整归档：[master 分支的 2.0 目录](https://github.com/MinOS-WJ/FactoryGuard/tree/master/2.0)
-- 2.0 原始快照标签：`v2.0.0`
-- 2.0 归档说明：[ARCHIVE_MANIFEST.md](https://github.com/MinOS-WJ/FactoryGuard/blob/master/2.0/ARCHIVE_MANIFEST.md)
+```text
+launcher
+  → root 登录
+  → 模拟设备/频道
+  → HLS 实时预览
+  → 模拟事件 → 险情
+  → MP4 证据
+  → 服务器运维状态
+  → Agent 安全态势摘要
+  → root 逐用户权限配置
+```
 
-## 3.0 开发约定
+## 架构摘要
 
-- 在 `develop` 分支根目录建立 3.0 工程结构。
-- `master` `2.0/` 为冻结归档，不再承接日常修改。
-- 新需求、设计、测试和交付说明按 3.0 版本重新建立。
-- 本地数据库、录像、构建产物、交付包和密钥不得提交到仓库。
+- Python：全部应用层网络、前端网关、业务编排、Agent、LLM、Webhook、SMTP 和短信。
+- C++：4 个独立模块，负责重但边界清晰的 IO。
+  - `fg-device`：摄像头设备面协议和控制
+  - `fg-media`：RTSP/RTP、libav、录像、HLS、MP4 证据
+  - `fg-data`：唯一 SQLite 模块
+  - `fg-ops`：主机指标、模块健康和阈值判断
+- Python 与 C++ 使用独立 Windows Named Pipe，不使用网络端口承载模块 IPC。
+- C++ 模块之间不直接调用，跨模块流程由 Python 编排。
+- SQLite 只允许 `fg-data` 打开。
+- Agent 只读业务事实，只能写自身任务、置顶、优先级、运行状态和报告。
 
-## 当前状态
+## 仓库结构
 
-分支已具备 README、忽略规则和统一换行规则，尚未加入 3.0 实现。
+```text
+docs/           设计文档、任务书、提示词和审核清单
+contracts/      IPC、HTTP API、错误码等冻结契约
+python/         Python Gateway、业务编排、Agent
+cpp/fg-device/  设备协议模块
+cpp/fg-media/   媒体、libav、HLS、证据模块
+cpp/fg-data/    唯一 SQLite 模块
+cpp/fg-ops/     运维观测模块
+web/            Vue 3 控制台
+simulators/     外部 Python 设备/媒体/事件模拟器
+scripts/        环境检查、启动和联调脚本
+config/         非敏感配置样例
+data/           运行时数据库目录，不提交 DB 文件
+logs/           运行日志目录
+reference/      2.0 旧资料，不提交 Git
+vendor/         外部依赖下载目录，不提交大包
+```
+
+## 开始开发
+
+1. 阅读根目录 [AGENTS.md](AGENTS.md)。
+2. 阅读 `docs/architecture/` 中的开发计划和数据设计。
+3. 运行环境检查：
+
+```powershell
+.\scripts\verify-env.ps1
+```
+
+4. 安装 FFmpeg 依赖：
+
+```powershell
+.\scripts\install-ffmpeg.ps1
+```
+
+5. 使用 `docs/prompts/00_CODEX总任务.md` 作为 Codex 开发入口。
+6. 四个审核人按照 `docs/reviews/` 下的清单审核 PR。
+
+## Git 分支
+
+- `main`：稳定演示版本。
+- `develop`：日常集成分支。
+- `feat/<scope>`、`fix/<scope>`、`docs/<scope>`：短分支。
+- 禁止直接向 `main` 推送。
+- D4 从 `develop` 创建 `release/4day-demo`，验收后合入 `main`。
+
+## 重要约束
+
+- 不提交 FFmpeg 压缩包、解压目录、数据库、录像、证据、日志或任何密钥。
+- 不提交 `reference/` 和 `vendor/downloads/` 内容。
+- 所有 LLM/Webhook/SMTP 密钥由 `fg-data` 加密保存，Python 只能单次临时取用。
+- 所有权限由唯一应用 root 逐用户、逐条授权，不建立角色模板。
+- 四天目标是可运行主链，不包含真实摄像头全兼容认证和正式 NSIS 安装包。

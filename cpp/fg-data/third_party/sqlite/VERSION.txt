@@ -1,0 +1,4 @@
+Version: 3.54.1
+VersionNumber: 3054001
+SourceDate: 2026-10-16 14:45:20
+SourcePackage: sqlite-amalgamation-3540100.zip
