@@ -23,7 +23,9 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
             QDir().mkpath(dataDir_+"/backups");const QString stamp=QDateTime::currentDateTimeUtc().toString("yyyyMMddHHmmsszzz");
             auto backup=[&](sqlite3* source,const QString& suffix)->bool{sqlite3* destination=nullptr;const QString path=dataDir_+"/backups/"+suffix+"-"+stamp+".db";if(sqlite3_open(path.toUtf8().constData(),&destination)!=SQLITE_OK)return false;sqlite3_backup* b=sqlite3_backup_init(destination,"main",source,"main");if(!b){sqlite3_close(destination);return false;}const int rc=sqlite3_backup_step(b,-1);sqlite3_backup_finish(b);sqlite3_close(destination);return rc==SQLITE_DONE;};
             const bool one=backup(db_,"factoryguard"),two=backup(agentDb_,"agent_scheduler");audit(params.value("requesterUserId").toString(),"SYSTEM_BACKUP","SYSTEM","database","SUCCESS");return QJsonObject{{"factoryguard",one},{"agentScheduler",two},{"backupId",stamp}};
-        }        if(method=="auth.login") return methodAuthLogin(params,e);
+        }        if(method=="auth.bootstrap_status") return methodAuthBootstrapStatus(e);
+        if(method=="auth.bootstrap_root") return methodAuthBootstrapRoot(params,e);
+        if(method=="auth.login") return methodAuthLogin(params,e);
         if(method=="auth.validate") return methodAuthValidate(params,e);
         if(method=="auth.logout") return methodAuthLogout(params,e);
         if(method.startsWith("authz.")) return methodAuthz(method,params,e);
@@ -44,32 +46,28 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
 }
 
 bool DataStore::selftest(QString* error){
-    if (qgetenv("FG_ROOT_PASSWORD").isEmpty()) { QByteArray generated; if(!fgRandomBytes(generated,24)){if(error)*error="selftest password generation failed";return false;} qputenv("FG_ROOT_PASSWORD", generated.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)); }
     if(!open(error)) return false;
-    sqlite3_stmt* s=nullptr;
-    if(!prepare(db_,"SELECT COUNT(*) FROM app_user WHERE is_root=1",&s,error)) return false;
-    if(sqlite3_step(s)!=SQLITE_ROW || sqlite3_column_int(s,0)!=1){sqlite3_finalize(s);if(error)*error="root uniqueness seed failed";return false;}
-    sqlite3_finalize(s);
-    const QString ts=now();
-    QString q="INSERT INTO app_user(id,username,display_name,password_hash,status,is_root,authz_version,must_change_password,created_at,updated_at)"
-              " VALUES('user-root-2','root2','second root','x','ACTIVE',1,1,0,?,?)";
-    sqlite3_stmt* ins=nullptr; if(!prepare(db_,q,&ins,error)) return false;
-    sqlite3_bind_text(ins,1,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(ins,2,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
-    const int rc=sqlite3_step(ins); sqlite3_finalize(ins);
-    if(rc==SQLITE_DONE){if(error)*error="second root was accepted";return false;}
-    sqlite3_stmt* guard=nullptr;if(!prepare(db_,"UPDATE app_user SET status='DISABLED' WHERE is_root=1",&guard,error))return false;if(sqlite3_step(guard)==SQLITE_DONE){sqlite3_finalize(guard);if(error)*error="root was disabled";return false;}sqlite3_finalize(guard);
-    if(!prepare(db_,"DELETE FROM app_user WHERE is_root=1",&guard,error))return false;if(sqlite3_step(guard)==SQLITE_DONE){sqlite3_finalize(guard);if(error)*error="root was deleted";return false;}sqlite3_finalize(guard);
-    ProjectError e; QByteArray pwd=qgetenv("FG_ROOT_PASSWORD");
-    QJsonObject p{{"username","root"},{"password",QString::fromUtf8(pwd)}};
-    QJsonObject login=methodAuthLogin(p,e); if(e.isError()||!login.contains("sessionToken")){if(error)*error=e.message;return false;}
-    const QString token=login.value("sessionToken").toString(); QJsonObject v=methodAuthValidate(QJsonObject{{"token",token}},e);
-    if(e.isError()||!v.value("user").toObject().value("isRoot").toBool()){if(error)*error=e.message;return false;}
+    ProjectError bootstrapError;
+    const auto before=methodAuthBootstrapStatus(bootstrapError);
+    if(bootstrapError.isError()||before.value("initialized").toBool()){if(error)*error="fresh database is not uninitialized";return false;}
+    ProjectError wrongKeyError;
+    methodAuthBootstrapRoot(QJsonObject{{"username","wrong-key-root"},{"displayName","Wrong key"},{"password","StrongTestPassword1!"},{"bootstrapKey","ffffffffffffffffffffffffffffffff"}},wrongKeyError);
+    if(wrongKeyError.code!="FORBIDDEN"){if(error)*error="invalid bootstrap key was accepted";return false;}
+    bootstrapError=ProjectError{};
+    const QJsonObject created=methodAuthBootstrapRoot(QJsonObject{{"username","selftest-root"},{"displayName","Selftest root"},{"password","StrongTestPassword1!"},{"bootstrapKey","0123456789abcdef0123456789abcdef"}},bootstrapError);
+    if(bootstrapError.isError()||!created.value("initialized").toBool()){if(error)*error=bootstrapError.message;return false;}
+    bootstrapError=ProjectError{};
+    const auto after=methodAuthBootstrapStatus(bootstrapError);
+    if(bootstrapError.isError()||!after.value("initialized").toBool()){if(error)*error="bootstrap status did not update";return false;}
+    bootstrapError=ProjectError{};
+    methodAuthBootstrapRoot(QJsonObject{{"username","second-root"},{"displayName","Second root"},{"password","StrongTestPassword2!"},{"bootstrapKey","0123456789abcdef0123456789abcdef"}},bootstrapError);
+    if(bootstrapError.code!="CONFLICT"){if(error)*error="second root was accepted";return false;}
+    ProjectError loginError;
+    const QJsonObject login=methodAuthLogin(QJsonObject{{"username","selftest-root"},{"password","StrongTestPassword1!"}},loginError);
+    if(loginError.isError()||!login.contains("sessionToken")){if(error)*error=loginError.message;return false;}
+    const QString token=login.value("sessionToken").toString();
+    ProjectError validateError;
+    const QJsonObject context=methodAuthValidate(QJsonObject{{"token",token}},validateError);
+    if(validateError.isError()||!context.value("user").toObject().value("isRoot").toBool()){if(error)*error=validateError.message;return false;}
     return true;
 }
-
-
-
-
-
-
-

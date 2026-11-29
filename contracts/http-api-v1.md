@@ -6,7 +6,9 @@ All routes are served by Python. Authentication uses an HttpOnly session cookie.
 
 | Method | Path | Permission |
 | --- | --- | --- |
-| POST | `/api/auth/login` | public |
+| GET | `/api/bootstrap/status` | public; reports whether the unique root is initialized |
+| POST | `/api/bootstrap/root` | requires `X-FactoryGuard-Setup: 1` and the 128-bit deployment key; can run once from the configured listening interface |
+| POST | `/api/auth/login` | public; returns `409` until root initialization completes |
 | POST | `/api/auth/logout` | authenticated |
 | GET | `/api/me` | authenticated |
 | GET | `/health` | public |

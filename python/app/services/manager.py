@@ -170,10 +170,9 @@ class ModuleManager:
         env = os.environ.copy()
         env["FG_DATA_DIR"] = str(settings.data_dir)
         env["FG_SECRET_KEY_FILE"] = str(settings.secret_key_file)
+        env["FG_BOOTSTRAP_KEY_HASH"] = settings.bootstrap_key_hash
         if settings.ipc_dir:
             env["FG_IPC_DIR"] = str(settings.ipc_dir)
-        env["FG_ROOT_USERNAME"] = settings.root_username
-        env["FG_ROOT_PASSWORD"] = settings.root_password
         env["FG_OPERATOR_PASSWORD"] = settings.operator_password
         argv = [str(exe), *extra]
         if name == "data":
@@ -203,6 +202,7 @@ class ModuleManager:
             env = os.environ.copy()
             env["FG_DATA_DIR"] = str(settings.data_dir)
             env["FG_SECRET_KEY_FILE"] = str(settings.secret_key_file)
+            env["FG_BOOTSTRAP_KEY_HASH"] = settings.bootstrap_key_hash
             if settings.ipc_dir:
                 env["FG_IPC_DIR"] = str(settings.ipc_dir)
             if getattr(sys, "frozen", False):

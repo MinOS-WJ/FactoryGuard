@@ -17,8 +17,7 @@ class Settings:
     ipc_dir: Path | None
     secret_key_file: Path
     sim_token: str
-    root_username: str
-    root_password: str
+    bootstrap_key_hash: str
     operator_password: str
 
     @classmethod
@@ -46,8 +45,7 @@ class Settings:
             ipc_dir=ipc_dir,
             secret_key_file=secret_key_file,
             sim_token=os.environ.get("FG_SIMULATOR_TOKEN", ""),
-            root_username=os.environ.get("FG_ROOT_USERNAME", "root"),
-            root_password=os.environ.get("FG_ROOT_PASSWORD", ""),
+            bootstrap_key_hash=os.environ.get("FG_BOOTSTRAP_KEY_HASH", ""),
             operator_password=os.environ.get("FG_OPERATOR_PASSWORD", ""),
         )
 

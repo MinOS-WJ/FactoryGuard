@@ -5,6 +5,7 @@ import type { AuthContext } from '../api/types'
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     context: null as AuthContext | null,
+    initialized: null as boolean | null,
     loading: false,
   }),
   getters: {
@@ -23,6 +24,16 @@ export const useAuthStore = defineStore('auth', {
       } finally {
         this.loading = false
       }
+    },
+    async checkBootstrap() {
+      if (this.initialized !== null) return this.initialized
+      try {
+        const result = await api<{ initialized: boolean }>('/api/bootstrap/status')
+        this.initialized = Boolean(result.initialized)
+      } catch {
+        this.initialized = false
+      }
+      return this.initialized
     },
     async fetchMe() {
       try {

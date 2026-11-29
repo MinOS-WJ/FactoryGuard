@@ -211,6 +211,13 @@ class LoginBody(BaseModel):
     password: str
 
 
+class BootstrapBody(BaseModel):
+    username: str
+    displayName: str
+    password: str
+    bootstrapKey: str
+
+
 class ActionBody(BaseModel):
     action: str
     note: str = ""
@@ -275,6 +282,24 @@ async def health() -> dict[str, Any]:
     return {"status": "READY" if ready else "DEGRADED", "pythonPid": os.getpid(), "modules": modules, "timestamp": time.time()}
 
 
+@app.get("/api/bootstrap/status")
+async def bootstrap_status() -> dict[str, Any]:
+    try:
+        return (await data.acall("auth.bootstrap_status")).result
+    except IpcError as exc:
+        raise _http_error(exc) from exc
+
+
+@app.post("/api/bootstrap/root")
+async def bootstrap_root(body: BootstrapBody, request: Request) -> dict[str, Any]:
+    if request.headers.get("X-FactoryGuard-Setup") != "1":
+        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": "setup confirmation header is required"})
+    try:
+        return (await data.acall("auth.bootstrap_root", body.model_dump())).result
+    except IpcError as exc:
+        raise _http_error(exc) from exc
+
+
 @app.post("/api/auth/login")
 async def login(body: LoginBody, request: Request, response: Response) -> dict[str, Any]:
     key = f"{request.client.host if request.client else 'unknown'}|{body.username.strip().lower()}"
@@ -285,6 +310,9 @@ async def login(body: LoginBody, request: Request, response: Response) -> dict[s
     if len(attempts) >= 5:
         raise HTTPException(status_code=429, detail={"code": "RATE_LIMITED", "message": "too many login attempts", "retryable": True})
     try:
+        bootstrap = (await data.acall("auth.bootstrap_status")).result
+        if not bootstrap.get("initialized"):
+            raise HTTPException(status_code=409, detail={"code": "CONFLICT", "message": "root initialization required"})
         result = (await data.acall("auth.login", body.model_dump())).result
         LOGIN_FAILURES.pop(key, None)
     except IpcError as exc:

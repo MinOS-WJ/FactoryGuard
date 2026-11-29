@@ -301,31 +301,6 @@ bool DataStore::seed(QString* error) {
       "('policy-ch3','ch-3','hybrid',7,10737418240,1),('policy-ch4','ch-4','hybrid',7,10737418240,1);").arg(ts);
     if (!exec(db_,q,error)) return false;
 
-    sqlite3_stmt* count = nullptr;
-    if (!prepare(db_,"SELECT COUNT(*) FROM app_user WHERE is_root=1",&count,error)) return false;
-    const bool hasRoot = sqlite3_step(count)==SQLITE_ROW && sqlite3_column_int(count,0)>0;
-    sqlite3_finalize(count);
-    if (!hasRoot) {
-        QByteArray pwdEnv = qgetenv("FG_ROOT_PASSWORD");
-        if (pwdEnv.isEmpty()) {
-            QByteArray randomPassword;
-            if (!fgRandomBytes(randomPassword, 24)) { if (error) *error = "root password generation failed"; return false; }
-            pwdEnv = randomPassword.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-            QFile bootstrap(QDir(dataDir_).filePath("bootstrap-root-password.txt"));
-            if (bootstrap.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                bootstrap.write("username=root\npassword=" + pwdEnv + "\n");
-                bootstrap.close();
-            }
-        }
-        const QString hash = fgPasswordHash(QString::fromUtf8(pwdEnv));
-        if (hash.isEmpty()) { if(error)*error="password hash failed"; return false; }
-        q = "INSERT INTO app_user(id,username,display_name,password_hash,status,is_root,authz_version,must_change_password,created_at,updated_at)"
-            " VALUES('user-root','root','应用 root',?, 'ACTIVE',1,1,0,?,?)";
-        sqlite3_stmt* s = nullptr; if(!prepare(db_,q,&s,error)) return false;
-        sqlite3_bind_text(s,1,hash.toUtf8().constData(),-1,SQLITE_TRANSIENT);
-        sqlite3_bind_text(s,2,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT); sqlite3_bind_text(s,3,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
-        const bool ok=sqlite3_step(s)==SQLITE_DONE; sqlite3_finalize(s); if(!ok){if(error)*error=QString::fromUtf8(sqlite3_errmsg(db_));return false;}
-    }
     QByteArray opPwd = qgetenv("FG_OPERATOR_PASSWORD");
     if (opPwd.isEmpty()) {
         QByteArray randomPassword;

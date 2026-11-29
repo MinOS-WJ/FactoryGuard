@@ -52,6 +52,8 @@ private:
                            QJsonObject& result, ProjectError& error);
     void saveIdempotent(const QString& actor, const QString& endpoint, const QString& key,
                         const QJsonObject& result);
+    QJsonObject methodAuthBootstrapStatus(ProjectError& e);
+    QJsonObject methodAuthBootstrapRoot(const QJsonObject& p, ProjectError& e);
     QJsonObject methodAuthLogin(const QJsonObject& p, ProjectError& e);
     QJsonObject methodAuthValidate(const QJsonObject& p, ProjectError& e);
     QJsonObject methodAuthLogout(const QJsonObject& p, ProjectError& e);

@@ -22,11 +22,19 @@ def _login(client: httpx.Client, username: str, password: str) -> tuple[dict, st
 
 @pytest.mark.skipif(os.environ.get("FG_RUN_LIVE") != "1", reason="requires running FactoryGuard integration environment")
 def test_mainchain_live() -> None:
+    root_username = os.environ.get("FG_ROOT_USERNAME", "root")
+    bootstrap_key = os.environ.get("FG_BOOTSTRAP_KEY", "")
     root_password = os.environ["FG_ROOT_PASSWORD"]
     operator_password = os.environ["FG_OPERATOR_PASSWORD"]
     with _client() as client:
+        bootstrap = client.get("/api/bootstrap/status")
+        assert bootstrap.status_code == 200
+        if not bootstrap.json()["initialized"]:
+            created = client.post("/api/bootstrap/root", headers={"X-FactoryGuard-Setup": "1"},
+                                  json={"username": root_username, "displayName": "测试 root", "password": root_password, "bootstrapKey": bootstrap_key})
+            assert created.status_code == 200, created.text
         assert client.get("/api/me").status_code == 401
-        _, csrf = _login(client, "root", root_password)
+        _, csrf = _login(client, root_username, root_password)
         me = client.get("/api/me").json()
         assert me["user"]["isRoot"] is True
         settings_page = client.get("/settings")

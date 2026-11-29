@@ -4,6 +4,7 @@ import { useAuthStore } from './stores/auth'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/setup', name: 'setup', component: () => import('./views/SetupView.vue'), meta: { public: true } },
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
     {
       path: '/',
@@ -28,6 +29,9 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  const initialized = await auth.checkBootstrap()
+  if (!initialized) return to.name === 'setup' ? true : { name: 'setup' }
+  if (to.name === 'setup') return auth.context ? '/' : { name: 'login' }
   if (to.meta.public) {
     if (to.name === 'login' && auth.context) return '/'
     return true

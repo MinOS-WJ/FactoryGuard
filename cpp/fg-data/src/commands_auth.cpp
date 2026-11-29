@@ -3,10 +3,50 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
 
 static void err(ProjectError& e,const QString& c,const QString& m,bool r=false){e.code=c;e.message=m;e.retryable=r;}
+
+QJsonObject DataStore::methodAuthBootstrapStatus(ProjectError& e){
+    sqlite3_stmt* s=nullptr;
+    if(!prepare(db_,"SELECT COUNT(*) FROM app_user WHERE is_root=1",&s,nullptr)){err(e,"INTERNAL","bootstrap status query failed");return {};}
+    const bool initialized=sqlite3_step(s)==SQLITE_ROW&&sqlite3_column_int(s,0)==1;sqlite3_finalize(s);
+    return QJsonObject{{"initialized",initialized},{"keyRequired",!qEnvironmentVariable("FG_BOOTSTRAP_KEY_HASH").isEmpty()}};
+}
+
+QJsonObject DataStore::methodAuthBootstrapRoot(const QJsonObject& p,ProjectError& e){
+    const QString username=p.value("username").toString().trimmed();
+    const QString displayName=p.value("displayName").toString().trimmed();
+    const QString password=p.value("password").toString();
+    const QString bootstrapKey=p.value("bootstrapKey").toString().trimmed().toLower();
+    const QString expectedHash=qEnvironmentVariable("FG_BOOTSTRAP_KEY_HASH").trimmed().toLower();
+    if(expectedHash.size()!=64){err(e,"FORBIDDEN","bootstrap key is not configured");return {};}
+    if(!QRegularExpression("^[0-9a-f]{32}$").match(bootstrapKey).hasMatch()){err(e,"BAD_REQUEST","bootstrap key must be 32 hexadecimal characters");return {};}
+    const QByteArray actualHash=fgSha256Hex(bootstrapKey.toUtf8()).toLatin1().toLower();
+    unsigned char hashDiff=0;
+    for(int i=0;i<actualHash.size();++i)hashDiff|=static_cast<unsigned char>(actualHash[i]^expectedHash.toLatin1()[i]);
+    if(hashDiff!=0){err(e,"FORBIDDEN","invalid bootstrap key");return {};}
+    const QRegularExpression usernamePattern("^[A-Za-z0-9._-]{3,32}$");
+    if(!usernamePattern.match(username).hasMatch()){err(e,"BAD_REQUEST","username must be 3-32 characters using letters, numbers, dot, underscore or hyphen");return {};}
+    if(displayName.isEmpty()||displayName.size()>64){err(e,"BAD_REQUEST","displayName is required and must be at most 64 characters");return {};}
+    if(password.size()<12||password.size()>128){err(e,"BAD_REQUEST","password must be 12-128 characters");return {};}
+    if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){err(e,"INTERNAL","bootstrap transaction failed");return {};}
+    sqlite3_stmt* s=nullptr;
+    if(!prepare(db_,"SELECT COUNT(*) FROM app_user WHERE is_root=1",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);return {};}
+    const bool exists=sqlite3_step(s)==SQLITE_ROW&&sqlite3_column_int(s,0)>0;sqlite3_finalize(s);
+    if(exists){exec(db_,"ROLLBACK;",nullptr);err(e,"CONFLICT","root account is already initialized");return {};}
+    const QString hash=fgPasswordHash(password);if(hash.isEmpty()){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","password hash failed");return {};}
+    const QString ts=now();
+    if(!prepare(db_,"INSERT INTO app_user(id,username,display_name,password_hash,status,is_root,authz_version,must_change_password,created_at,updated_at) VALUES('user-root',?,?,?,'ACTIVE',1,1,0,?,?)",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);return {};}
+    sqlite3_bind_text(s,1,username.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,displayName.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+    sqlite3_bind_text(s,3,hash.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+    if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(db_,"ROLLBACK;",nullptr);err(e,"CONFLICT","root account could not be created");return {};}sqlite3_finalize(s);
+    if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","bootstrap commit failed");return {};}
+    audit("user-root","ROOT_BOOTSTRAP","USER","user-root","SUCCESS",username);
+    return QJsonObject{{"initialized",true},{"user",QJsonObject{{"id","user-root"},{"username",username},{"displayName",displayName},{"isRoot",true}}}};
+}
 
 QJsonObject DataStore::methodAuthLogin(const QJsonObject& p, ProjectError& e){
     const QString username=p.value("username").toString().trimmed();

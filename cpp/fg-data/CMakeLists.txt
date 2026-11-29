@@ -17,6 +17,7 @@ if(WIN32)
 endif()
 enable_testing()
 add_test(NAME fg-data-selftest COMMAND fg-data --selftest --data-dir "${CMAKE_BINARY_DIR}/selftest-data")
+set_tests_properties(fg-data-selftest PROPERTIES ENVIRONMENT "FG_BOOTSTRAP_KEY_HASH=3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9")
 
 
 
