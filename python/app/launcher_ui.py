@@ -211,7 +211,7 @@ class LauncherWindow:
         repository = Path(__file__).resolve().parents[2]
         if mode == "--service":
             return [sys.executable, str(repository / "python" / "launcher.py"), mode]
-        return [sys.executable, str(repository / "simulators" / "rtsp_source.py")]
+        return [sys.executable, str(repository / "simulators" / "rtsp_cli.py"), "--headless"]
 
     def _path_from_env(self, name: str, default: str) -> Path:
         value = os.environ.get(name, default)
@@ -258,7 +258,7 @@ class LauncherWindow:
         sim_env["FG_MEDIAMTX"] = str(self._path_from_env("FG_MEDIAMTX", "../rtsp-simulator/tools/mediamtx/mediamtx.exe"))
         sim_env["FG_VIDEO_DIR"] = str(self._path_from_env("FG_VIDEO_DIR", "../rtsp-simulator/videos"))
         if simulator_exe.exists():
-            self.simulator = self._spawn([str(simulator_exe)], simulator_exe.parent, "simulator", sim_env)
+            self.simulator = self._spawn([str(simulator_exe), "--headless"], simulator_exe.parent, "simulator", sim_env)
         else:
             self.simulator = self._spawn(self._runtime_command("--simulator"), self.root, "simulator", sim_env)
         env = os.environ.copy()

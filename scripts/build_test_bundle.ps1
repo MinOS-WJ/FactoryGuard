@@ -57,11 +57,12 @@ $simDist = Join-Path $root 'python/build/pyinstaller-simulator/rtsp-simulator'
   --hidden-import tkinter --hidden-import tkinter.ttk (Join-Path $root 'python/launcher.py')
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller app build failed' }
 
-& $Python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name rtsp-simulator `
+& $Python -m PyInstaller --noconfirm --clean --onedir --windowed --contents-directory _internal --name rtsp-simulator `
   --distpath (Join-Path $root 'python/build/pyinstaller-simulator') `
   --workpath (Join-Path $root 'python/build/pyinstaller-simulator-work') `
   --specpath (Join-Path $root 'python/build/pyinstaller-simulator-spec') `
   --paths $root --paths (Join-Path $root 'simulators') --collect-submodules simulators `
+  --hidden-import tkinter --hidden-import tkinter.ttk `
   (Join-Path $root 'simulators/rtsp_cli.py')
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller simulator build failed' }
 
@@ -73,6 +74,13 @@ Copy-Item -LiteralPath (Join-Path $appTarget '_internal/_tcl_data') -Destination
 Copy-Item -LiteralPath (Join-Path $appTarget '_internal/_tk_data') -Destination (Join-Path $appLib 'tk8.6') -Recurse -Force
 if (Test-Path -LiteralPath (Join-Path $appTarget '_internal/tcl8')) {
   Copy-Item -LiteralPath (Join-Path $appTarget '_internal/tcl8') -Destination (Join-Path $appLib 'tcl8') -Recurse -Force
+}
+$simLib = Join-Path $simTarget 'lib'
+New-Item -ItemType Directory -Force -Path $simLib | Out-Null
+Copy-Item -LiteralPath (Join-Path $simTarget '_internal/_tcl_data') -Destination (Join-Path $simLib 'tcl8.6') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $simTarget '_internal/_tk_data') -Destination (Join-Path $simLib 'tk8.6') -Recurse -Force
+if (Test-Path -LiteralPath (Join-Path $simTarget '_internal/tcl8')) {
+  Copy-Item -LiteralPath (Join-Path $simTarget '_internal/tcl8') -Destination (Join-Path $simLib 'tcl8') -Recurse -Force
 }
 
 $binRoot = Join-Path $appTarget 'bin'
@@ -99,8 +107,8 @@ Copy-Item -Path (Join-Path $root 'web/dist/*') -Destination $webTarget -Recurse 
 $simReadme = @(
   'FactoryGuard RTSP Simulator',
   '',
-  'Double-click rtsp-simulator.exe to start four RTSP test streams.',
-  'Keep this console window open while testing. Press Ctrl+C or close the window to stop.',
+  'Double-click rtsp-simulator.exe to open the graphical controller.',
+  'Choose 1-4 channels, then click the start button. Click stop or close the window to stop all streams.',
   '',
   'RTSP URLs:',
   '  rtsp://127.0.0.1:8554/ch1',
@@ -108,8 +116,8 @@ $simReadme = @(
   '  rtsp://127.0.0.1:8554/ch3',
   '  rtsp://127.0.0.1:8554/ch4',
   '',
-  'The main FactoryGuard launcher starts this simulator automatically.',
-  'Do not start a second copy while FactoryGuard is already running; port 8554 will be occupied.',
+  'The main FactoryGuard launcher starts this simulator automatically in headless mode.',
+  'Do not start a second simulator while FactoryGuard is already running; port 8554 will be occupied.',
   'Runtime logs are written to this directory under logs\.'
 ) -join [Environment]::NewLine
 Set-Content -LiteralPath (Join-Path $simTarget 'README.txt') -Value $simReadme -Encoding utf8

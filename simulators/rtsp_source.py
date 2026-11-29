@@ -92,7 +92,9 @@ def _onvif_match(index: int, source_channel: int | None = None) -> bytes:
 </e:Envelope>'''.encode("utf-8")
 
 
-def start_onvif_discovery(channels: int) -> None:
+def start_onvif_discovery(channels: int) -> threading.Event:
+    stop_event = threading.Event()
+
     def serve() -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -114,14 +116,17 @@ def start_onvif_discovery(channels: int) -> None:
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
             except OSError:
                 pass
+            sock.settimeout(0.5)
         except OSError as exc:
             print(f"ONVIF discovery simulator unavailable: {exc}", file=sys.stderr, flush=True)
             sock.close()
             return
         print("ONVIF discovery simulator listening on UDP 3702", flush=True)
-        while True:
+        while not stop_event.is_set():
             try:
                 payload, sender = sock.recvfrom(65535)
+            except socket.timeout:
+                continue
             except OSError:
                 return
             if b"Probe" not in payload:
@@ -131,72 +136,140 @@ def start_onvif_discovery(channels: int) -> None:
                     sock.sendto(_onvif_match(index, {5: 1, 6: 2}.get(index)), sender)
                 except OSError:
                     return
+        sock.close()
 
     threading.Thread(target=serve, name="factoryguard-onvif-discovery", daemon=True).start()
+    return stop_event
 
 
-def main() -> int:
+class SimulatorRuntime:
+    def __init__(
+        self,
+        channels: int = 4,
+        duration: int = 7200,
+        video_dir: Path = DEFAULT_VIDEO_DIR,
+        synthetic: bool = False,
+    ) -> None:
+        self.channels = channels
+        self.duration = duration
+        self.video_dir = video_dir
+        self.synthetic = synthetic
+        self.videos: list[Path] = []
+        self.server: subprocess.Popen[bytes] | None = None
+        self.publishers: list[tuple[int, subprocess.Popen[bytes], BinaryIO]] = []
+        self.server_log: BinaryIO | None = None
+        self.discovery_stop: threading.Event | None = None
+        self.error = ""
+
+    def running(self) -> bool:
+        return self.server is not None and self.server.poll() is None
+
+    def publishers_running(self) -> bool:
+        return bool(self.publishers) and any(process.poll() is None for _, process, _ in self.publishers)
+
+    def start(self) -> tuple[int, str]:
+        if self.running():
+            return 3, "RTSP simulator is already running."
+        if not 1 <= self.channels <= 4:
+            return 2, "channels must be between 1 and 4"
+        if not FFMPEG.exists() or not MEDIAMTX.exists():
+            return 2, f"missing test dependency; ffmpeg={FFMPEG.exists()} mediamtx={MEDIAMTX.exists()}"
+        if _port_in_use(8554):
+            return 3, (
+                "FactoryGuard RTSP simulator cannot start: TCP port 8554 is already in use. "
+                "The main FactoryGuard launcher may already be running its simulator."
+            )
+        try:
+            self.videos = discover_videos(self.video_dir, self.synthetic)
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+            self.discovery_stop = start_onvif_discovery(self.channels)
+            self.server_log = open(LOG_DIR / "mediamtx.log", "wb")
+            self.server = subprocess.Popen(
+                [str(MEDIAMTX)],
+                cwd=str(MEDIAMTX.parent),
+                stdout=subprocess.DEVNULL,
+                stderr=self.server_log,
+            )
+            time.sleep(1.5)
+            if self.server.poll() is not None:
+                raise RuntimeError("MediaMTX exited during startup")
+            for index in range(1, self.channels + 1):
+                video = self.videos[(index - 1) % len(self.videos)] if self.videos else None
+                publisher_log = open(LOG_DIR / f"rtsp-ch{index}.log", "wb")
+                process = subprocess.Popen(
+                    publisher_command(index, self.duration, video),
+                    stdout=subprocess.DEVNULL,
+                    stderr=publisher_log,
+                )
+                self.publishers.append((index, process, publisher_log))
+            return 0, "RTSP simulator started."
+        except Exception as exc:
+            self.error = str(exc)
+            self.stop()
+            return 1, self.error
+
+    @staticmethod
+    def _terminate(process: subprocess.Popen[bytes] | None, timeout: float = 5) -> None:
+        if not process or process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+
+    def stop(self) -> None:
+        for _, process, stream_log in self.publishers:
+            self._terminate(process)
+            stream_log.close()
+        self.publishers.clear()
+        self._terminate(self.server)
+        self.server = None
+        if self.server_log:
+            self.server_log.close()
+            self.server_log = None
+        if self.discovery_stop:
+            self.discovery_stop.set()
+            self.discovery_stop = None
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="FactoryGuard external RTSP simulator using MediaMTX")
+    parser.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--channels", type=int, default=4)
     parser.add_argument("--duration", type=int, default=7200)
     parser.add_argument("--video-dir", type=Path, default=DEFAULT_VIDEO_DIR)
     parser.add_argument("--synthetic", action="store_true", help="Force synthetic test sources")
-    args = parser.parse_args()
-    if not FFMPEG.exists() or not MEDIAMTX.exists():
-        print(f"missing test dependency; ffmpeg={FFMPEG.exists()} mediamtx={MEDIAMTX.exists()}", file=sys.stderr)
-        _pause_after_error()
-        return 2
-    if _port_in_use(8554):
-        print("FactoryGuard RTSP simulator cannot start: TCP port 8554 is already in use.", file=sys.stderr)
-        print("The main FactoryGuard launcher may already be running its simulator.", file=sys.stderr)
-        print("Stop the running launcher/simulator first, then try again.", file=sys.stderr)
-        _pause_after_error()
-        return 3
-    videos = discover_videos(args.video_dir, args.synthetic)
-    if videos:
-        print(f"using {len(videos)} recording(s) from {args.video_dir}", flush=True)
+    args = parser.parse_args(argv)
+    runtime = SimulatorRuntime(args.channels, args.duration, args.video_dir, args.synthetic)
+    code, message = runtime.start()
+    if code:
+        print(message, file=sys.stderr, flush=True)
+        if code == 2:
+            _pause_after_error()
+        return code
+    if runtime.videos:
+        print(f"using {len(runtime.videos)} recording(s) from {args.video_dir}", flush=True)
     else:
         print("using synthetic test sources", flush=True)
-    LOG_DIR.mkdir(exist_ok=True)
-    start_onvif_discovery(args.channels)
-    server_log = open(LOG_DIR / "mediamtx.log", "wb")
-    server = subprocess.Popen([str(MEDIAMTX)], cwd=str(MEDIAMTX.parent), stdout=subprocess.DEVNULL, stderr=server_log)
-    publishers: list[tuple[int, subprocess.Popen[bytes], BinaryIO]] = []
+    for index, process, _ in runtime.publishers:
+        video = runtime.videos[(index - 1) % len(runtime.videos)] if runtime.videos else None
+        source = video.name if video else "synthetic testsrc2"
+        print(f"RTSP channel {index}: rtsp://127.0.0.1:8554/ch{index} source={source} pid={process.pid}", flush=True)
+    print("FactoryGuard RTSP simulator is running. Press Ctrl+C to stop.", flush=True)
     try:
-        time.sleep(1.5)
-        for i in range(1, args.channels + 1):
-            video = videos[(i - 1) % len(videos)] if videos else None
-            publisher_log = open(LOG_DIR / f"rtsp-ch{i}.log", "wb")
-            proc = subprocess.Popen(publisher_command(i, args.duration, video), stdout=subprocess.DEVNULL, stderr=publisher_log)
-            publishers.append((i, proc, publisher_log))
-            source = video.name if video else "synthetic testsrc2"
-            print(f"RTSP channel {i}: rtsp://127.0.0.1:8554/ch{i} source={source} pid={proc.pid}", flush=True)
-        print("FactoryGuard RTSP simulator is running. Press Ctrl+C to stop.", flush=True)
-        while True:
-            if server.poll() is not None:
-                print("MediaMTX exited", file=sys.stderr)
-                return 1
-            if all(p.poll() is not None for _, p, _ in publishers):
-                return 1
+        while runtime.running() and runtime.publishers_running():
             time.sleep(2)
+        if runtime.running() and not runtime.publishers_running():
+            print("all RTSP publishers exited", file=sys.stderr, flush=True)
+        elif not runtime.running():
+            print("MediaMTX exited", file=sys.stderr, flush=True)
+        return 1
     except KeyboardInterrupt:
         return 0
     finally:
-        for _, proc, stream_log in publishers:
-            if proc.poll() is None:
-                proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            stream_log.close()
-        if server.poll() is None:
-            server.terminate()
-            try:
-                server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                server.kill()
-        server_log.close()
+        runtime.stop()
 
 
 if __name__ == "__main__":
