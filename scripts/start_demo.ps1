@@ -17,8 +17,15 @@ function Read-RequiredSecret([string]$Name, [string]$Prompt) {
   }
 }
 
-Read-RequiredSecret 'FG_ROOT_PASSWORD' 'Set the local root password'
 Read-RequiredSecret 'FG_OPERATOR_PASSWORD' 'Set the local operator password'
+if (-not $env:FG_BOOTSTRAP_KEY_HASH) {
+  $bytes = New-Object byte[] 16
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+  $bootstrapKey = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+  $env:FG_BOOTSTRAP_KEY_HASH = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($bootstrapKey))).ToLowerInvariant()
+  Write-Host "FactoryGuard root initialization key: $bootstrapKey"
+}
 if (-not $env:FG_SIMULATOR_TOKEN) {
   $env:FG_SIMULATOR_TOKEN = [guid]::NewGuid().ToString('N')
 }
@@ -26,7 +33,7 @@ if (-not $env:FG_SIMULATOR_TOKEN) {
 $simulator = Start-Process -FilePath $Python -ArgumentList @('simulators/rtsp_source.py', '--channels', '4', '--duration', '8100') -WorkingDirectory $root -WindowStyle Hidden -PassThru
 try {
   Start-Sleep -Seconds 2
-  & $Python 'python/launcher.py'
+  & $Python 'python/launcher.py' --service
 } finally {
   if (-not $simulator.HasExited) { Stop-Process -Id $simulator.Id -Force }
 }

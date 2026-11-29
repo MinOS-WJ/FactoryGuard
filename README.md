@@ -46,11 +46,12 @@ docs/            架构、团队任务、审核清单与测试说明
 - SQLite 3.54.1 amalgamation：`cpp/fg-data/third_party/sqlite/`
 - 前端：Windows 使用仓库内便携 Node 24；Ubuntu 使用系统 Node/npm。
 
-首次启动前设置本地口令。口令不得提交到 Git：
+开发环境启动前设置 operator 口令和初始化密钥；root 账号不再自动创建：
 
 ```powershell
-$env:FG_ROOT_PASSWORD = '<选择强口令>'
 $env:FG_OPERATOR_PASSWORD = '<选择强口令>'
+$env:FG_BOOTSTRAP_KEY = '<32 位十六进制初始化密钥>'
+$env:FG_BOOTSTRAP_KEY_HASH = '<该密钥的 SHA-256 十六进制值>'
 $env:FG_SIMULATOR_TOKEN = '<本地随机测试令牌>'
 ```
 
@@ -101,15 +102,19 @@ Pop-Location
 pwsh -File scripts/build_test_bundle.ps1
 ```
 
-产物位于 `C:\Users\13871\Desktop\FG3.0\testbuild`，包含 PyInstaller 单目录 Python 运行环境、四个 C++ 模块及 DLL、前端生产资源、MediaMTX、视频素材、配置和启动脚本。
+产物位于 `C:\Users\13871\Desktop\FG3.0\testbuild`：
 
-```powershell
-cd C:\Users\13871\Desktop\FG3.0\testbuild
-pwsh -File .\start.ps1
-pwsh -File .\stop.ps1
+```text
+testbuild/
+  app/              FactoryGuard 主程序单目录
+  rtsp-simulator/   自动推流测试工具单目录
+  INITIAL-ROOT-KEY.txt
+  VERSION.json
 ```
 
-测试账号写入 `testbuild/data/test-credentials.txt`，不进入 Git。测试 LLM 非敏感配置在 `testbuild/config/test-provider.json`；API Key 通过系统设置保存到 `fg-data`：Windows 使用 DPAPI，Ubuntu 使用 AES-256-GCM 与 0600 主密钥文件。
+直接双击 `testbuild\app\factoryguard.exe`。启动控制器会自动启动应用服务和推流工具，并提供“启动服务”“停止服务”“打开控制台”按钮。启动器可配置监听地址与端口；默认 `127.0.0.1:9995`，选择 `0.0.0.0` 后同一网络内的其他电脑可访问。首次启动需要在浏览器中输入 `INITIAL-ROOT-KEY.txt` 中的 128 位密钥，并创建唯一的 root 管理员；账号名称可自定义。
+
+测试账号写入 `testbuild\app\data\test-credentials.txt`，不进入 Git。测试 LLM 非敏感配置在 `testbuild/config/test-provider.json`；API Key 通过系统设置保存到 `fg-data`：Windows 使用 DPAPI，Ubuntu 使用 AES-256-GCM 与 0600 主密钥文件。
 
 ## 启动
 

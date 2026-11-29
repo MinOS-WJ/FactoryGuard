@@ -84,6 +84,26 @@ static QString scopeValue(const QString& scopes,const QString& marker){
     }
     return {};
 }
+static QJsonArray simulatedDevices(){
+    QJsonArray devices;
+    for(int index=1;index<=4;++index){
+        const QString channel=QStringLiteral("ch%1").arg(index);
+        const QString sourceRef=QStringLiteral("simulator:%1").arg(channel);
+        const QString name=QStringLiteral("FactoryGuard Simulator %1").arg(index,2,10,QLatin1Char('0'));
+        const QString endpoint=QStringLiteral("urn:uuid:factoryguard-sim-%1").arg(index,2,10,QLatin1Char('0'));
+        const QString xaddr=QStringLiteral("http://127.0.0.1:%1/onvif/device_service").arg(8080+index);
+        QJsonArray channels;
+        channels.append(QJsonObject{{"code",channel},{"name",name+" main"}});
+        devices.append(QJsonObject{
+            {"externalId",endpoint},{"name",name},{"protocol","ONVIF"},
+            {"manufacturer","FactoryGuard"},{"model","FG-SIM-720P"},
+            {"address","127.0.0.1"},{"port",8080+index},{"xaddr",xaddr},
+            {"sourceRef",sourceRef},{"channels",channels},{"available",true}
+        });
+    }
+    return devices;
+}
+
 static QJsonArray discoverDevices(){
     QUdpSocket socket;
     if(!socket.bind(QHostAddress::AnyIPv4,0,QUdpSocket::ShareAddress)){
@@ -130,6 +150,9 @@ static QJsonArray discoverDevices(){
                 {"sourceRef",sourceRef},{"channels",channels},{"available",true}
             });
         }
+    }
+    if(found.isEmpty() && qEnvironmentVariable("FG_DEVICE_SIMULATOR_FALLBACK") == "1"){
+        return simulatedDevices();
     }
     QJsonArray devices;
     for(const auto& device:found)devices.append(device);

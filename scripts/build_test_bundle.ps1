@@ -8,13 +8,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
-$target = Join-Path $root 'testbuild'
-if (Test-Path -LiteralPath $target) {
-  $resolvedTarget = (Resolve-Path -LiteralPath $target).Path
+$bundleRoot = Join-Path $root 'testbuild'
+$appTarget = Join-Path $bundleRoot 'app'
+$simTarget = Join-Path $bundleRoot 'rtsp-simulator'
+if (Test-Path -LiteralPath $bundleRoot) {
+  $resolvedTarget = (Resolve-Path -LiteralPath $bundleRoot).Path
   if (-not $resolvedTarget.StartsWith($root + '\')) { throw "unsafe test target: $resolvedTarget" }
   Remove-Item -LiteralPath $resolvedTarget -Recurse -Force
 }
-New-Item -ItemType Directory -Force -Path $target | Out-Null
+New-Item -ItemType Directory -Force -Path $bundleRoot,$appTarget,$simTarget | Out-Null
 $env:PATH = "C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Ninja;$NodeRoot;$env:PATH"
 
 if (-not $SkipBuilds) {
@@ -41,46 +43,71 @@ if (-not $SkipBuilds) {
   } finally { Pop-Location }
 }
 
-$pyDist = Join-Path $root 'python/build/pyinstaller/factoryguard'
-$pyWork = Join-Path $root 'python/build/pyinstaller-work'
-$pySpec = Join-Path $root 'python/build/pyinstaller-spec'
-& $Python -m PyInstaller --noconfirm --clean --onedir --contents-directory _internal --name factoryguard --distpath (Join-Path $root 'python/build/pyinstaller') --workpath $pyWork --specpath $pySpec --paths (Join-Path $root 'python') --paths $root --collect-submodules app --collect-submodules uvicorn --collect-submodules fastapi --collect-submodules starlette --collect-submodules pydantic --collect-submodules anyio --collect-submodules websockets --collect-submodules httpx --collect-submodules httpcore --collect-submodules dotenv --hidden-import simulators.rtsp_source (Join-Path $root 'python/launcher.py')
-if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed' }
-Copy-Item -Path (Join-Path $pyDist '*') -Destination $target -Recurse -Force
+$appDist = Join-Path $root 'python/build/pyinstaller-app/factoryguard'
+$simDist = Join-Path $root 'python/build/pyinstaller-simulator/rtsp-simulator'
+& $Python -m PyInstaller --noconfirm --clean --onedir --windowed --contents-directory _internal --name factoryguard `
+  --distpath (Join-Path $root 'python/build/pyinstaller-app') `
+  --workpath (Join-Path $root 'python/build/pyinstaller-app-work') `
+  --specpath (Join-Path $root 'python/build/pyinstaller-app-spec') `
+  --paths (Join-Path $root 'python') --paths $root `
+  --collect-submodules app --collect-submodules uvicorn --collect-submodules fastapi `
+  --collect-submodules starlette --collect-submodules pydantic --collect-submodules anyio `
+  --collect-submodules websockets --collect-submodules httpx --collect-submodules httpcore `
+  --collect-submodules dotenv --hidden-import simulators.rtsp_source `
+  --hidden-import tkinter --hidden-import tkinter.ttk (Join-Path $root 'python/launcher.py')
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller app build failed' }
 
-$binRoot = Join-Path $target 'bin'
-$logs = Join-Path $target 'logs'
-$data = Join-Path $target 'data'
-$config = Join-Path $target 'config'
-$webTarget = Join-Path $target 'web/dist'
-$tools = Join-Path $target 'tools'
-foreach ($path in @($binRoot,$logs,$data,(Join-Path $data 'media'),$config,$webTarget,$tools)) { New-Item -ItemType Directory -Force -Path $path | Out-Null }
+& $Python -m PyInstaller --noconfirm --clean --onedir --windowed --contents-directory _internal --name rtsp-simulator `
+  --distpath (Join-Path $root 'python/build/pyinstaller-simulator') `
+  --workpath (Join-Path $root 'python/build/pyinstaller-simulator-work') `
+  --specpath (Join-Path $root 'python/build/pyinstaller-simulator-spec') `
+  --paths $root --paths (Join-Path $root 'simulators') --collect-submodules simulators `
+  (Join-Path $root 'simulators/rtsp_cli.py')
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller simulator build failed' }
 
-$qtCore = 'C:\Qt\6.8.3\mingw_64\bin\Qt6Core.dll'
+Copy-Item -Path (Join-Path $appDist '*') -Destination $appTarget -Recurse -Force
+Copy-Item -Path (Join-Path $simDist '*') -Destination $simTarget -Recurse -Force
+$appLib = Join-Path $appTarget 'lib'
+New-Item -ItemType Directory -Force -Path $appLib | Out-Null
+Copy-Item -LiteralPath (Join-Path $appTarget '_internal/_tcl_data') -Destination (Join-Path $appLib 'tcl8.6') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $appTarget '_internal/_tk_data') -Destination (Join-Path $appLib 'tk8.6') -Recurse -Force
+if (Test-Path -LiteralPath (Join-Path $appTarget '_internal/tcl8')) {
+  Copy-Item -LiteralPath (Join-Path $appTarget '_internal/tcl8') -Destination (Join-Path $appLib 'tcl8') -Recurse -Force
+}
+
+$binRoot = Join-Path $appTarget 'bin'
+$logs = Join-Path $appTarget 'logs'
+$data = Join-Path $appTarget 'data'
+$config = Join-Path $appTarget 'config'
+$webTarget = Join-Path $appTarget 'web/dist'
+foreach ($path in @($binRoot,$logs,$data,(Join-Path $data 'media'),$config,$webTarget)) { New-Item -ItemType Directory -Force -Path $path | Out-Null }
+
+$qtRoot = 'C:\Qt\6.8.3\mingw_64\bin'
 $mingwDlls = @('libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll')
 foreach ($module in @('fg-data','fg-ops','fg-device','fg-media')) {
   $dest = Join-Path $binRoot $module
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
   Copy-Item -LiteralPath (Join-Path $root "cpp/$module/build/$module.exe") -Destination $dest -Force
-  Copy-Item -LiteralPath $qtCore -Destination $dest -Force
-  Copy-Item -LiteralPath 'C:\Qt\6.8.3\mingw_64\bin\Qt6Network.dll' -Destination $dest -Force
+  Copy-Item -LiteralPath (Join-Path $qtRoot 'Qt6Core.dll') -Destination $dest -Force
+  Copy-Item -LiteralPath (Join-Path $qtRoot 'Qt6Network.dll') -Destination $dest -Force
   foreach ($dll in $mingwDlls) { Copy-Item -LiteralPath (Join-Path 'C:\Qt\Tools\mingw1310_64\bin' $dll) -Destination $dest -Force }
 }
 Get-ChildItem -LiteralPath (Join-Path $root 'cpp/fg-media/build') -Filter '*.dll' | Copy-Item -Destination (Join-Path $binRoot 'fg-media') -Force
 Copy-Item -LiteralPath (Join-Path $root 'cpp/fg-media/build/ffmpeg.exe') -Destination (Join-Path $binRoot 'fg-media') -Force
-
 Copy-Item -Path (Join-Path $root 'web/dist/*') -Destination $webTarget -Recurse -Force
-Copy-Item -LiteralPath (Join-Path $root '.tools/mediamtx/mediamtx.exe') -Destination (Join-Path $tools 'mediamtx.exe') -Force
-Copy-Item -LiteralPath (Join-Path $root '.tools/mediamtx/mediamtx.yml') -Destination (Join-Path $tools 'mediamtx.yml') -Force
-Copy-Item -LiteralPath (Join-Path $root '.tools/mediamtx/LICENSE') -Destination (Join-Path $tools 'mediamtx-LICENSE.txt') -Force -ErrorAction SilentlyContinue
-if (Test-Path -LiteralPath (Join-Path $root 'videos-for-test')) {
-  Copy-Item -LiteralPath (Join-Path $root 'videos-for-test') -Destination $target -Recurse -Force
-} else {
-  New-Item -ItemType Directory -Force -Path (Join-Path $target 'videos-for-test') | Out-Null
-}
-Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $target -Force
-Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $target -Force
 
+$simTools = Join-Path $simTarget 'tools'
+$simFfmpeg = Join-Path $simTools 'ffmpeg'
+$simMediamtx = Join-Path $simTools 'mediamtx'
+$simVideos = Join-Path $simTarget 'videos'
+foreach ($path in @($simTools,$simFfmpeg,$simMediamtx,$simVideos)) { New-Item -ItemType Directory -Force -Path $path | Out-Null }
+Get-ChildItem -LiteralPath (Join-Path $root 'cpp/fg-media/ffmpeg/bin') -File | Copy-Item -Destination $simFfmpeg -Force
+Copy-Item -LiteralPath (Join-Path $root '.tools/mediamtx/mediamtx.exe') -Destination (Join-Path $simMediamtx 'mediamtx.exe') -Force
+Copy-Item -LiteralPath (Join-Path $root '.tools/mediamtx/mediamtx.yml') -Destination (Join-Path $simMediamtx 'mediamtx.yml') -Force
+Copy-Item -LiteralPath (Join-Path $root '.tools/mediamtx/LICENSE') -Destination (Join-Path $simMediamtx 'LICENSE') -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath (Join-Path $root 'videos-for-test')) {
+  Copy-Item -Path (Join-Path $root 'videos-for-test/*') -Destination $simVideos -Recurse -Force
+}
 
 $provider = [ordered]@{
   name = 'FactoryGuard Test Provider'
@@ -94,28 +121,68 @@ $provider = [ordered]@{
 }
 $provider | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $config 'test-provider.json') -Encoding utf8
 
-$rootPassword = [guid]::NewGuid().ToString('N') + 'Aa1!'
 $operatorPassword = [guid]::NewGuid().ToString('N') + 'Bb2!'
 $simulatorToken = [guid]::NewGuid().ToString('N')
-$envLines = @(
+$keyBytes = New-Object byte[] 16
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+try { $rng.GetBytes($keyBytes) } finally { $rng.Dispose() }
+$bootstrapKey = -join ($keyBytes | ForEach-Object { $_.ToString('x2') })
+$bootstrapKeyHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($bootstrapKey))).ToLowerInvariant()
+$appEnv = @(
   'FG_HOST=127.0.0.1',
   'FG_PORT=9995',
   'FG_LOG_LEVEL=info',
   'FG_COOKIE_SECURE=false',
   'FG_LLM_ALLOWED_HOSTS=100.79.152.48',
-  "FG_ROOT_PASSWORD=$rootPassword",
+  'FG_DEVICE_SIMULATOR_FALLBACK=1',
   "FG_OPERATOR_PASSWORD=$operatorPassword",
   "FG_SIMULATOR_TOKEN=$simulatorToken",
-  'FG_FFMPEG=bin/fg-media/ffmpeg.exe',
-  'FG_MEDIAMTX=tools/mediamtx.exe',
-  'FG_VIDEO_DIR=videos-for-test'
+  "FG_BOOTSTRAP_KEY_HASH=$bootstrapKeyHash",
+  'FG_FFMPEG=../rtsp-simulator/tools/ffmpeg/ffmpeg.exe',
+  'FG_MEDIAMTX=../rtsp-simulator/tools/mediamtx/mediamtx.exe',
+  'FG_VIDEO_DIR=../rtsp-simulator/videos',
+  'FG_SIMULATOR_EXE=../rtsp-simulator/rtsp-simulator.exe',
   'FG_SECRET_KEY_FILE=data/.factoryguard.key'
 )
-Set-Content -LiteralPath (Join-Path $target '.env') -Value $envLines -Encoding utf8
-Set-Content -LiteralPath (Join-Path $data 'test-credentials.txt') -Value @("root=$rootPassword", "operator=$operatorPassword", "simulatorToken=$simulatorToken") -Encoding utf8
-Copy-Item -LiteralPath (Join-Path $root 'scripts/test-template/start.ps1') -Destination $target -Force
-Copy-Item -LiteralPath (Join-Path $root 'scripts/test-template/stop.ps1') -Destination $target -Force
-Copy-Item -LiteralPath (Join-Path $root 'scripts/test-template/README.md') -Destination $target -Force
+Set-Content -LiteralPath (Join-Path $appTarget '.env') -Value $appEnv -Encoding utf8
+$simEnv = @(
+  'FG_FFMPEG=tools/ffmpeg/ffmpeg.exe',
+  'FG_MEDIAMTX=tools/mediamtx/mediamtx.exe',
+  'FG_VIDEO_DIR=videos'
+)
+Set-Content -LiteralPath (Join-Path $simTarget '.env') -Value $simEnv -Encoding utf8
+$launcherConfig = [ordered]@{ host = '127.0.0.1'; port = 9995 }
+$launcherConfig | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config 'launcher.json') -Encoding utf8
+Set-Content -LiteralPath (Join-Path $data 'test-credentials.txt') -Value @('root=create on first launch', "operator=$operatorPassword", "simulatorToken=$simulatorToken") -Encoding utf8
+
+$readme = @(
+  'FactoryGuard Windows Test Build',
+  '',
+  '1. Double-click app\factoryguard.exe.',
+  '2. The launcher starts the web service and rtsp-simulator automatically.',
+  '3. On first launch, create the only root administrator in the browser.',
+  '4. Use "Stop Service" in the launcher window, or close the window, to stop all services.',
+  '',
+  'Layout:',
+  '  app\              main application and PyInstaller runtime',
+  '  rtsp-simulator\   standalone automatic RTSP/ONVIF test tool',
+  '  VERSION.json      build metadata',
+  '',
+  'The operator and simulator credentials are stored in app\data\test-credentials.txt.',
+  'The one-time initialization key is stored in INITIAL-ROOT-KEY.txt and must be distributed separately.'
+) -join [Environment]::NewLine
+$keyNotice = @(
+  'FactoryGuard 128-bit root initialization key',
+  '',
+  "KEY=$bootstrapKey",
+  '',
+  'Distribute this key separately to the management team member responsible for root initialization.',
+  'The application stores only its SHA-256 hash. Delete this file after the root account is initialized.'
+) -join [Environment]::NewLine
+Set-Content -LiteralPath (Join-Path $bundleRoot 'INITIAL-ROOT-KEY.txt') -Value $keyNotice -Encoding utf8
+Set-Content -LiteralPath (Join-Path $bundleRoot 'README.txt') -Value $readme -Encoding utf8
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $bundleRoot -Force
+Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $bundleRoot -Force
 
 $version = [ordered]@{
   builtAt = (Get-Date).ToString('o')
@@ -123,5 +190,5 @@ $version = [ordered]@{
   python = (& $Python --version)
   node = (& "$NodeRoot\node.exe" --version)
 }
-$version | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $target 'VERSION.json') -Encoding utf8
-Write-Output "TEST_BUNDLE_READY=$target"
+$version | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $bundleRoot 'VERSION.json') -Encoding utf8
+Write-Output "TEST_BUNDLE_READY=$bundleRoot"

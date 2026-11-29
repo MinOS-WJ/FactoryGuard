@@ -53,6 +53,7 @@ hls/
 *.pfx
 *.p12
 config/*.local.json
+config/launcher.json
 
 # Vendored/downloaded binaries
 vendor/downloads/*

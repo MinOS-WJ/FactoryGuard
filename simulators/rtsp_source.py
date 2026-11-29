@@ -77,12 +77,23 @@ def start_onvif_discovery(channels: int) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
+            sock.bind(("0.0.0.0", 3702))
+            # Windows may already have the system WS-Discovery service bound to
+            # UDP 3702. Join the ONVIF multicast group on every local IPv4
+            # interface so Probe messages still reach this simulator.
+            group = socket.inet_aton("239.255.255.250")
+            interfaces = {"127.0.0.1"}
+            interfaces.update(socket.gethostbyname_ex(socket.gethostname())[2])
+            for address in interfaces:
+                try:
+                    membership = struct.pack("=4s4s", group, socket.inet_aton(address))
+                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+                except OSError:
+                    continue
             try:
-                membership = struct.pack("=4s4s", socket.inet_aton("239.255.255.250"), socket.inet_aton("0.0.0.0"))
-                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
             except OSError:
                 pass
-            sock.bind(("0.0.0.0", 3702))
         except OSError as exc:
             print(f"ONVIF discovery simulator unavailable: {exc}", file=sys.stderr, flush=True)
             sock.close()
