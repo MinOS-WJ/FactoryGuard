@@ -57,7 +57,7 @@ $simDist = Join-Path $root 'python/build/pyinstaller-simulator/rtsp-simulator'
   --hidden-import tkinter --hidden-import tkinter.ttk (Join-Path $root 'python/launcher.py')
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller app build failed' }
 
-& $Python -m PyInstaller --noconfirm --clean --onedir --windowed --contents-directory _internal --name rtsp-simulator `
+& $Python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name rtsp-simulator `
   --distpath (Join-Path $root 'python/build/pyinstaller-simulator') `
   --workpath (Join-Path $root 'python/build/pyinstaller-simulator-work') `
   --specpath (Join-Path $root 'python/build/pyinstaller-simulator-spec') `
@@ -96,6 +96,23 @@ Get-ChildItem -LiteralPath (Join-Path $root 'cpp/fg-media/build') -Filter '*.dll
 Copy-Item -LiteralPath (Join-Path $root 'cpp/fg-media/build/ffmpeg.exe') -Destination (Join-Path $binRoot 'fg-media') -Force
 Copy-Item -Path (Join-Path $root 'web/dist/*') -Destination $webTarget -Recurse -Force
 
+$simReadme = @(
+  'FactoryGuard RTSP Simulator',
+  '',
+  'Double-click rtsp-simulator.exe to start four RTSP test streams.',
+  'Keep this console window open while testing. Press Ctrl+C or close the window to stop.',
+  '',
+  'RTSP URLs:',
+  '  rtsp://127.0.0.1:8554/ch1',
+  '  rtsp://127.0.0.1:8554/ch2',
+  '  rtsp://127.0.0.1:8554/ch3',
+  '  rtsp://127.0.0.1:8554/ch4',
+  '',
+  'The main FactoryGuard launcher starts this simulator automatically.',
+  'Do not start a second copy while FactoryGuard is already running; port 8554 will be occupied.',
+  'Runtime logs are written to this directory under logs\.'
+) -join [Environment]::NewLine
+Set-Content -LiteralPath (Join-Path $simTarget 'README.txt') -Value $simReadme -Encoding utf8
 $simTools = Join-Path $simTarget 'tools'
 $simFfmpeg = Join-Path $simTools 'ffmpeg'
 $simMediamtx = Join-Path $simTools 'mediamtx'

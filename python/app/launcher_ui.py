@@ -23,6 +23,9 @@ if os.name == "nt":
     import ctypes
 
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    _kernel32.CreateMutexW.restype = ctypes.c_void_p
     _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
     _kernel32.CreateJobObjectW.restype = ctypes.c_void_p
     _kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
@@ -55,6 +58,29 @@ if os.name == "nt":
             ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
             ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
         ]
+
+
+_LAUNCHER_MUTEX_HANDLE: int | None = None
+
+
+def acquire_launcher_instance() -> bool:
+    global _LAUNCHER_MUTEX_HANDLE
+    if os.name != "nt":
+        return True
+    handle = _kernel32.CreateMutexW(None, 0, "Local\\FactoryGuard30Launcher")
+    if not handle:
+        return True
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        _kernel32.CloseHandle(handle)
+        _user32.MessageBoxW(
+            0,
+            "FactoryGuard 已经在运行。\n请切换到现有启动器窗口，不要重复启动。",
+            "FactoryGuard 智守 3.0",
+            0x00000040,
+        )
+        return False
+    _LAUNCHER_MUTEX_HANDLE = handle
+    return True
 
 
 class LauncherProcessJob:
@@ -317,4 +343,6 @@ class LauncherWindow:
 
 
 def main(root: Path) -> None:
+    if not acquire_launcher_instance():
+        return
     LauncherWindow(root).run()

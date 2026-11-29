@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import quote
 
-ROOT = Path(os.environ.get("FG_REPO_ROOT", Path(__file__).resolve().parents[1])).resolve()
+FROZEN = bool(getattr(sys, "frozen", False))
+if FROZEN:
+    ROOT = Path(sys.executable).resolve().parent
+else:
+    ROOT = Path(os.environ.get("FG_REPO_ROOT", Path(__file__).resolve().parents[1])).resolve()
 
 
 def _configured_path(name: str, default: Path) -> Path:
@@ -31,6 +35,22 @@ def discover_videos(video_dir: Path, synthetic: bool) -> list[Path]:
     if synthetic or not video_dir.exists():
         return []
     return sorted(path for path in video_dir.iterdir() if path.is_file() and path.suffix.lower() in {".mp4", ".mov", ".mkv"})
+
+
+def _port_in_use(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.6):
+            return True
+    except OSError:
+        return False
+
+
+def _pause_after_error() -> None:
+    if sys.stdin and sys.stdin.isatty():
+        try:
+            input("Press Enter to close...")
+        except EOFError:
+            pass
 
 
 def publisher_command(index: int, duration: int, video: Path | None) -> list[str]:
@@ -124,7 +144,14 @@ def main() -> int:
     args = parser.parse_args()
     if not FFMPEG.exists() or not MEDIAMTX.exists():
         print(f"missing test dependency; ffmpeg={FFMPEG.exists()} mediamtx={MEDIAMTX.exists()}", file=sys.stderr)
+        _pause_after_error()
         return 2
+    if _port_in_use(8554):
+        print("FactoryGuard RTSP simulator cannot start: TCP port 8554 is already in use.", file=sys.stderr)
+        print("The main FactoryGuard launcher may already be running its simulator.", file=sys.stderr)
+        print("Stop the running launcher/simulator first, then try again.", file=sys.stderr)
+        _pause_after_error()
+        return 3
     videos = discover_videos(args.video_dir, args.synthetic)
     if videos:
         print(f"using {len(videos)} recording(s) from {args.video_dir}", flush=True)
@@ -144,6 +171,7 @@ def main() -> int:
             publishers.append((i, proc, publisher_log))
             source = video.name if video else "synthetic testsrc2"
             print(f"RTSP channel {i}: rtsp://127.0.0.1:8554/ch{i} source={source} pid={proc.pid}", flush=True)
+        print("FactoryGuard RTSP simulator is running. Press Ctrl+C to stop.", flush=True)
         while True:
             if server.poll() is not None:
                 print("MediaMTX exited", file=sys.stderr)
