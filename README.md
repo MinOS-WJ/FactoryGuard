@@ -55,14 +55,7 @@ $env:FG_BOOTSTRAP_KEY_HASH = '<该密钥的 SHA-256 十六进制值>'
 $env:FG_SIMULATOR_TOKEN = '<本地随机测试令牌>'
 ```
 
-若未设置 root/operator 口令，`fg-data` 首次初始化会分别生成：
-
-```text
-data/bootstrap-root-password.txt
-data/bootstrap-operator-password.txt
-```
-
-这两个文件已被 `.gitignore` 排除；读取后应尽快改密并删除。
+root 不再预置，也不自动生成 root 密码。首次启动需要通过 `FG_BOOTSTRAP_KEY_HASH` 对应的 128 位密钥手工创建一个 root；其他账号由该 root 逐项授权。
 
 ## 构建
 
@@ -114,7 +107,7 @@ testbuild/
 
 直接双击 `testbuild\app\factoryguard.exe`。启动控制器会自动启动应用服务和推流工具，并提供“启动服务”“停止服务”“打开控制台”按钮。启动器可配置监听地址与端口；默认 `127.0.0.1:9995`，选择 `0.0.0.0` 后同一网络内的其他电脑可访问。首次启动需要在浏览器中输入 `INITIAL-ROOT-KEY.txt` 中的 128 位密钥，并创建唯一的 root 管理员；账号名称可自定义。
 
-测试账号写入 `testbuild\app\data\test-credentials.txt`，不进入 Git。测试 LLM 非敏感配置在 `testbuild/config/test-provider.json`；API Key 通过系统设置保存到 `fg-data`：Windows 使用 DPAPI，Ubuntu 使用 AES-256-GCM 与 0600 主密钥文件。
+测试账号写入 `testbuild\app\data\test-credentials.txt`，不进入 Git。测试 LLM 非敏感配置在 `testbuild\app\config\test-provider.json`；API Key 通过系统设置保存到 `fg-data`：Windows 使用 DPAPI，Ubuntu 使用 AES-256-GCM 与 0600 主密钥文件。
 
 ## 启动
 
@@ -125,6 +118,15 @@ pwsh -File scripts/start_demo.ps1
 ```
 
 脚本在缺少口令时交互式读取，不会把口令写入文件；随后启动 4 路模拟源和 launcher。模拟源依赖位于 `.tools/mediamtx/`，仅用于外部测试，不属于产品依赖。若存在 `videos-for-test/`，模拟器会优先使用其中的真实监控录像，并循环补齐 4 路。
+
+独立图形化推流工具：
+
+```powershell
+# 先停止 testbuild/app/factoryguard.exe，再双击
+testbuild/rtsp-simulator/rtsp-simulator.exe
+```
+
+界面可选择 1-4 路通道并控制启动/停止。主程序启动器会自动以 `--headless` 方式启动推流工具，因此主程序运行时不要重复双击独立工具；独立工具会提示 `8554` 端口占用。
 
 root 登录后可从“系统设置”页面配置 LLM Provider、重启独立模块、检查数据库完整性并执行在线备份；“Agent 对话”页面提供带权限裁剪的只读聊天。
 
@@ -149,8 +151,10 @@ pwsh -File scripts/verify.ps1
 分项命令：
 
 ```powershell
-$env:FG_ROOT_PASSWORD='<本地口令>'
-$env:FG_OPERATOR_PASSWORD='<本地口令>'
+$env:FG_ROOT_USERNAME='admin'
+$env:FG_ROOT_PASSWORD='<本地 root 口令>'
+$env:FG_BOOTSTRAP_KEY='<32 位十六进制初始化密钥>'
+$env:FG_OPERATOR_PASSWORD='<本地 operator 口令>'
 $env:FG_SIMULATOR_TOKEN='<本地测试令牌>'
 
 # 单元测试
@@ -168,12 +172,12 @@ $env:FG_RUN_LIVE='1'
 
 - root 登录与 `/api/me`。
 - 未登录返回 401；无权限访问返回 403。
-- 4 路频道列表与 HLS 预览。
+- 设备发现与 4 路频道列表、HLS 预览。
 - 模拟事件 → 险情 → SQLite Outbox → MP4 证据 → 下载。
 - SHA-256 与证据文件大小返回。
-- Agent 自动巡检、只读上下文令牌、报告与风险发现。
+- Agent 自动巡检、只读上下文令牌、报告、风险发现与态势摘要发布。
 - 运维 CPU/内存/磁盘/模块健康。
-- root 逐用户权限授权、撤销和场所范围。
+- root 逐用户权限授权、撤销和场所范围；root 只能通过首次初始化密钥创建。
 - 证据查看与导出权限分离。
 - `fg-data` 两个数据库的 `integrity_check` 和在线备份。
 

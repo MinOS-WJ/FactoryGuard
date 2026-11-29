@@ -20,6 +20,7 @@ Python 不导入 SQLite、不读取媒体/证据文件、不调用 FFmpeg CLI �
 
 ```powershell
 $env:FG_OPERATOR_PASSWORD='<local strong password>'
+$env:FG_BOOTSTRAP_KEY_HASH='<SHA-256 of the 128-bit initialization key>'
 $env:FG_SIMULATOR_TOKEN='<local test token>'
 python launcher.py --launcher
 ```
