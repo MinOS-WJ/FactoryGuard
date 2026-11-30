@@ -21,6 +21,10 @@ struct ModuleSpec {
     QStringList arguments;
     QString workingDirectory;
     QMap<QString, QString> environment;
+    QString protocol = "v1";
+    QStringList dependsOn;
+    int startupTimeoutMs = 10'000;
+    int doctorTimeoutMs = 3'000;
     int shutdownTimeoutMs = 3000;
     int termTimeoutMs = 3000;
     bool autoStart = true;
@@ -66,8 +70,13 @@ private:
     QString resolveRuntimeDirectory() const;
     bool writePidFile(const QString& name, qint64 pid, QString* errorMessage) const;
     void removeRuntimeFiles(const QString& name) const;
-    bool requestModuleShutdown(const QString& name) const;
-    void clearProcessState(ModuleRuntime& runtime);
+    QStringList startupOrder() const;
+    QStringList shutdownOrder() const;
+    bool protocolIsV2(const ModuleSpec& spec) const;
+    bool callModule(const ModuleSpec& spec, const QString& method, int timeoutMs,
+                    QJsonObject* result, QString* errorMessage) const;
+    bool waitForReady(const ModuleRuntime& runtime, QString* errorMessage) const;
+    bool requestModuleShutdown(const ModuleSpec& spec) const;
 
     QMap<QString, ModuleSpec> specs_;
     std::map<QString, std::unique_ptr<ModuleRuntime>> runtimes_;

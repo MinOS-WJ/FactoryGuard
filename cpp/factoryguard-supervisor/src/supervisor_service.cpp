@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -14,6 +15,8 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
+#include <QThread>
 #include <QTimer>
 #include <QUuid>
 
@@ -21,6 +24,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#include <functional>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -46,6 +50,45 @@ QByteArray frame(const QByteArray& payload) {
     out[6] = static_cast<char>((size >> 16) & 0xff);
     out[7] = static_cast<char>((size >> 24) & 0xff);
     return out + payload;
+}
+
+QByteArray v1Frame(const QByteArray& payload) {
+    QByteArray out(4, '\0');
+    const quint32 size = static_cast<quint32>(payload.size());
+    out[0] = static_cast<char>(size & 0xff);
+    out[1] = static_cast<char>((size >> 8) & 0xff);
+    out[2] = static_cast<char>((size >> 16) & 0xff);
+    out[3] = static_cast<char>((size >> 24) & 0xff);
+    return out + payload;
+}
+
+QByteArray readExact(QLocalSocket& socket, qsizetype size, QDeadlineTimer& deadline,
+                     QString* errorMessage) {
+    QByteArray data;
+    data.reserve(size);
+    while (data.size() < size) {
+        if (socket.bytesAvailable() <= 0) {
+            const qint64 remaining = deadline.remainingTime();
+            if (remaining <= 0 || !socket.waitForReadyRead(static_cast<int>(remaining))) {
+                *errorMessage = "timed out reading module IPC response";
+                return {};
+            }
+        }
+        const QByteArray chunk = socket.read(size - data.size());
+        if (chunk.isEmpty() && socket.state() != QLocalSocket::ConnectedState) {
+            *errorMessage = "module closed IPC connection";
+            return {};
+        }
+        data.append(chunk);
+    }
+    return data;
+}
+
+int modulePriority(const QString& name) {
+    static const QMap<QString, int> priorities{
+        {"fg-data", 10}, {"fg-ops", 20}, {"fg-device", 30}, {"fg-media", 40},
+        {"fg-egress", 50}, {"fg-core", 60}};
+    return priorities.value(name, 100);
 }
 
 bool peerIsSameUser(QLocalSocket* socket) {
@@ -152,7 +195,12 @@ bool SupervisorService::loadManifest(const QString& path, QString* errorMessage)
                            .arg(parseError.errorString());
         return false;
     }
-    const QJsonArray modules = document.object().value("modules").toArray();
+    const QJsonObject root = document.object();
+    if (root.value("schemaVersion").toString() != QString::fromLatin1(kSchemaVersion)) {
+        *errorMessage = QStringLiteral("manifest.schemaVersion must be 2.0");
+        return false;
+    }
+    const QJsonArray modules = root.value("modules").toArray();
     if (modules.isEmpty() || modules.size() > kMaxModules) {
         *errorMessage = QString("manifest.modules must contain 1..%1 entries").arg(kMaxModules);
         return false;
@@ -202,10 +250,62 @@ bool SupervisorService::loadManifest(const QString& path, QString* errorMessage)
             }
             spec.environment.insert(it.key(), it.value().toString());
         }
+        spec.protocol = object.value("protocol").toString();
+        if (spec.protocol != QStringLiteral("v1") && spec.protocol != QStringLiteral("v2")) {
+            *errorMessage = "manifest protocol must be v1 or v2 for module: " + spec.name;
+            return false;
+        }
+        const QJsonValue dependencies = object.value("dependsOn");
+        if (!dependencies.isUndefined() && !dependencies.isArray()) {
+            *errorMessage = "manifest dependsOn must be an array for module: " + spec.name;
+            return false;
+        }
+        for (const QJsonValue& dependency : dependencies.toArray()) {
+            if (!dependency.isString() || dependency.toString().isEmpty()) {
+                *errorMessage = "manifest dependsOn entries must be strings for module: " + spec.name;
+                return false;
+            }
+            if (spec.dependsOn.contains(dependency.toString())) {
+                *errorMessage = "manifest contains duplicate dependency for module: " + spec.name;
+                return false;
+            }
+            spec.dependsOn.append(dependency.toString());
+        }
+        spec.startupTimeoutMs = std::clamp(object.value("startupTimeoutMs").toInt(10000), 200, 30000);
+        spec.doctorTimeoutMs = std::clamp(object.value("doctorTimeoutMs").toInt(3000), 200, 10000);
         spec.shutdownTimeoutMs = std::clamp(object.value("shutdownTimeoutMs").toInt(3000), 200, 30000);
         spec.termTimeoutMs = std::clamp(object.value("termTimeoutMs").toInt(3000), 200, 30000);
         spec.autoStart = object.value("autoStart").toBool(true);
         parsed.insert(spec.name, spec);
+    }
+
+    for (auto it = parsed.cbegin(); it != parsed.cend(); ++it) {
+        const ModuleSpec& spec = it.value();
+        for (const QString& dependency : spec.dependsOn) {
+            if (dependency == spec.name || !parsed.contains(dependency)) {
+                *errorMessage = QStringLiteral("manifest dependency %1 for %2 does not exist")
+                                    .arg(dependency, spec.name);
+                return false;
+            }
+        }
+    }
+
+    QMap<QString, int> visitState;
+    std::function<bool(const QString&)> visit = [&](const QString& name) {
+        if (visitState.value(name) == 1) return false;
+        if (visitState.value(name) == 2) return true;
+        visitState[name] = 1;
+        for (const QString& dependency : parsed.value(name).dependsOn) {
+            if (!visit(dependency)) return false;
+        }
+        visitState[name] = 2;
+        return true;
+    };
+    for (auto it = parsed.cbegin(); it != parsed.cend(); ++it) {
+        if (!visit(it.key())) {
+            *errorMessage = "manifest dependency graph contains a cycle";
+            return false;
+        }
     }
     specs_ = parsed;
     runtimes_.clear();
@@ -275,9 +375,73 @@ QStringList SupervisorService::moduleNames() const {
     return specs_.keys();
 }
 
+QStringList SupervisorService::startupOrder() const {
+    QMap<QString, int> remainingDependencies;
+    QMap<QString, QStringList> dependents;
+    for (auto it = specs_.cbegin(); it != specs_.cend(); ++it) {
+        remainingDependencies.insert(it.key(), it.value().dependsOn.size());
+        for (const QString& dependency : it.value().dependsOn) {
+            dependents[dependency].append(it.key());
+        }
+    }
+
+    QStringList ready;
+    for (auto it = remainingDependencies.cbegin(); it != remainingDependencies.cend(); ++it) {
+        if (it.value() == 0) ready.append(it.key());
+    }
+    auto orderedLess = [](const QString& left, const QString& right) {
+        const int leftPriority = modulePriority(left);
+        const int rightPriority = modulePriority(right);
+        return leftPriority == rightPriority ? left < right : leftPriority < rightPriority;
+    };
+    std::sort(ready.begin(), ready.end(), orderedLess);
+
+    QStringList order;
+    while (!ready.isEmpty()) {
+        const QString name = ready.takeFirst();
+        order.append(name);
+        QStringList next;
+        for (const QString& dependent : dependents.value(name)) {
+            const int count = remainingDependencies.value(dependent) - 1;
+            remainingDependencies[dependent] = count;
+            if (count == 0) next.append(dependent);
+        }
+        for (const QString& nameToAdd : next) {
+            ready.append(nameToAdd);
+        }
+        std::sort(ready.begin(), ready.end(), orderedLess);
+    }
+    return order.size() == specs_.size() ? order : QStringList{};
+}
+
+QStringList SupervisorService::shutdownOrder() const {
+    QStringList order = startupOrder();
+    std::reverse(order.begin(), order.end());
+    return order;
+}
+
 bool SupervisorService::startAll(QString* errorMessage) {
-    for (const ModuleSpec& spec : specs_) {
-        if (spec.autoStart && !startProcess(spec.name, errorMessage)) return false;
+    const QStringList order = startupOrder();
+    if (order.size() != specs_.size()) {
+        *errorMessage = "manifest dependency order cannot be resolved";
+        return false;
+    }
+    QStringList started;
+    for (const QString& name : order) {
+        const ModuleSpec& spec = specs_.value(name);
+        if (!spec.autoStart) continue;
+        if (!startProcess(name, errorMessage)) {
+            QStringList rollbackErrors;
+            for (auto it = started.crbegin(); it != started.crend(); ++it) {
+                QString rollbackError;
+                if (!stopProcess(*it, &rollbackError)) rollbackErrors.append(*it + ": " + rollbackError);
+            }
+            if (!rollbackErrors.isEmpty()) {
+                *errorMessage += "; rollback errors: " + rollbackErrors.join("; ");
+            }
+            return false;
+        }
+        started.append(name);
     }
     return true;
 }
@@ -310,6 +474,8 @@ QJsonArray SupervisorService::processList() const {
                                 {"lastExitCode", runtime->lastExitCode},
                                 {"lastError", runtime->lastError.isEmpty() ? QJsonValue(QJsonValue::Null)
                                                                            : QJsonValue(runtime->lastError)},
+                                {"protocol", runtime->spec.protocol},
+                                {"dependsOn", QJsonArray::fromStringList(runtime->spec.dependsOn)},
                                 {"autoStart", runtime->spec.autoStart}});
     }
     return list;
@@ -336,6 +502,129 @@ void SupervisorService::removeRuntimeFiles(const QString& name) const {
     QFile::remove(pidFilePath(name));
 }
 
+bool SupervisorService::protocolIsV2(const ModuleSpec& spec) const {
+    return spec.protocol == QStringLiteral("v2");
+}
+
+bool SupervisorService::callModule(const ModuleSpec& spec, const QString& method, int timeoutMs,
+                                   QJsonObject* result, QString* errorMessage) const {
+    QLocalSocket socket;
+    QDeadlineTimer deadline(std::max(timeoutMs, 1));
+    socket.connectToServer(moduleSocketPath(spec.name));
+    const qint64 connectRemaining = deadline.remainingTime();
+    if (connectRemaining <= 0 || !socket.waitForConnected(static_cast<int>(connectRemaining))) {
+        *errorMessage = QStringLiteral("cannot connect to %1 doctor socket").arg(spec.name);
+        return false;
+    }
+
+    const QJsonObject request{
+        {"jsonrpc", "2.0"},
+        {"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"method", method},
+        {"params", QJsonObject{}},
+        {"meta", QJsonObject{{"schemaVersion", protocolIsV2(spec) ? QString::fromLatin1(kSchemaVersion)
+                                                                 : QStringLiteral("1.0")},
+                             {"traceId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                             {"caller", QString::fromLatin1(kModuleName)}}}};
+    const QByteArray payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    if (!protocolIsV2(spec) && (payload.isEmpty() || payload.size() > kMaxJsonFrameBytes)) {
+        *errorMessage = QStringLiteral("invalid v1 request size for %1").arg(spec.name);
+        return false;
+    }
+    socket.write(protocolIsV2(spec) ? frame(payload) : v1Frame(payload));
+    const qint64 writeRemaining = deadline.remainingTime();
+    if (writeRemaining <= 0 || !socket.waitForBytesWritten(static_cast<int>(writeRemaining))) {
+        *errorMessage = QStringLiteral("cannot write %1 request").arg(spec.name);
+        return false;
+    }
+
+    QByteArray header;
+    quint32 length = 0;
+    if (protocolIsV2(spec)) {
+        header = readExact(socket, 8, deadline, errorMessage);
+        if (header.size() != 8 || static_cast<quint8>(header[0]) != kJsonFrame
+            || static_cast<quint8>(header[2]) != 0 || static_cast<quint8>(header[3]) != 0) {
+            if (errorMessage->isEmpty()) *errorMessage = QStringLiteral("invalid v2 response header");
+            return false;
+        }
+        length = static_cast<quint8>(header[4])
+            | (static_cast<quint32>(static_cast<quint8>(header[5])) << 8)
+            | (static_cast<quint32>(static_cast<quint8>(header[6])) << 16)
+            | (static_cast<quint32>(static_cast<quint8>(header[7])) << 24);
+    } else {
+        header = readExact(socket, 4, deadline, errorMessage);
+        if (header.size() != 4) return false;
+        length = static_cast<quint8>(header[0])
+            | (static_cast<quint32>(static_cast<quint8>(header[1])) << 8)
+            | (static_cast<quint32>(static_cast<quint8>(header[2])) << 16)
+            | (static_cast<quint32>(static_cast<quint8>(header[3])) << 24);
+    }
+    if (length == 0 || length > static_cast<quint32>(kMaxJsonFrameBytes)) {
+        *errorMessage = QStringLiteral("invalid %1 response frame size").arg(spec.name);
+        return false;
+    }
+    const QByteArray responsePayload = readExact(socket, length, deadline, errorMessage);
+    if (responsePayload.isEmpty()) return false;
+    const QJsonDocument responseDocument = QJsonDocument::fromJson(responsePayload);
+    if (!responseDocument.isObject()) {
+        *errorMessage = QStringLiteral("%1 returned invalid JSON").arg(spec.name);
+        return false;
+    }
+    const QJsonObject response = responseDocument.object();
+    const QJsonValue error = response.value("error");
+    if (error.isObject()) {
+        *errorMessage = error.toObject().value("message").toString(
+            QStringLiteral("%1 returned an IPC error").arg(spec.name));
+        return false;
+    }
+    if (!response.value("result").isObject()) {
+        *errorMessage = QStringLiteral("%1 response has no result object").arg(spec.name);
+        return false;
+    }
+    *result = response.value("result").toObject();
+    return true;
+}
+
+bool SupervisorService::waitForReady(const ModuleRuntime& runtime, QString* errorMessage) const {
+    QDeadlineTimer deadline(runtime.spec.startupTimeoutMs);
+    QString lastError = QStringLiteral("doctor did not report READY");
+    while (deadline.remainingTime() > 0) {
+        if (!runtime.process || runtime.process->state() == QProcess::NotRunning) {
+            *errorMessage = QStringLiteral("%1 exited before READY").arg(runtime.spec.name);
+            return false;
+        }
+        QJsonObject doctor;
+        QString callError;
+        const int timeout = std::min<int>(runtime.spec.doctorTimeoutMs,
+                                          static_cast<int>(std::max<qint64>(deadline.remainingTime(), 1)));
+        if (callModule(runtime.spec, QStringLiteral("doctor.get"), timeout, &doctor, &callError)) {
+            const QString status = doctor.value("status").toString();
+            const qint64 doctorPid = static_cast<qint64>(doctor.value("pid").toDouble());
+            if (status != QStringLiteral("READY")) {
+                lastError = QStringLiteral("%1 doctor status %2").arg(runtime.spec.name, status);
+            } else if (doctorPid != runtime.pid) {
+                lastError = QStringLiteral("%1 doctor PID %2 does not match process PID %3")
+                                .arg(runtime.spec.name)
+                                .arg(doctorPid)
+                                .arg(runtime.pid);
+            } else {
+                return true;
+            }
+        } else {
+            lastError = callError;
+        }
+        QThread::msleep(100);
+    }
+    *errorMessage = QStringLiteral("%1 READY gate timed out: %2").arg(runtime.spec.name, lastError);
+    return false;
+}
+
+bool SupervisorService::requestModuleShutdown(const ModuleSpec& spec) const {
+    QJsonObject result;
+    QString error;
+    return callModule(spec, QStringLiteral("shutdown"), spec.shutdownTimeoutMs, &result, &error);
+}
+
 bool SupervisorService::startProcess(const QString& name, QString* errorMessage) {
     auto runtimeIt = runtimes_.find(name);
     if (runtimeIt == runtimes_.end()) {
@@ -350,6 +639,16 @@ bool SupervisorService::startProcess(const QString& name, QString* errorMessage)
     if (shuttingDown_) {
         *errorMessage = "supervisor is shutting down";
         return false;
+    }
+    for (const QString& dependency : runtime.spec.dependsOn) {
+        const auto dependencyIt = runtimes_.find(dependency);
+        if (dependencyIt == runtimes_.end() || dependencyIt->second->state != "RUNNING") {
+            *errorMessage = QStringLiteral("dependency %1 of %2 is not RUNNING")
+                                .arg(dependency, name);
+            runtime.state = "FAILED";
+            runtime.lastError = *errorMessage;
+            return false;
+        }
     }
 
     if (!runtime.process) runtime.process = std::make_unique<QProcess>(this);
@@ -426,27 +725,20 @@ bool SupervisorService::startProcess(const QString& name, QString* errorMessage)
     }
     QFile::setPermissions(logFilePath(name, false), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     QFile::setPermissions(logFilePath(name, true), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (!waitForReady(runtime, errorMessage)) {
+        runtime.stopping = true;
+        runtime.state = "FAILED";
+        runtime.lastError = *errorMessage;
+        ::kill(-static_cast<pid_t>(runtime.pid), SIGKILL);
+        process->waitForFinished(1000);
+        runtime.stopping = false;
+        removeRuntimeFiles(name);
+        runtime.pid = 0;
+        return false;
+    }
     runtime.state = "RUNNING";
     runtime.startedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     return true;
-}
-
-bool SupervisorService::requestModuleShutdown(const QString& name) const {
-    QLocalSocket socket;
-    socket.connectToServer(moduleSocketPath(name));
-    if (!socket.waitForConnected(300)) return false;
-    const QJsonObject request{{"jsonrpc", "2.0"},
-                              {"id", QStringLiteral("supervisor-stop-%1").arg(name)},
-                              {"method", "shutdown"},
-                              {"params", QJsonObject{}},
-                              {"meta", QJsonObject{{"schemaVersion", QString::fromLatin1(kSchemaVersion)},
-                                                   {"traceId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                                                   {"caller", QString::fromLatin1(kModuleName)}}}};
-    socket.write(frame(QJsonDocument(request).toJson(QJsonDocument::Compact)));
-    socket.flush();
-    socket.waitForBytesWritten(300);
-    if (socket.bytesAvailable() == 0) socket.waitForReadyRead(300);
-    return socket.bytesAvailable() > 0;
 }
 
 bool SupervisorService::stopProcess(const QString& name, QString* errorMessage) {
@@ -462,6 +754,19 @@ bool SupervisorService::stopProcess(const QString& name, QString* errorMessage) 
         runtime.state = "STOPPED";
         return true;
     }
+    if (!shuttingDown_) {
+        QStringList runningDependents;
+        for (const auto& [dependentName, dependent] : runtimes_) {
+            if (dependent->state == "RUNNING" && dependent->spec.dependsOn.contains(name)) {
+                runningDependents.append(dependentName);
+            }
+        }
+        if (!runningDependents.isEmpty()) {
+            *errorMessage = QStringLiteral("cannot stop %1 while dependents are RUNNING: %2")
+                                .arg(name, runningDependents.join(", "));
+            return false;
+        }
+    }
 
     runtime.stopping = true;
     runtime.state = "STOPPING";
@@ -474,7 +779,9 @@ bool SupervisorService::stopProcess(const QString& name, QString* errorMessage) 
         return false;
     }
 
-    requestModuleShutdown(name);
+    if (!requestModuleShutdown(runtime.spec) && runtime.lastError.isEmpty()) {
+        runtime.lastError = QStringLiteral("module UDS shutdown did not complete");
+    }
     if (runtime.process->state() != QProcess::NotRunning) {
         runtime.process->waitForFinished(runtime.spec.shutdownTimeoutMs);
     }
@@ -558,12 +865,12 @@ bool SupervisorService::tailLog(const QString& name, qint64 maxBytes, QJsonObjec
 void SupervisorService::shutdownAll() {
     if (shuttingDown_) return;
     shuttingDown_ = true;
-    QStringList names = specs_.keys();
-    for (auto it = names.crbegin(); it != names.crend(); ++it) {
+    const QStringList order = shutdownOrder();
+    for (const QString& name : order) {
         QString ignored;
-        if (!stopProcess(*it, &ignored)) {
+        if (!stopProcess(name, &ignored)) {
             QFile file(QDir(runtimeDirectory_).filePath("supervisor-errors.log"));
-            if (file.open(QIODevice::Append)) file.write((*it + ": " + ignored + '\n').toUtf8());
+            if (file.open(QIODevice::Append)) file.write((name + ": " + ignored + '\n').toUtf8());
         }
     }
     if (server_) {

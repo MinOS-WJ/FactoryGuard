@@ -1,16 +1,14 @@
 #include "fg_supervisor.h"
 #include "supervisor_service.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
-#include <QSignalSpy>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -24,58 +22,54 @@ using factoryguard::supervisor::SupervisorService;
 
 namespace {
 
-QByteArray framed(const QJsonObject& request) {
-    const QByteArray payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
-    QByteArray frame(8, '\0');
-    frame[0] = 0x01;
-    const quint32 length = static_cast<quint32>(payload.size());
-    frame[4] = static_cast<char>(length & 0xff);
-    frame[5] = static_cast<char>((length >> 8) & 0xff);
-    frame[6] = static_cast<char>((length >> 16) & 0xff);
-    frame[7] = static_cast<char>((length >> 24) & 0xff);
-    return frame + payload;
+QString fixtureExecutable() {
+    return QDir(QCoreApplication::applicationDirPath())
+        .filePath(QStringLiteral("factoryguard-supervisor-test-module"));
 }
 
-QJsonObject call(QLocalSocket& socket, const QString& method, const QString& name = {},
-                 QJsonObject params = {}) {
-    if (!name.isEmpty()) params.insert("name", name);
-    const QJsonObject request{{"jsonrpc", "2.0"},
-                              {"id", QStringLiteral("test-%1").arg(method)},
-                              {"method", method},
-                              {"params", params},
-                              {"meta", QJsonObject{{"schemaVersion", "2.0"},
-                                                   {"traceId", QStringLiteral("trace-test")},
-                                                   {"caller", "supervisor-selftest"}}}};
-    socket.write(framed(request));
-    socket.flush();
-    QByteArray buffer;
-    const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 4000;
-    while (QDateTime::currentMSecsSinceEpoch() < deadline) {
-        buffer.append(socket.readAll());
-        if (buffer.size() >= 8) {
-            const quint32 length = static_cast<quint8>(buffer[4])
-                | (static_cast<quint32>(static_cast<quint8>(buffer[5])) << 8)
-                | (static_cast<quint32>(static_cast<quint8>(buffer[6])) << 16)
-                | (static_cast<quint32>(static_cast<quint8>(buffer[7])) << 24);
-            if (buffer.size() >= static_cast<qsizetype>(8 + length)) {
-                return QJsonDocument::fromJson(buffer.mid(8, length)).object();
-            }
-        }
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        if (buffer.isEmpty()) QTest::qWait(10);
+QJsonObject module(const QString& name, const QString& protocol, const QStringList& dependsOn,
+                   const QString& recordPath, const QString& status = QStringLiteral("READY")) {
+    QJsonArray dependencies;
+    for (const QString& dependency : dependsOn) dependencies.append(dependency);
+    return QJsonObject{{"name", name},
+                       {"executable", fixtureExecutable()},
+                       {"arguments", QJsonArray{"--protocol", protocol,
+                                                "--record", recordPath,
+                                                "--status", status}},
+                       {"protocol", protocol},
+                       {"dependsOn", dependencies},
+                       {"autoStart", true},
+                       {"startupTimeoutMs", 1500},
+                       {"doctorTimeoutMs", 300},
+                       {"shutdownTimeoutMs", 500},
+                       {"termTimeoutMs", 500}};
+}
+
+bool writeManifest(const QString& path, const QJsonArray& modules) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    const QJsonObject manifest{{"schemaVersion", "2.0"}, {"modules", modules}};
+    return file.write(QJsonDocument(manifest).toJson(QJsonDocument::Compact)) >= 0;
+}
+
+QStringList readRecord(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+
+QJsonObject processByName(const SupervisorService& service, const QString& name) {
+    for (const QJsonValue& value : service.processList()) {
+        const QJsonObject process = value.toObject();
+        if (process.value("name").toString() == name) return process;
     }
     return {};
 }
 
-QJsonObject frameRequest(const QString& method, const QString& name = {}, QJsonObject params = {}) {
-    if (!name.isEmpty()) params.insert("name", name);
-    return QJsonObject{{"jsonrpc", "2.0"},
-                       {"id", QStringLiteral("test-%1").arg(method)},
-                       {"method", method},
-                       {"params", params},
-                       {"meta", QJsonObject{{"schemaVersion", "2.0"},
-                                            {"traceId", QStringLiteral("trace-test")},
-                                            {"caller", "supervisor-selftest"}}}};
+bool pidExists(qint64 pid) {
+    if (pid <= 1) return false;
+    errno = 0;
+    return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno != ESRCH;
 }
 
 } // namespace
@@ -84,105 +78,108 @@ class SupervisorSelftest final : public QObject {
     Q_OBJECT
 
 private slots:
-    void lifecycleAndProcessGroup();
+    void dependencyReadyOrderAndCleanup();
+    void readyGateFailureRollsBack();
 };
 
-void SupervisorSelftest::lifecycleAndProcessGroup() {
+void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
-    const QString sleep = QStandardPaths::findExecutable("sleep");
-    QVERIFY(!sleep.isEmpty());
-
-    const QJsonObject manifest{{"modules", QJsonArray{QJsonObject{
-        {"name", "sleep-fixture"},
-        {"executable", sleep},
-        {"arguments", QJsonArray{"30"}},
-        {"autoStart", false},
-        {"shutdownTimeoutMs", 200},
-        {"termTimeoutMs", 200}}}}};
+    QVERIFY2(QFileInfo(fixtureExecutable()).isExecutable(), qPrintable(fixtureExecutable()));
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QJsonArray modules{
+        module("fg-data", "v1", {}, record),
+        module("fg-ops", "v1", {"fg-data"}, record),
+        module("fg-device", "v1", {"fg-data"}, record),
+        module("fg-media", "v1", {"fg-data", "fg-device"}, record),
+        module("fg-egress", "v2", {"fg-data"}, record),
+        module("fg-core", "v2", {"fg-data", "fg-ops", "fg-device", "fg-media", "fg-egress"}, record)};
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
-    QFile manifestFile(manifestPath);
-    QVERIFY(manifestFile.open(QIODevice::WriteOnly));
-    manifestFile.write(QJsonDocument(manifest).toJson(QJsonDocument::Compact));
-    manifestFile.close();
+    QVERIFY(writeManifest(manifestPath, modules));
 
-    const QString runDir = QDir(temp.path()).filePath("run");
     SupervisorService service;
     QString error;
     QVERIFY2(service.loadManifest(manifestPath, &error), qPrintable(error));
-    QCOMPARE(service.moduleNames(), QStringList{"sleep-fixture"});
+    const QString runDir = QDir(temp.path()).filePath("run");
     QVERIFY2(service.listen(runDir, &error), qPrintable(error));
-    QCOMPARE(QFileInfo(service.moduleSocketPath("fg-data")).fileName(),
-             QStringLiteral("factoryguard-data.sock"));
-    QCOMPARE(QFileInfo(service.moduleSocketPath("fg-device")).fileName(),
-             QStringLiteral("factoryguard-device.sock"));
-    QCOMPARE(QFileInfo(service.moduleSocketPath("fg-media")).fileName(),
-             QStringLiteral("factoryguard-media.sock"));
-    QCOMPARE(QFileInfo(service.moduleSocketPath("fg-ops")).fileName(),
-             QStringLiteral("factoryguard-ops.sock"));
-    QCOMPARE(QFileInfo(service.moduleSocketPath("fg-egress")).fileName(),
-             QStringLiteral("factoryguard-egress.sock"));
-    QCOMPARE(QFileInfo(service.moduleSocketPath("sleep-fixture")).fileName(),
-             QStringLiteral("factoryguard-sleep-fixture.sock"));
+    QCOMPARE(service.moduleNames(),
+             QStringList({"fg-core", "fg-data", "fg-device", "fg-egress", "fg-media", "fg-ops"}));
+    QCOMPARE(QFileInfo(service.moduleSocketPath("fg-core")).fileName(),
+             QStringLiteral("factoryguard-core.sock"));
 
     const QFileInfo runInfo(runDir);
-    QVERIFY(runInfo.isDir());
     QCOMPARE(runInfo.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup
                                       | QFileDevice::ExeGroup | QFileDevice::ReadOther
                                       | QFileDevice::WriteOther | QFileDevice::ExeOther),
              QFileDevice::Permissions{});
-    const QFileInfo socketInfo(service.socketPath());
     struct stat socketStatus {};
-    QCOMPARE(::stat(QFile::encodeName(socketInfo.absoluteFilePath()).constData(), &socketStatus), 0);
+    QCOMPARE(::stat(QFile::encodeName(service.socketPath()).constData(), &socketStatus), 0);
     QVERIFY(S_ISSOCK(socketStatus.st_mode));
-    QCOMPARE(socketInfo.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup
-                                         | QFileDevice::ReadOther | QFileDevice::WriteOther),
+    QCOMPARE(QFileInfo(service.socketPath()).permissions()
+                 & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther
+                    | QFileDevice::WriteOther),
              QFileDevice::Permissions{});
 
-    QLocalSocket socket;
-    socket.connectToServer(service.socketPath());
-    QVERIFY2(socket.waitForConnected(2000), qPrintable(socket.errorString()));
+    QVERIFY2(service.startAll(&error), qPrintable(error));
+    QStringList events = readRecord(record);
+    QCOMPARE(events,
+             QStringList({"start:fg-data", "start:fg-ops", "start:fg-device", "start:fg-media",
+                          "start:fg-egress", "start:fg-core"}));
 
-    QJsonObject response = call(socket, "supervisor.status");
-    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
-    QCOMPARE(response.value("result").toObject().value("status").toString(), QStringLiteral("READY"));
-    const QString firstStartedAt = response.value("result").toObject().value("startedAt").toString();
-    QVERIFY(!firstStartedAt.isEmpty());
-    response = call(socket, "supervisor.status");
-    QCOMPARE(response.value("result").toObject().value("startedAt").toString(), firstStartedAt);
+    QMap<QString, qint64> pids;
+    for (const QString& name : service.moduleNames()) {
+        const QJsonObject process = processByName(service, name);
+        QCOMPARE(process.value("state").toString(), QStringLiteral("RUNNING"));
+        const qint64 pid = process.value("pid").toInteger();
+        QVERIFY(pid > 1);
+        QCOMPARE(::getpgid(static_cast<pid_t>(pid)), static_cast<pid_t>(pid));
+        pids.insert(name, pid);
+        QVERIFY(QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-" + name + ".pid")));
+        QVERIFY(QFileInfo::exists(service.moduleSocketPath(name)));
+    }
 
-    response = call(socket, "supervisor.process.start", "sleep-fixture");
-    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
-    response = call(socket, "supervisor.process.list");
-    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
-    const QJsonObject first = response.value("result").toObject().value("processes").toArray().first().toObject();
-    const qint64 firstPid = first.value("pid").toInteger();
-    QVERIFY(firstPid > 1);
-    QCOMPARE(::getpgid(static_cast<pid_t>(firstPid)), static_cast<pid_t>(firstPid));
-    QVERIFY(QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-sleep-fixture.pid")));
+    QString guardError;
+    QVERIFY(!service.stopProcess("fg-data", &guardError));
+    QVERIFY(guardError.contains(QStringLiteral("dependents are RUNNING")));
 
-    response = call(socket, "supervisor.process.restart", "sleep-fixture");
-    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
-    response = call(socket, "supervisor.process.list");
-    const QJsonObject restarted = response.value("result").toObject().value("processes").toArray().first().toObject();
-    const qint64 secondPid = restarted.value("pid").toInteger();
-    QVERIFY(secondPid > 1);
-    QVERIFY(secondPid != firstPid);
-    QCOMPARE(restarted.value("restartCount").toInt(), 1);
-    QCOMPARE(::getpgid(static_cast<pid_t>(secondPid)), static_cast<pid_t>(secondPid));
-
-    response = call(socket, "supervisor.process.stop", "sleep-fixture");
-    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
-    errno = 0;
-    QCOMPARE(::kill(static_cast<pid_t>(secondPid), 0), -1);
-    QCOMPARE(errno, ESRCH);
-    QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-sleep-fixture.pid")));
-
-    QSignalSpy shutdownSpy(&service, &SupervisorService::shutdownRequested);
-    response = call(socket, "supervisor.shutdown");
-    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
-    QTRY_COMPARE_WITH_TIMEOUT(shutdownSpy.count(), 1, 2000);
+    service.shutdownAll();
+    events = readRecord(record);
+    QCOMPARE(events.mid(6),
+             QStringList({"stop:fg-core", "stop:fg-egress", "stop:fg-media", "stop:fg-device",
+                          "stop:fg-ops", "stop:fg-data"}));
+    for (auto it = pids.cbegin(); it != pids.cend(); ++it) {
+        QVERIFY2(!pidExists(it.value()), qPrintable(it.key()));
+        QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-" + it.key() + ".pid")));
+        QVERIFY(!QFileInfo::exists(service.moduleSocketPath(it.key())));
+    }
     QVERIFY(!QFileInfo::exists(service.socketPath()));
+}
+
+void SupervisorSelftest::readyGateFailureRollsBack() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QJsonArray modules{module("fg-data", "v1", {}, record),
+                             module("fg-core", "v2", {"fg-data"}, record,
+                                    QStringLiteral("DEGRADED"))};
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, modules));
+
+    SupervisorService service;
+    QString error;
+    QVERIFY2(service.loadManifest(manifestPath, &error), qPrintable(error));
+    const QString runDir = QDir(temp.path()).filePath("run");
+    QVERIFY2(service.listen(runDir, &error), qPrintable(error));
+    QVERIFY(!service.startAll(&error));
+    QVERIFY(error.contains(QStringLiteral("fg-core READY gate timed out")));
+    QCOMPARE(readRecord(record), QStringList({"start:fg-data", "start:fg-core", "stop:fg-data"}));
+    QCOMPARE(processByName(service, "fg-data").value("state").toString(), QStringLiteral("STOPPED"));
+    QCOMPARE(processByName(service, "fg-core").value("state").toString(), QStringLiteral("FAILED"));
+    QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-data.pid")));
+    QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-core.pid")));
+    QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-data")));
+    QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-core")));
+    service.shutdownAll();
 }
 
 QTEST_GUILESS_MAIN(SupervisorSelftest)
