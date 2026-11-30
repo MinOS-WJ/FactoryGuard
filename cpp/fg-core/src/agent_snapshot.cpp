@@ -1,9 +1,9 @@
 #include "agent_snapshot.h"
 
 #include <QHash>
+#include <QUuid>
 #include <QJsonDocument>
 #include <QSet>
-#include <QUuid>
 
 #include <algorithm>
 
@@ -74,7 +74,8 @@ QJsonObject evidenceFact(const QJsonObject& evidence) {
 }
 
 QJsonObject moduleHealthFact(const QJsonObject& module, const QString& observedAt) {
-    const QString name = module.value("name").toString();
+    const QString name = module.value("module").toString(
+        module.value("name").toString());
     return QJsonObject{{"factId", QStringLiteral("ops:%1:%2").arg(name, observedAt)},
                        {"module", name},
                        {"status", module.value("state").toString(
@@ -110,8 +111,16 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     const QJsonObject user = input.context.value(QStringLiteral("user")).toObject();
     const QString userId = user.value(QStringLiteral("id")).toString();
     const QJsonArray siteIds = input.context.value(QStringLiteral("siteIds")).toArray();
+    if (input.snapshotId.isEmpty() || QUuid::fromString(input.snapshotId).isNull()) {
+        result.error = QStringLiteral("a valid snapshotId is required");
+        return result;
+    }
     if (userId.isEmpty()) {
         result.error = QStringLiteral("authenticated user is required");
+        return result;
+    }
+    if (!input.context.value(QStringLiteral("permissions")).isArray()) {
+        result.error = QStringLiteral("authenticated permissions are required");
         return result;
     }
     if (input.siteId.isEmpty() || !siteIds.contains(input.siteId)) {
@@ -190,7 +199,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
             break;
         }
         const QJsonObject module = value.toObject();
-        if (module.value("name").toString().isEmpty()) continue;
+        if (module.value("module").toString(module.value("name").toString()).isEmpty()) continue;
         moduleHealth.append(moduleHealthFact(module, observedAt));
         ++moduleCount;
     }
@@ -254,7 +263,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     const bool complete = !coverageIncomplete;
     result.snapshot = QJsonObject{
         {"schemaVersion", QStringLiteral("agent-snapshot/v1")},
-        {"snapshotId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+        {"snapshotId", input.snapshotId},
         {"generatedAt", observedAt},
         {"reportType", QStringLiteral("situation")},
         {"siteId", input.siteId},

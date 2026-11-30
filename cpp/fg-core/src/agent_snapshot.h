@@ -11,6 +11,7 @@ namespace factoryguard::core {
 
 struct AgentSnapshotInput {
     QJsonObject context;
+    QString snapshotId;
     QString siteId;
     QDateTime generatedAt;
     QJsonArray incidents;

@@ -22,6 +22,7 @@ AgentSnapshotInput baseInput() {
         {"permissions", QJsonArray{QStringLiteral("agent.view"),
                                    QStringLiteral("incident.view")}}
     };
+    input.snapshotId = QStringLiteral("018f0000-0000-7000-8000-000000000001");
     input.siteId = QStringLiteral("site-a");
     input.generatedAt = QDateTime::fromString(QStringLiteral("2026-11-30T10:15:30.000Z"),
                                                Qt::ISODateWithMs);
@@ -95,12 +96,36 @@ class AgentSelftest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void snapshotRequiresSingleCallerProvidedId();
     void snapshotIsScopedBoundedAndRedacted();
     void snapshotTruncatesOversizedFacts();
     void sourceFailuresNeverBecomeNormalFacts();
     void rulesReportPassesStrictValidation();
     void validatorRejectsUnsafeOrUngroundedOutput();
 };
+
+void AgentSelftest::snapshotRequiresSingleCallerProvidedId() {
+    AgentSnapshotInput missing = baseInput();
+    missing.snapshotId.clear();
+    const auto rejected = buildAgentSnapshot(missing);
+    QVERIFY(!rejected.error.isEmpty());
+    QVERIFY(rejected.snapshot.isEmpty());
+
+    AgentSnapshotInput input = baseInput();
+    input.moduleHealth = QJsonArray{
+        QJsonObject{{"module", QStringLiteral("fg-data")}, {"status", QStringLiteral("ready")}},
+        QJsonObject{{"name", QStringLiteral("fg-media")}, {"state", QStringLiteral("failed")}}
+    };
+    const auto built = buildAgentSnapshot(input);
+    QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+    QCOMPARE(built.snapshot.value(QStringLiteral("snapshotId")).toString(), input.snapshotId);
+    const QJsonArray modules = built.snapshot.value(QStringLiteral("moduleHealth")).toArray();
+    QCOMPARE(modules.size(), 2);
+    QCOMPARE(modules.at(0).toObject().value(QStringLiteral("module")).toString(),
+             QStringLiteral("fg-data"));
+    QCOMPARE(modules.at(0).toObject().value(QStringLiteral("status")).toString(),
+             QStringLiteral("READY"));
+}
 
 void AgentSelftest::snapshotIsScopedBoundedAndRedacted() {
     AgentSnapshotInput input = baseInput();
