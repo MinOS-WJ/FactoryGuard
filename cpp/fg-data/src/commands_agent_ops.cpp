@@ -46,7 +46,9 @@ static QJsonArray findingFactIds(sqlite3* db,const QString& reportId,const QStri
     sqlite3_finalize(s);return result;
 }
 
-QJsonObject DataStore::loadReport(const QString& reportId,ProjectError& e){
+QJsonObject DataStore::loadReport(const QString& requesterId,const QString& reportId,ProjectError& e){
+    if(requesterId.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+    if(!authorize(requesterId,"agent.view","",e)||!authorize(requesterId,"agent.report.view","",e))return {};
     if(!agentId(reportId,128)){oerr(e,"BAD_REQUEST","invalid reportId");return {};}
     sqlite3_stmt* s=nullptr;
     if(!prepare(agentDb_,"SELECT id,agent_run_id,site_id,snapshot_id,report_type,risk_level,summary,status,data_started_at,data_ended_at,published_at,generated_by,coverage_json,report_json FROM agent_report_v2 WHERE id=?",&s,nullptr)){
@@ -54,10 +56,12 @@ QJsonObject DataStore::loadReport(const QString& reportId,ProjectError& e){
     }
     sqlite3_bind_text(s,1,reportId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
     if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);oerr(e,"NOT_FOUND","report not found");return {};}
+    const QString siteId=text(s,2);
+    if(!userInSite(requesterId,siteId)){sqlite3_finalize(s);oerr(e,"NOT_FOUND","report not found");return {};}
     const QJsonObject stored=QJsonDocument::fromJson(text(s,13).toUtf8()).object();
     const QJsonObject coverage=QJsonDocument::fromJson(text(s,12).toUtf8()).object();
     QJsonObject out=stored;
-    out["id"]=text(s,0);out["runId"]=text(s,1);out["siteId"]=text(s,2);out["snapshotId"]=text(s,3);
+    out["id"]=text(s,0);out["runId"]=text(s,1);out["siteId"]=siteId;out["snapshotId"]=text(s,3);
     out["reportType"]=text(s,4);out["riskLevel"]=text(s,5);out["summary"]=text(s,6);out["status"]=text(s,7);
     out["dataStartedAt"]=text(s,8);out["dataEndedAt"]=text(s,9);out["publishedAt"]=text(s,10);
     out["generatedBy"]=text(s,11);out["coverage"]=coverage;
@@ -187,17 +191,25 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         return QJsonObject{{"reportId",reportId},{"runId",runId},{"snapshotId",snapshotId},{"status","PUBLISHED"},{"publishedAt",publishedAt}};
     }
     if(method=="agent.reports.list"){
+        const QString uid=p.value("requesterUserId").toString();
+        if(uid.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+        if(!authorize(uid,"agent.view","",e)||!authorize(uid,"agent.report.view","",e))return {};
         sqlite3_stmt* s=nullptr;const QString site=p.value("siteId").toString();if(!site.isEmpty()&&!agentId(site)){oerr(e,"BAD_REQUEST","invalid siteId");return {};}
+        if(!site.isEmpty()&&!userInSite(uid,site)){oerr(e,"FORBIDDEN","permission denied");return {};}
         QString q="SELECT id,site_id,snapshot_id,report_type,risk_level,summary,generated_by,published_at FROM agent_report_v2";if(!site.isEmpty())q+=" WHERE site_id=?";q+=" ORDER BY published_at DESC LIMIT ?";
         if(!prepare(agentDb_,q,&s,nullptr)){oerr(e,"INTERNAL","report list failed");return {};}int bound=1;if(!site.isEmpty())sqlite3_bind_text(s,bound++,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_int(s,bound,std::clamp(p.value("limit").toInt(50),1,100));
-        QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW)out.append(QJsonObject{{"id",text(s,0)},{"siteId",text(s,1)},{"snapshotId",text(s,2)},{"reportType",text(s,3)},{"riskLevel",text(s,4)},{"summary",text(s,5)},{"generatedBy",text(s,6)},{"publishedAt",text(s,7)}});sqlite3_finalize(s);return QJsonObject{{"reports",out}};
+        QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){const QString rowSite=text(s,1);if(!userInSite(uid,rowSite))continue;out.append(QJsonObject{{"id",text(s,0)},{"siteId",rowSite},{"snapshotId",text(s,2)},{"reportType",text(s,3)},{"riskLevel",text(s,4)},{"summary",text(s,5)},{"generatedBy",text(s,6)},{"publishedAt",text(s,7)}});}sqlite3_finalize(s);return QJsonObject{{"reports",out}};
     }
-    if(method=="agent.report.get")return loadReport(p.value("reportId").toString(),e);
+    if(method=="agent.report.get")return loadReport(p.value("requesterUserId").toString(),p.value("reportId").toString(),e);
     if(method=="agent.findings.list"){
+        const QString uid=p.value("requesterUserId").toString();
+        if(uid.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+        if(!authorize(uid,"agent.view","",e)||!authorize(uid,"agent.finding.view","",e))return {};
         sqlite3_stmt* s=nullptr;const QString site=p.value("siteId").toString();if(!site.isEmpty()&&!agentId(site)){oerr(e,"BAD_REQUEST","invalid siteId");return {};}
+        if(!site.isEmpty()&&!userInSite(uid,site)){oerr(e,"FORBIDDEN","permission denied");return {};}
         QString q="SELECT f.report_id,f.finding_id,f.site_id,f.severity,f.finding_type,f.status,f.title,f.detail,f.created_at,r.published_at FROM agent_report_v2_finding f JOIN agent_report_v2 r ON r.id=f.report_id";if(!site.isEmpty())q+=" WHERE f.site_id=?";q+=" ORDER BY f.created_at DESC LIMIT ?";
         if(!prepare(agentDb_,q,&s,nullptr)){oerr(e,"INTERNAL","finding list failed");return {};}int bound=1;if(!site.isEmpty())sqlite3_bind_text(s,bound++,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_int(s,bound,std::clamp(p.value("limit").toInt(100),1,200));
-        QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){const QString reportId=text(s,0),findingId=text(s,1);out.append(QJsonObject{{"id",findingId},{"findingId",findingId},{"reportId",reportId},{"siteId",text(s,2)},{"severity",text(s,3)},{"type",text(s,4)},{"status",text(s,5)},{"title",text(s,6)},{"detail",text(s,7)},{"factIds",findingFactIds(agentDb_,reportId,findingId)},{"createdAt",text(s,8)},{"publishedAt",text(s,9)}});}sqlite3_finalize(s);return QJsonObject{{"findings",out}};
+        QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){const QString rowSite=text(s,2);if(!userInSite(uid,rowSite))continue;const QString reportId=text(s,0),findingId=text(s,1);out.append(QJsonObject{{"id",findingId},{"findingId",findingId},{"reportId",reportId},{"siteId",rowSite},{"severity",text(s,3)},{"type",text(s,4)},{"status",text(s,5)},{"title",text(s,6)},{"detail",text(s,7)},{"factIds",findingFactIds(agentDb_,reportId,findingId)},{"createdAt",text(s,8)},{"publishedAt",text(s,9)}});}sqlite3_finalize(s);return QJsonObject{{"findings",out}};
     }
     if(method=="agent.task_upsert"){
         const QSet<QString> allowed={"taskId","runId","ownerServiceId","taskType","status","pinned","priority","idempotencyKey","siteId"};

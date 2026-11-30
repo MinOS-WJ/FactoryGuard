@@ -196,15 +196,33 @@ bool DataStore::selftest(QString* error){
         {"dataStartedAt","2026-11-30T09:00:00.000Z"},{"dataEndedAt","2026-11-30T10:00:00.000Z"}
     },reportError);
     if(reportError.isError()||createdReport.value("reportId").toString().isEmpty()){if(error)*error="agent report create failed: "+reportError.message;return false;}
+    ProjectError missingRequesterError;
+    methodAgent("agent.report.get",QJsonObject{{"reportId",createdReport.value("reportId")}},missingRequesterError);
+    if(missingRequesterError.code!="UNAUTHORIZED"){if(error)*error="agent report read without requester was accepted";return false;}
+    ProjectError unauthorizedReportError;
+    methodAgent("agent.report.get",QJsonObject{{"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")}},unauthorizedReportError);
+    if(unauthorizedReportError.code!="FORBIDDEN"){if(error)*error="agent report read without permission was accepted";return false;}
+    ProjectError outsiderAgentPermissionError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",outsiderId},
+        {"permissionKeys",QJsonArray{"agent.view","agent.report.view","agent.finding.view"}}
+    },outsiderAgentPermissionError);
+    if(outsiderAgentPermissionError.isError()){if(error)*error="outsider agent permission grant failed: "+outsiderAgentPermissionError.message;return false;}
+    ProjectError outsideSiteReportError;
+    methodAgent("agent.report.get",QJsonObject{{"requesterUserId",outsiderId},{"reportId",createdReport.value("reportId")}},outsideSiteReportError);
+    if(outsideSiteReportError.code!="NOT_FOUND"){if(error)*error="out-of-site agent report read was accepted";return false;}
+    ProjectError outsideSiteFindingsError;
+    methodAgent("agent.findings.list",QJsonObject{{"requesterUserId",outsiderId},{"siteId","site-demo"}},outsideSiteFindingsError);
+    if(outsideSiteFindingsError.code!="FORBIDDEN"){if(error)*error="out-of-site findings read was accepted";return false;}
     ProjectError getError;
-    const QJsonObject report=methodAgent("agent.report.get",QJsonObject{{"reportId",createdReport.value("reportId")}},getError);
+    const QJsonObject report=methodAgent("agent.report.get",QJsonObject{{"requesterUserId","user-root"},{"reportId",createdReport.value("reportId")}},getError);
     if(getError.isError()||report.value("generatedBy").toString()!="rules"||report.value("snapshotId").toString()!="snapshot-selftest"||
        report.value("coverage").toObject().value("complete").toBool()!=true||report.value("findings").toArray().size()!=1||
        report.value("citations").toArray().size()!=1||report.contains("confidence")){
         if(error)*error="agent report round-trip failed";return false;
     }
     ProjectError findingsError;
-    const QJsonObject findings=methodAgent("agent.findings.list",QJsonObject{{"siteId","site-demo"}},findingsError);
+    const QJsonObject findings=methodAgent("agent.findings.list",QJsonObject{{"requesterUserId","user-root"},{"siteId","site-demo"}},findingsError);
     if(findingsError.isError()||findings.value("findings").toArray().size()!=1){if(error)*error="agent findings list failed";return false;}
     const QJsonObject finding=findings.value("findings").toArray().first().toObject();
     if(finding.value("factIds").toArray().size()!=1||finding.contains("confidence")){if(error)*error="agent finding projection failed";return false;}
