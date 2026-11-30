@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import argparse
-import ctypes
 import json
 import os
 import shutil
 import statistics
 import time
-from ctypes import wintypes
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,39 +14,36 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG_DIR = ROOT / "logs"
-PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-PROCESS_VM_READ = 0x0010
-psapi = ctypes.WinDLL("psapi", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-
-class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
-    _fields_ = [
-        ("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
-        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
-        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
-    ]
+PROC_ROOT = Path("/proc")
+PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def process_stats(pid: int) -> dict[str, int]:
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, pid)
-    if not handle:
+def process_stats(pid: int, proc_root: Path = PROC_ROOT) -> dict[str, int]:
+    """Return the existing stability-schema fields from Linux procfs.
+
+    ``workingSetBytes`` maps to the resident set size and ``handleCount`` maps to
+    the number of open file descriptors. The field names remain stable so
+    existing reports can still be compared with earlier runs.
+    """
+    process_dir = proc_root / str(pid)
+    try:
+        statm = (process_dir / "statm").read_text(encoding="ascii").split()
+        resident_pages = int(statm[1])
+    except (IndexError, OSError, ValueError):
         return {"available": 0, "workingSetBytes": 0, "handleCount": 0}
     try:
-        counters = PROCESS_MEMORY_COUNTERS()
-        counters.cb = ctypes.sizeof(counters)
-        ok = psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
-        handles = wintypes.DWORD()
-        kernel32.GetProcessHandleCount(handle, ctypes.byref(handles))
-        return {"available": 1 if ok else 0, "workingSetBytes": int(counters.WorkingSetSize), "handleCount": int(handles.value)}
-    finally:
-        kernel32.CloseHandle(handle)
+        handle_count = sum(1 for _ in (process_dir / "fd").iterdir())
+    except OSError:
+        handle_count = 0
+    return {
+        "available": 1,
+        "workingSetBytes": resident_pages * PAGE_SIZE,
+        "handleCount": handle_count,
+    }
 
 
 def main() -> int:
