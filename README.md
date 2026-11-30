@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Windows 10/11 和 Ubuntu 22.04/24.04 的 NVR、险情处置和安全态势平台。当前仓库已建立可运行的 4 天演示主链：
+FactoryGuard 智守 3.0 是面向 Windows 10/11 和 Ubuntu 22.04/24.04/26.04 的 NVR、险情处置和安全态势平台。当前仓库已建立可运行的 4 天演示主链：
 
 ```text
 launcher
@@ -40,7 +40,7 @@ docs/            架构、团队任务、审核清单与测试说明
 
 ## 环境
 
-- Windows 10/11 x64、Ubuntu 22.04/24.04 x64
+- Windows 10/11 x64、Ubuntu 22.04/24.04/26.04 x64（26.04.1 已完成实机验证）
 - Windows：Python 3.13、Qt 6.8.3 MinGW、CMake/Ninja、固定 FFmpeg 包
 - Ubuntu：Python 3.12+、Qt 6 Base/Network、系统 FFmpeg/libav、OpenSSL 3、CMake/Ninja
 - SQLite 3.54.1 amalgamation：`cpp/fg-data/third_party/sqlite/`
@@ -210,7 +210,7 @@ cd testbuild-linux
 ./stop.sh
 ```
 
-Linux 本地 IPC 使用 `$XDG_RUNTIME_DIR/factoryguard/` 或 `/tmp/factoryguard-$UID/` 下的 Unix Domain Socket。跨平台设计细节见 `docs/architecture/FactoryGuard_智守3.0_跨平台部署设计.md`。
+Linux 本地 IPC 使用 `$XDG_RUNTIME_DIR/factoryguard/` 或 `/tmp/factoryguard-$UID/` 下的 Unix Domain Socket。Ubuntu 26.04.1 已完成四模块编译、Python/前端构建、root 初始化、设备发现、HLS、险情/MP4 取证、Agent 和运维接口主链验证。跨平台设计细节见 `docs/architecture/FactoryGuard_智守3.0_跨平台部署设计.md`。
 
 ## 许可
 
