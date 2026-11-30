@@ -82,6 +82,9 @@ private:
     IpcReply callData(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callDevice(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callMedia(const QString& method, const QJsonObject& params = {}) const;
+    IpcReply callOps(const QString& method, const QJsonObject& params = {}) const;
+    IpcReply callEgress(const QString& method, const QJsonObject& params = {}) const;
+    IpcReply callSupervisor(const QString& method, const QJsonObject& params = {}) const;
     void pruneHlsSessions();
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;
     void requireCsrf(const QHttpServerRequest& request) const;
@@ -100,6 +103,8 @@ private:
     std::unique_ptr<IpcClient> deviceClient_;
     std::unique_ptr<IpcClient> mediaClient_;
     std::unique_ptr<IpcClient> opsClient_;
+    std::unique_ptr<IpcClient> egressClient_;
+    std::unique_ptr<IpcClient> supervisorClient_;
     QThread* outboxThread_ = nullptr;
     class OutboxWorker* outboxWorker_ = nullptr;
     bool outboxEnabled_ = false;

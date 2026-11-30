@@ -325,6 +325,9 @@ class CoreSelftest final : public QObject {
 private slots:
     void initTestCase();
     void healthAndBootstrap();
+    void healthAggregatesOnlyAvailableData();
+    void healthReportsNonReadyModule();
+    void healthAggregatesAllReadyModules();
     void spaAndPathSafety();
     void keepAliveOnOneConnection();
     void rangeAndHead();
@@ -424,6 +427,145 @@ void CoreSelftest::healthAndBootstrap() {
     QCOMPARE(QJsonDocument::fromJson(hlsRequiresLogin.body).object()
                  .value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(),
              QStringLiteral("UNAUTHORIZED"));
+}
+
+void CoreSelftest::healthAggregatesOnlyAvailableData() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("health-only-data"));
+    QVERIFY(QDir().mkpath(runDir));
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("doctor.get"),
+          QJsonObject{{"module", QStringLiteral("fg-data")}, {"status", QStringLiteral("READY")},
+                      {"pid", 101}},
+          {}, {}}});
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer healthServer;
+    healthServer.setStaticRoot(tempDir_.path());
+    healthServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(healthServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const HttpResult health = request("GET", QStringLiteral("/health"), {}, {}, healthServer.port());
+    QCOMPARE(health.status, 200);
+    const QJsonObject body = QJsonDocument::fromJson(health.body).object();
+    QCOMPARE(body.value(QStringLiteral("status")).toString(), QStringLiteral("DEGRADED"));
+    QCOMPARE(body.value(QStringLiteral("modules")).toArray().size(), 7);
+    QCOMPARE(body.value(QStringLiteral("moduleErrors")).toObject().contains(QStringLiteral("fg-device")),
+             true);
+
+    bool dataReady = false;
+    bool deviceUnavailable = false;
+    for (const QJsonValue& value : body.value(QStringLiteral("modules")).toArray()) {
+        const QJsonObject module = value.toObject();
+        if (module.value(QStringLiteral("name")).toString() == QStringLiteral("fg-data")) {
+            dataReady = module.value(QStringLiteral("status")).toString() == QStringLiteral("READY");
+        }
+        if (module.value(QStringLiteral("name")).toString() == QStringLiteral("fg-device")) {
+            deviceUnavailable = module.value(QStringLiteral("status")).toString()
+                == QStringLiteral("UNAVAILABLE");
+        }
+    }
+    QVERIFY(dataReady);
+    QVERIFY(deviceUnavailable);
+    QVERIFY2(dataServer.wait(6000), "health data fixture did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+}
+
+void CoreSelftest::healthReportsNonReadyModule() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("health-non-ready"));
+    QVERIFY(QDir().mkpath(runDir));
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("doctor.get"),
+          QJsonObject{{"module", QStringLiteral("fg-data")}, {"status", QStringLiteral("DEGRADED")},
+                      {"pid", 102}},
+          {}, {}}});
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer healthServer;
+    healthServer.setStaticRoot(tempDir_.path());
+    healthServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(healthServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const HttpResult health = request("GET", QStringLiteral("/health"), {}, {}, healthServer.port());
+    QCOMPARE(health.status, 200);
+    const QJsonObject body = QJsonDocument::fromJson(health.body).object();
+    QCOMPARE(body.value(QStringLiteral("status")).toString(), QStringLiteral("DEGRADED"));
+    const QJsonArray modules = body.value(QStringLiteral("modules")).toArray();
+    QCOMPARE(modules.size(), 7);
+    const auto dataModule = std::find_if(modules.cbegin(), modules.cend(), [](const QJsonValue& value) {
+        return value.toObject().value(QStringLiteral("name")).toString() == QStringLiteral("fg-data");
+    });
+    QVERIFY(dataModule != modules.cend());
+    QCOMPARE(dataModule->toObject().value(QStringLiteral("status")).toString(),
+             QStringLiteral("DEGRADED"));
+    QCOMPARE(dataModule->toObject().value(QStringLiteral("running")).toBool(), false);
+    QVERIFY2(dataServer.wait(6000), "health data fixture did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+}
+
+void CoreSelftest::healthAggregatesAllReadyModules() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("health-all-ready"));
+    QVERIFY(QDir().mkpath(runDir));
+    const auto doctor = [](const QString& module, int pid) {
+        return QJsonObject{{"module", module}, {"status", QStringLiteral("READY")}, {"pid", pid}};
+    };
+    ScriptedIpcServer supervisorServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-supervisor.sock")),
+        {{QStringLiteral("supervisor.status"),
+          QJsonObject{{"module", QStringLiteral("factoryguard-supervisor")},
+                      {"status", QStringLiteral("READY")}, {"pid", 200}}, {}, {}}});
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-data"), 201), {}, {}}});
+    ScriptedIpcServer deviceServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-device.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-device"), 202), {}, {}}});
+    ScriptedIpcServer mediaServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-media.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-media"), 203), {}, {}}});
+    ScriptedIpcServer opsServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-ops.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-ops"), 204), {}, {}},
+         {QStringLiteral("ops.ingest_health"), QJsonObject{{"accepted", true}}, {}, {}}});
+    ScriptedIpcServer egressServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-egress"), 205), {}, {}}});
+
+    for (ScriptedIpcServer* fixture : {&supervisorServer, &dataServer, &deviceServer, &mediaServer,
+                                       &opsServer, &egressServer}) {
+        fixture->start();
+        QVERIFY(fixture->waitUntilReady());
+    }
+
+    CoreServer healthServer;
+    healthServer.setStaticRoot(tempDir_.path());
+    healthServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(healthServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const HttpResult health = request("GET", QStringLiteral("/health"), {}, {}, healthServer.port());
+    QCOMPARE(health.status, 200);
+    const QJsonObject body = QJsonDocument::fromJson(health.body).object();
+    QCOMPARE(body.value(QStringLiteral("status")).toString(), QStringLiteral("READY"));
+    QCOMPARE(body.value(QStringLiteral("moduleErrors")).toObject().size(), 0);
+    const QJsonArray modules = body.value(QStringLiteral("modules")).toArray();
+    QCOMPARE(modules.size(), 7);
+    for (const QJsonValue& value : modules) {
+        QCOMPARE(value.toObject().value(QStringLiteral("status")).toString(), QStringLiteral("READY"));
+        QCOMPARE(value.toObject().value(QStringLiteral("running")).toBool(), true);
+    }
+
+    for (ScriptedIpcServer* fixture : {&supervisorServer, &dataServer, &deviceServer, &mediaServer,
+                                       &opsServer, &egressServer}) {
+        QVERIFY2(fixture->wait(8000), "health fixture did not stop");
+        QVERIFY2(fixture->failure.isEmpty(), qPrintable(fixture->failure));
+    }
+    QCOMPARE(opsServer.methods,
+             QStringList({QStringLiteral("doctor.get"), QStringLiteral("ops.ingest_health")}));
+    const QJsonObject ingestParams = opsServer.requests.at(1).value(QStringLiteral("params")).toObject();
+    QCOMPARE(ingestParams.value(QStringLiteral("modules")).toObject().size(), 7);
 }
 
 void CoreSelftest::spaAndPathSafety() {

@@ -26,6 +26,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 
 namespace factoryguard::core {
@@ -226,6 +227,9 @@ void CoreServer::setIpcDirectory(const QString& path) {
     deviceClient_ = std::make_unique<IpcClient>(QStringLiteral("device"), socketPath(QStringLiteral("device")), 10'000);
     mediaClient_ = std::make_unique<IpcClient>(QStringLiteral("media"), socketPath(QStringLiteral("media")), 90'000);
     opsClient_ = std::make_unique<IpcClient>(QStringLiteral("ops"), socketPath(QStringLiteral("ops")), 10'000);
+    egressClient_ = std::make_unique<IpcClient>(QStringLiteral("egress"), socketPath(QStringLiteral("egress")), 10'000);
+    supervisorClient_ = std::make_unique<IpcClient>(QStringLiteral("supervisor"),
+                                                    socketPath(QStringLiteral("supervisor")), 5'000);
 }
 
 void CoreServer::setCookieSecure(bool enabled) {
@@ -473,28 +477,77 @@ QHttpServerResponse CoreServer::health() const {
     }
 
     QJsonArray modules;
-    QString status = QStringLiteral("READY");
-    QJsonValue dataError = QJsonValue(QJsonValue::Null);
+    QJsonObject moduleHealth;
+    QJsonObject moduleErrors;
+    bool degraded = false;
+
+    const qint64 corePid = static_cast<qint64>(QCoreApplication::applicationPid());
+    modules.append(QJsonObject{{"name", QString::fromLatin1(kModuleName)},
+                               {"status", QStringLiteral("READY")},
+                               {"running", true},
+                               {"pid", corePid}});
+    moduleHealth.insert(QString::fromLatin1(kModuleName),
+                        QJsonObject{{"status", QStringLiteral("READY")}, {"pid", corePid}});
+
+    const auto appendProbe = [&](const QString& name, const std::function<IpcReply()>& probe) {
+        try {
+            const QJsonObject result = probe().result;
+            QString moduleStatus = result.value(QStringLiteral("status"))
+                                       .toString(QStringLiteral("UNKNOWN"))
+                                       .toUpper();
+            if (moduleStatus.isEmpty()) moduleStatus = QStringLiteral("UNKNOWN");
+            const bool ready = moduleStatus == QStringLiteral("READY");
+            if (!ready) degraded = true;
+            const qint64 pid = static_cast<qint64>(result.value(QStringLiteral("pid")).toDouble());
+            QJsonObject module{{"name", name},
+                               {"status", moduleStatus},
+                               {"running", ready}};
+            if (pid > 0) module.insert(QStringLiteral("pid"), pid);
+            modules.append(module);
+            QJsonObject health{{"status", moduleStatus}};
+            if (pid > 0) health.insert(QStringLiteral("pid"), pid);
+            moduleHealth.insert(name, health);
+        } catch (const IpcClientError& error) {
+            degraded = true;
+            modules.append(QJsonObject{{"name", name},
+                                       {"status", QStringLiteral("UNAVAILABLE")},
+                                       {"running", false}});
+            moduleHealth.insert(name, QJsonObject{{"status", QStringLiteral("UNAVAILABLE")}});
+            moduleErrors.insert(name, QJsonObject{{"code", error.code}, {"retryable", error.retryable}});
+        }
+    };
+
+    appendProbe(QStringLiteral("factoryguard-supervisor"),
+                [this] { return callSupervisor(QStringLiteral("supervisor.status")); });
+    appendProbe(QStringLiteral("fg-data"),
+                [this] { return callData(QStringLiteral("doctor.get")); });
+    appendProbe(QStringLiteral("fg-device"),
+                [this] { return callDevice(QStringLiteral("doctor.get")); });
+    appendProbe(QStringLiteral("fg-media"),
+                [this] { return callMedia(QStringLiteral("doctor.get")); });
+    appendProbe(QStringLiteral("fg-ops"),
+                [this] { return callOps(QStringLiteral("doctor.get")); });
+    appendProbe(QStringLiteral("fg-egress"),
+                [this] { return callEgress(QStringLiteral("doctor.get")); });
+
     try {
-        const QJsonObject doctor = callData(QStringLiteral("doctor.get")).result;
-        modules.append(QJsonObject{{"name", QStringLiteral("fg-data")},
-                                   {"status", doctor.value(QStringLiteral("status")).toString(QStringLiteral("READY"))},
-                                   {"running", true}});
-    } catch (const IpcClientError& error) {
-        status = QStringLiteral("DEGRADED");
-        dataError = QJsonObject{{"code", error.code}, {"message", error.message}};
-        modules.append(QJsonObject{{"name", QStringLiteral("fg-data")}, {"status", QStringLiteral("UNAVAILABLE")},
-                                   {"running", false}});
+        callOps(QStringLiteral("ops.ingest_health"),
+                QJsonObject{{"source", QString::fromLatin1(kModuleName)},
+                            {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                            {"modules", moduleHealth}});
+    } catch (const IpcClientError&) {
+        // Health reporting must remain available while fg-ops is down.
     }
+
     return jsonResponse(QJsonObject{
-        {"status", status},
+        {"status", degraded ? QStringLiteral("DEGRADED") : QStringLiteral("READY")},
         {"module", QString::fromLatin1(kModuleName)},
         {"version", QString::fromLatin1(kVersion)},
         {"schemaVersion", QString::fromLatin1(kSchemaVersion)},
-        {"pid", static_cast<qint64>(QCoreApplication::applicationPid())},
+        {"pid", corePid},
         {"timestamp", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"modules", modules},
-        {"dataError", dataError}
+        {"moduleErrors", moduleErrors}
     });
 }
 
@@ -658,6 +711,30 @@ IpcReply CoreServer::callMedia(const QString& method, const QJsonObject& params)
                              QStringLiteral("fg-media IPC is not configured"), true);
     }
     return mediaClient_->call(method, params);
+}
+
+IpcReply CoreServer::callOps(const QString& method, const QJsonObject& params) const {
+    if (!opsClient_) {
+        throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                             QStringLiteral("fg-ops IPC is not configured"), true);
+    }
+    return opsClient_->call(method, params);
+}
+
+IpcReply CoreServer::callEgress(const QString& method, const QJsonObject& params) const {
+    if (!egressClient_) {
+        throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                             QStringLiteral("fg-egress IPC is not configured"), true);
+    }
+    return egressClient_->call(method, params);
+}
+
+IpcReply CoreServer::callSupervisor(const QString& method, const QJsonObject& params) const {
+    if (!supervisorClient_) {
+        throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                             QStringLiteral("factoryguard-supervisor IPC is not configured"), true);
+    }
+    return supervisorClient_->call(method, params);
 }
 
 void CoreServer::pruneHlsSessions() {
