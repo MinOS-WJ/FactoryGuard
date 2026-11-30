@@ -1,19 +1,14 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
-from app.ipc.client import IS_WINDOWS, local_endpoint, local_ipc_dir
+from app.ipc.client import local_endpoint, local_ipc_dir
 
 
-def test_local_endpoint_matches_platform() -> None:
+def test_local_endpoint_is_unix_socket() -> None:
     endpoint = local_endpoint("data")
-    if IS_WINDOWS:
-        assert endpoint == r"\\.\pipe\factoryguard-data"
-    else:
-        assert isinstance(endpoint, Path)
-        assert endpoint.name == "factoryguard-data.sock"
-        assert sys.platform != "win32"
+    assert isinstance(endpoint, Path)
+    assert endpoint.name == "factoryguard-data.sock"
 
 
 def test_ipc_dir_override(monkeypatch, tmp_path: Path) -> None:

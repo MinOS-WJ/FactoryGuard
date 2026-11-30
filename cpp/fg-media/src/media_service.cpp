@@ -8,12 +8,7 @@
 #include <QCryptographicHash>
 #include <QCoreApplication>
 #include <QUuid>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <dpapi.h>
-#else
 #include <openssl/evp.h>
-#endif
 #include <algorithm>
 #include <QSet>
 #include <chrono>
@@ -25,7 +20,6 @@ extern "C" {
 }
 static QString avError(int err){char buf[256]{};av_strerror(err,buf,sizeof(buf));return QString::fromUtf8(buf);}
 static int interruptCallback(void* opaque){auto* stop=static_cast<std::atomic<bool>*>(opaque);return stop&&stop->load()?1:0;}
-#ifndef Q_OS_WIN
 static QByteArray ticketMasterKey(QString* error){
     QString path=qEnvironmentVariable("FG_SECRET_KEY_FILE");
     if(path.isEmpty()){
@@ -35,15 +29,9 @@ static QByteArray ticketMasterKey(QString* error){
     QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()!=32){if(error)*error="ticket master key unavailable";return {};}
     return file.readAll();
 }
-#endif
 
 static QByteArray unprotect(const QString& b64,QString* error=nullptr){
     const QByteArray cipher=QByteArray::fromBase64(b64.toLatin1());
-#ifdef Q_OS_WIN
-    DATA_BLOB in{(DWORD)cipher.size(),(BYTE*)cipher.constData()},out{};
-    if(!CryptUnprotectData(&in,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)){if(error)*error=QString("ticket decrypt failed %1").arg(GetLastError());return {};}
-    QByteArray result((char*)out.pbData,out.cbData);LocalFree(out.pbData);return result;
-#else
     if(cipher.size()<32||!cipher.startsWith("FGA1")){if(error)*error="invalid ticket envelope";return {};}
     const QByteArray key=ticketMasterKey(error);if(key.size()!=32)return {};
     const QByteArray nonce=cipher.mid(4,12),tag=cipher.mid(16,16),payload=cipher.mid(32);
@@ -56,8 +44,9 @@ static QByteArray unprotect(const QString& b64,QString* error=nullptr){
         &&EVP_DecryptFinal_ex(ctx,reinterpret_cast<unsigned char*>(plain.data())+first,&last)==1;
     EVP_CIPHER_CTX_free(ctx);if(!ok){if(error)*error="ticket authentication failed";return {};}
     plain.resize(first+last);return plain;
-#endif
-}static void setStatus(QMutex& m,QString& target,const QString& value){QMutexLocker lock(&m);target=value;}
+}
+
+static void setStatus(QMutex& m,QString& target,const QString& value){QMutexLocker lock(&m);target=value;}
 MediaService::MediaService(QString dir):dataDir_(std::move(dir)),startedAt_(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)){QDir().mkpath(dataDir_+"/hls");QDir().mkpath(dataDir_+"/evidence");avformat_network_init();}
 MediaService::~MediaService(){QList<QSharedPointer<StreamSession>> ss;QList<QSharedPointer<ClipTask>> cs;{QMutexLocker lock(&mutex_);ss=sessions_.values();cs=clips_.values();}for(auto& s:ss)s->stop=true;for(auto& c:cs)c->stop=true;for(auto& s:ss)if(s->worker.joinable())s->worker.join();for(auto& c:cs)if(c->worker.joinable())c->worker.join();avformat_network_deinit();}
 bool MediaService::selftest(QString* error){if(avformat_version()==0){if(error)*error="libavformat unavailable";return false;}const QString probe=QDir::temp().filePath("fg-media-ticket-test");QFile f(probe);if(!f.open(QIODevice::WriteOnly)){if(error)*error="temp file unavailable";return false;}f.write("ok");f.close();f.remove();return true;}

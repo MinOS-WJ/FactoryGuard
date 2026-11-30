@@ -8,9 +8,7 @@
 #include <QLocalSocket>
 #include <QTimer>
 #include <cstdio>
-#ifndef Q_OS_WIN
 #include <unistd.h>
-#endif
 extern "C" {
 #include <libavutil/avutil.h>
 }
@@ -21,9 +19,6 @@ static QString arg(int argc, char** argv, const QString& name) {
 }
 
 static QString localServerName(const QString& module) {
-#ifdef Q_OS_WIN
-    return "factoryguard-" + module;
-#else
     QString directory = qEnvironmentVariable("FG_IPC_DIR");
     if (directory.isEmpty()) {
         const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -32,7 +27,6 @@ static QString localServerName(const QString& module) {
     QDir().mkpath(directory);
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     return QDir(directory).filePath("factoryguard-" + module + ".sock");
-#endif
 }
 
 static QByteArray framed(const QByteArray& payload) {
@@ -58,16 +52,10 @@ int main(int argc, char** argv) {
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!server.listen(serverName)) {
-#ifndef Q_OS_WIN
         QLocalServer::removeServer(serverName);
         if (!server.listen(serverName)) return 2;
-#else
-        return 2;
-#endif
     }
-#ifndef Q_OS_WIN
     QFile::setPermissions(serverName, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-#endif
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         while (QLocalSocket* socket = server.nextPendingConnection()) {

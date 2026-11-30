@@ -14,13 +14,8 @@
 #include <QTimer>
 #include <QUuid>
 #include <cstdio>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <psapi.h>
-#else
 #include <sys/statvfs.h>
 #include <unistd.h>
-#endif
 
 struct OpsState {
     QString startedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
@@ -43,18 +38,6 @@ static bool validAgent(const QJsonObject& p) {
 }
 
 static double cpuPercent(OpsState& s) {
-#ifdef Q_OS_WIN
-    FILETIME idle, kernel, user;
-    if (!GetSystemTimes(&idle, &kernel, &user)) return -1;
-    auto ft = [](const FILETIME& f) {
-        ULARGE_INTEGER v{};
-        v.LowPart = f.dwLowDateTime;
-        v.HighPart = f.dwHighDateTime;
-        return static_cast<quint64>(v.QuadPart);
-    };
-    const quint64 i = ft(idle), k = ft(kernel), u = ft(user);
-    const quint64 total = k + u;
-#else
     QFile stat("/proc/stat");
     if (!stat.open(QIODevice::ReadOnly)) return -1;
     const QList<QByteArray> fields = stat.readLine().simplified().split(' ');
@@ -62,7 +45,6 @@ static double cpuPercent(OpsState& s) {
     quint64 total = 0;
     for (int i = 1; i < fields.size(); ++i) total += fields[i].toULongLong();
     const quint64 i = fields.value(4).toULongLong() + fields.value(5).toULongLong();
-#endif
     if (!s.prevTotal) {
         s.prevIdle = i;
         s.prevTotal = total;
@@ -76,14 +58,6 @@ static double cpuPercent(OpsState& s) {
 }
 
 static void memoryUsage(double& percent, quint64& used, quint64& total) {
-#ifdef Q_OS_WIN
-    MEMORYSTATUSEX status{};
-    status.dwLength = sizeof(status);
-    if (!GlobalMemoryStatusEx(&status)) return;
-    total = status.ullTotalPhys;
-    used = status.ullTotalPhys - status.ullAvailPhys;
-    percent = status.dwMemoryLoad;
-#else
     QFile file("/proc/meminfo");
     if (!file.open(QIODevice::ReadOnly)) return;
     quint64 available = 0;
@@ -95,23 +69,14 @@ static void memoryUsage(double& percent, quint64& used, quint64& total) {
     }
     used = total > available ? total - available : 0;
     percent = total ? (static_cast<double>(used) / static_cast<double>(total)) * 100.0 : 0;
-#endif
 }
 
 static void diskUsage(quint64& freeBytes, quint64& totalBytes) {
-#ifdef Q_OS_WIN
-    ULARGE_INTEGER free{}, total{};
-    if (GetDiskFreeSpaceExW(QDir::currentPath().toStdWString().c_str(), &free, &total, nullptr)) {
-        freeBytes = free.QuadPart;
-        totalBytes = total.QuadPart;
-    }
-#else
     struct statvfs stat {};
     if (statvfs(QDir::currentPath().toUtf8().constData(), &stat) == 0) {
         freeBytes = static_cast<quint64>(stat.f_bavail) * stat.f_frsize;
         totalBytes = static_cast<quint64>(stat.f_blocks) * stat.f_frsize;
     }
-#endif
 }
 
 static QJsonObject snapshot(OpsState& s) {
@@ -126,12 +91,7 @@ static QJsonObject snapshot(OpsState& s) {
     quint64 memoryUsed = 0, memoryTotal = 0, diskFree = 0, diskTotal = 0;
     memoryUsage(memoryPercent, memoryUsed, memoryTotal);
     diskUsage(diskFree, diskTotal);
-#ifdef Q_OS_WIN
-    DWORD handles = 0;
-    GetProcessHandleCount(GetCurrentProcess(), &handles);
-#else
     const int handles = QDir("/proc/self/fd").entryList(QDir::NoDotAndDotDot | QDir::AllEntries).size();
-#endif
     return QJsonObject{{"status", "READY"}, {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"host", QJsonObject{{"cpuPercent", cpuPercent(s)}, {"memoryPercent", memoryPercent}, {"memoryUsedBytes", static_cast<double>(memoryUsed)},
                              {"diskFreeBytes", static_cast<double>(diskFree)}, {"diskTotalBytes", static_cast<double>(diskTotal)},
@@ -151,9 +111,6 @@ static QJsonObject doctor(OpsState& s) {
 }
 
 static QString localServerName(const QString& module) {
-#ifdef Q_OS_WIN
-    return "factoryguard-" + module;
-#else
     QString directory = qEnvironmentVariable("FG_IPC_DIR");
     if (directory.isEmpty()) {
         const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -162,7 +119,6 @@ static QString localServerName(const QString& module) {
     QDir().mkpath(directory);
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     return QDir(directory).filePath("factoryguard-" + module + ".sock");
-#endif
 }
 
 static QByteArray framed(const QByteArray& payload) {
@@ -181,16 +137,10 @@ int main(int argc, char** argv) {
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!server.listen(serverName)) {
-#ifndef Q_OS_WIN
         QLocalServer::removeServer(serverName);
         if (!server.listen(serverName)) return 2;
-#else
-        return 2;
-#endif
     }
-#ifndef Q_OS_WIN
     QFile::setPermissions(serverName, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-#endif
     fprintf(stderr, "fg-ops ready\n");
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {

@@ -4,47 +4,19 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStringList>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <bcrypt.h>
-#include <dpapi.h>
-#else
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
-#endif
 
-#ifdef Q_OS_WIN
-static QByteArray randomBytesImpl(int size) {
-    QByteArray out(size, Qt::Uninitialized);
-    if (!out.size()) return {};
-    if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(out.data()), static_cast<ULONG>(out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return {};
-    return out;
-}
-#else
 static QByteArray randomBytesImpl(int size) {
     QByteArray out(size, Qt::Uninitialized);
     if (!out.size()) return {};
     if (RAND_bytes(reinterpret_cast<unsigned char*>(out.data()), out.size()) != 1) return {};
     return out;
 }
-#endif
 
 bool fgRandomBytes(QByteArray& out, int size) { out = randomBytesImpl(size); return out.size() == size; }
 
-#ifdef Q_OS_WIN
-static QByteArray derive(const QByteArray& password, const QByteArray& salt, int iterations) {
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) return {};
-    QByteArray digest(32, Qt::Uninitialized);
-    const NTSTATUS status = BCryptDeriveKeyPBKDF2(
-        alg, reinterpret_cast<PUCHAR>(const_cast<char*>(password.constData())), static_cast<ULONG>(password.size()),
-        reinterpret_cast<PUCHAR>(const_cast<char*>(salt.constData())), static_cast<ULONG>(salt.size()),
-        static_cast<ULONGLONG>(iterations), reinterpret_cast<PUCHAR>(digest.data()), static_cast<ULONG>(digest.size()), 0);
-    BCryptCloseAlgorithmProvider(alg, 0);
-    return status == 0 ? digest : QByteArray{};
-}
-#else
 static QByteArray derive(const QByteArray& password, const QByteArray& salt, int iterations) {
     QByteArray digest(32, Qt::Uninitialized);
     if (PKCS5_PBKDF2_HMAC(password.constData(), password.size(),
@@ -52,7 +24,6 @@ static QByteArray derive(const QByteArray& password, const QByteArray& salt, int
                           iterations, EVP_sha256(), digest.size(), reinterpret_cast<unsigned char*>(digest.data())) != 1) return {};
     return digest;
 }
-#endif
 
 QString fgPasswordHash(const QString& password) {
     QByteArray salt;
@@ -74,42 +45,9 @@ bool fgPasswordVerify(const QString& password, const QString& encoded) {
     const QByteArray expected = QByteArray::fromBase64(parts[3].toLatin1());
     const QByteArray actual = derive(password.toUtf8(), salt, iterations);
     if (actual.size() != expected.size()) return false;
-#ifdef Q_OS_WIN
-    unsigned char diff = 0;
-    for (int i = 0; i < actual.size(); ++i) diff |= static_cast<unsigned char>(actual[i] ^ expected[i]);
-    return diff == 0;
-#else
     return CRYPTO_memcmp(actual.constData(), expected.constData(), actual.size()) == 0;
-#endif
 }
 
-#ifdef Q_OS_WIN
-bool fgEnsureSecretKey(QString*) { return true; }
-
-QByteArray fgDpapiProtect(const QByteArray& plain, QString* error) {
-    DATA_BLOB in{static_cast<DWORD>(plain.size()), reinterpret_cast<BYTE*>(const_cast<char*>(plain.constData()))};
-    DATA_BLOB out{};
-    if (!CryptProtectData(&in, L"FactoryGuard", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) {
-        if (error) *error = QString("CryptProtectData failed: %1").arg(GetLastError());
-        return {};
-    }
-    QByteArray result(reinterpret_cast<char*>(out.pbData), static_cast<int>(out.cbData));
-    LocalFree(out.pbData);
-    return result;
-}
-
-QByteArray fgDpapiUnprotect(const QByteArray& cipher, QString* error) {
-    DATA_BLOB in{static_cast<DWORD>(cipher.size()), reinterpret_cast<BYTE*>(const_cast<char*>(cipher.constData()))};
-    DATA_BLOB out{};
-    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) {
-        if (error) *error = QString("CryptUnprotectData failed: %1").arg(GetLastError());
-        return {};
-    }
-    QByteArray result(reinterpret_cast<char*>(out.pbData), static_cast<int>(out.cbData));
-    LocalFree(out.pbData);
-    return result;
-}
-#else
 static QString masterKeyPath() {
     QString path = qEnvironmentVariable("FG_SECRET_KEY_FILE");
     if (!path.isEmpty()) return path;
@@ -143,7 +81,7 @@ static QByteArray masterKey(QString* error) {
 
 bool fgEnsureSecretKey(QString* error) { return masterKey(error).size() == 32; }
 
-QByteArray fgDpapiProtect(const QByteArray& plain, QString* error) {
+QByteArray fgSecretProtect(const QByteArray& plain, QString* error) {
     const QByteArray key = masterKey(error);
     if (key.size() != 32) return {};
     QByteArray nonce(12, Qt::Uninitialized);
@@ -171,7 +109,7 @@ QByteArray fgDpapiProtect(const QByteArray& plain, QString* error) {
     return QByteArray("FGA1", 4) + nonce + tag + cipher;
 }
 
-QByteArray fgDpapiUnprotect(const QByteArray& envelope, QString* error) {
+QByteArray fgSecretUnprotect(const QByteArray& envelope, QString* error) {
     if (envelope.size() < 32 || !envelope.startsWith("FGA1")) {
         if (error) *error = "invalid secret envelope";
         return {};
@@ -197,7 +135,6 @@ QByteArray fgDpapiUnprotect(const QByteArray& envelope, QString* error) {
     plain.resize(first + last);
     return plain;
 }
-#endif
 
 QString fgSha256Hex(const QByteArray& data) {
     return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());

@@ -18,14 +18,9 @@
 #include <QLocalSocket>
 #include <QTimer>
 #include <cstdio>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <dpapi.h>
-#else
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <unistd.h>
-#endif
 
 struct AgentContext { QString siteId; QSet<QString> tools; qint64 expiresAt=0; };
 static QMutex g_contextMutex;
@@ -36,7 +31,6 @@ static bool validContext(const QJsonObject& p,const QString& tool,QString* site=
     if(it==g_contexts.end()||it->expiresAt<QDateTime::currentSecsSinceEpoch()||!it->tools.contains(tool))return false;
     if(site)*site=it->siteId;return true;
 }
-#ifndef Q_OS_WIN
 static QByteArray ticketMasterKey(QString* error){
     QString path=qEnvironmentVariable("FG_SECRET_KEY_FILE");
     if(path.isEmpty()){
@@ -46,14 +40,8 @@ static QByteArray ticketMasterKey(QString* error){
     QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()!=32){if(error)*error="ticket master key unavailable";return {};}
     return file.readAll();
 }
-#endif
 
 static QByteArray protectTicket(const QByteArray& plain,QString* error=nullptr){
-#ifdef Q_OS_WIN
-    DATA_BLOB in{(DWORD)plain.size(),(BYTE*)plain.constData()},out{};
-    if(!CryptProtectData(&in,L"FactoryGuardDevice",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)){if(error)*error=QString("CryptProtectData %1").arg(GetLastError());return {};}
-    QByteArray result((char*)out.pbData,out.cbData);LocalFree(out.pbData);return result;
-#else
     const QByteArray key=ticketMasterKey(error);if(key.size()!=32)return {};
     QByteArray nonce(12,Qt::Uninitialized);if(RAND_bytes(reinterpret_cast<unsigned char*>(nonce.data()),nonce.size())!=1){if(error)*error="nonce generation failed";return {};}
     EVP_CIPHER_CTX* ctx=EVP_CIPHER_CTX_new();if(!ctx){if(error)*error="cipher init failed";return {};}
@@ -65,8 +53,9 @@ static QByteArray protectTicket(const QByteArray& plain,QString* error=nullptr){
     QByteArray tag(16,Qt::Uninitialized);ok=ok&&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,tag.size(),tag.data())==1;EVP_CIPHER_CTX_free(ctx);
     if(!ok){if(error)*error="ticket encryption failed";return {};}
     cipher.resize(first+last);return QByteArray("FGA1",4)+nonce+tag+cipher;
-#endif
-}static QString sourceFor(const QString& channel){
+}
+
+static QString sourceFor(const QString& channel){
     if(channel=="ch-1")return "rtsp://127.0.0.1:8554/ch1";if(channel=="ch-2")return "rtsp://127.0.0.1:8554/ch2";
     if(channel=="ch-3")return "rtsp://127.0.0.1:8554/ch3";if(channel=="ch-4")return "rtsp://127.0.0.1:8554/ch4";return {};
 }
@@ -197,9 +186,6 @@ static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject
     error=QJsonObject{{"code","BAD_REQUEST"},{"message","unknown method"},{"retryable",false}};return {};
 }
 static QString localServerName(const QString& module) {
-#ifdef Q_OS_WIN
-    return "factoryguard-" + module;
-#else
     QString directory = qEnvironmentVariable("FG_IPC_DIR");
     if (directory.isEmpty()) {
         const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -208,7 +194,6 @@ static QString localServerName(const QString& module) {
     QDir().mkpath(directory);
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     return QDir(directory).filePath("factoryguard-" + module + ".sock");
-#endif
 }
 
 static QByteArray framed(const QByteArray& payload) {
@@ -229,16 +214,10 @@ int main(int argc, char** argv) {
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!server.listen(serverName)) {
-#ifndef Q_OS_WIN
         QLocalServer::removeServer(serverName);
         if (!server.listen(serverName)) return 2;
-#else
-        return 2;
-#endif
     }
-#ifndef Q_OS_WIN
     QFile::setPermissions(serverName, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-#endif
     fprintf(stderr, "fg-device ready\n");
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {

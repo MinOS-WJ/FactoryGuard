@@ -9,9 +9,7 @@
 #include <QTimer>
 #include <QUuid>
 #include <cstdio>
-#ifndef Q_OS_WIN
 #include <unistd.h>
-#endif
 
 static QByteArray responseJson(const QJsonValue& id, const QJsonObject& result, const ProjectError& error) {
     QJsonObject out{{"jsonrpc", "2.0"}, {"id", id}, {"result", error.isError() ? QJsonValue(QJsonValue::Null) : QJsonValue(result)}};
@@ -41,9 +39,6 @@ static QString argValue(int argc, char** argv, const QString& name) {
 }
 
 static QString localServerName(const QString& module) {
-#ifdef Q_OS_WIN
-    return "factoryguard-" + module;
-#else
     QString directory = qEnvironmentVariable("FG_IPC_DIR");
     if (directory.isEmpty()) {
         const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -52,7 +47,6 @@ static QString localServerName(const QString& module) {
     QDir().mkpath(directory);
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     return QDir(directory).filePath("factoryguard-" + module + ".sock");
-#endif
 }
 
 int main(int argc, char** argv) {
@@ -86,20 +80,13 @@ int main(int argc, char** argv) {
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!server.listen(serverName)) {
-#ifndef Q_OS_WIN
         QLocalServer::removeServer(serverName);
         if (!server.listen(serverName)) {
             fprintf(stderr, "fg-data listen failed: %s\n", server.errorString().toUtf8().constData());
             return 2;
         }
-#else
-        fprintf(stderr, "fg-data listen failed: %s\n", server.errorString().toUtf8().constData());
-        return 2;
-#endif
     }
-#ifndef Q_OS_WIN
     QFile::setPermissions(serverName, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-#endif
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         while (QLocalSocket* socket = server.nextPendingConnection()) {

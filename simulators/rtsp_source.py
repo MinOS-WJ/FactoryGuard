@@ -100,9 +100,9 @@ def start_onvif_discovery(channels: int) -> threading.Event:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("0.0.0.0", 3702))
-            # Windows may already have the system WS-Discovery service bound to
-            # UDP 3702. Join the ONVIF multicast group on every local IPv4
-            # interface so Probe messages still reach this simulator.
+            # Join the ONVIF multicast group on every local IPv4 interface so
+            # Probe messages reach this simulator even when another local
+            # service also uses UDP 3702.
             group = socket.inet_aton("239.255.255.250")
             interfaces = {"127.0.0.1"}
             interfaces.update(socket.gethostbyname_ex(socket.gethostname())[2])

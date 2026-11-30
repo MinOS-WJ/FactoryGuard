@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -13,107 +15,21 @@ import webbrowser
 from pathlib import Path
 from tkinter import ttk
 
-CREATE_NO_WINDOW = 0x08000000
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9995
-JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
-JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
-
-if os.name == "nt":
-    import ctypes
-
-    _kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
-    _user32 = getattr(ctypes, "WinDLL")("user32", use_last_error=True)
-    _kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
-    _kernel32.CreateMutexW.restype = ctypes.c_void_p
-    _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
-    _kernel32.CreateJobObjectW.restype = ctypes.c_void_p
-    _kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
-    _kernel32.SetInformationJobObject.restype = ctypes.c_int
-    _kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    _kernel32.AssignProcessToJobObject.restype = ctypes.c_int
-    _kernel32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-    _kernel32.TerminateJobObject.restype = ctypes.c_int
-    _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    _kernel32.CloseHandle.restype = ctypes.c_int
-
-    class _IoCounters(ctypes.Structure):
-        _fields_ = [
-            ("ReadOperationCount", ctypes.c_ulonglong), ("WriteOperationCount", ctypes.c_ulonglong),
-            ("OtherOperationCount", ctypes.c_ulonglong), ("ReadTransferCount", ctypes.c_ulonglong),
-            ("WriteTransferCount", ctypes.c_ulonglong), ("OtherTransferCount", ctypes.c_ulonglong),
-        ]
-
-    class _BasicLimits(ctypes.Structure):
-        _fields_ = [
-            ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-            ("LimitFlags", ctypes.c_uint32), ("MinimumWorkingSetSize", ctypes.c_size_t),
-            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", ctypes.c_uint32),
-            ("Affinity", ctypes.c_size_t), ("PriorityClass", ctypes.c_uint32), ("SchedulingClass", ctypes.c_uint32),
-        ]
-
-    class _ExtendedLimits(ctypes.Structure):
-        _fields_ = [
-            ("BasicLimitInformation", _BasicLimits), ("IoInfo", _IoCounters),
-            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
-        ]
 
 
-_LAUNCHER_MUTEX_HANDLE: int | None = None
-
-
-def acquire_launcher_instance() -> bool:
-    global _LAUNCHER_MUTEX_HANDLE
-    if os.name != "nt":
-        return True
-    handle = _kernel32.CreateMutexW(None, 0, "Local\\FactoryGuard30Launcher")
-    if not handle:
-        return True
-    if getattr(ctypes, "get_last_error")() == 183:  # ERROR_ALREADY_EXISTS
-        _kernel32.CloseHandle(handle)
-        _user32.MessageBoxW(
-            0,
-            "FactoryGuard 已经在运行。\n请切换到现有启动器窗口，不要重复启动。",
-            "FactoryGuard 智守 3.0",
-            0x00000040,
-        )
-        return False
-    _LAUNCHER_MUTEX_HANDLE = handle
-    return True
-
-
-class LauncherProcessJob:
-    def __init__(self) -> None:
-        self.handle: int | None = None
-        if os.name != "nt":
-            return
-        handle = _kernel32.CreateJobObjectW(None, None)
-        if not handle:
-            return
-        limits = _ExtendedLimits()
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not _kernel32.SetInformationJobObject(
-            handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
-        ):
-            _kernel32.CloseHandle(handle)
-            return
-        self.handle = handle
-
-    def assign(self, process: subprocess.Popen[bytes]) -> None:
-        if os.name == "nt" and self.handle:
-            _kernel32.AssignProcessToJobObject(self.handle, ctypes.c_void_p(process._handle))  # type: ignore[attr-defined]
-
-    def terminate(self) -> None:
-        if os.name == "nt" and self.handle:
-            _kernel32.TerminateJobObject(self.handle, 1)
-            _kernel32.CloseHandle(self.handle)
-            self.handle = None
-
-    def close(self) -> None:
-        if os.name == "nt" and self.handle:
-            _kernel32.CloseHandle(self.handle)
-            self.handle = None
+def acquire_launcher_lock():
+    path = Path("/tmp") / f"factoryguard-launcher-{os.getuid()}.lock"
+    handle = path.open("w", encoding="utf-8")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle
 
 
 class LauncherWindow:
@@ -122,7 +38,6 @@ class LauncherWindow:
         self.service: subprocess.Popen[bytes] | None = None
         self.simulator: subprocess.Popen[bytes] | None = None
         self.console_url = f"http://127.0.0.1:{DEFAULT_PORT}/"
-        self.process_job = LauncherProcessJob()
         self.config_path = root / "config" / "launcher.json"
         config = self._load_config()
         self.window = tk.Tk()
@@ -162,16 +77,16 @@ class LauncherWindow:
 
     def _build(self) -> None:
         style = ttk.Style(self.window)
-        style.configure("Title.TLabel", font=("Segoe UI", 21, "bold"), foreground="#102a43")
-        style.configure("Sub.TLabel", font=("Segoe UI", 10), foreground="#667085")
-        style.configure("Status.TLabel", font=("Segoe UI", 11, "bold"), foreground="#0f766e")
-        style.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 10))
-        style.configure("Secondary.TButton", font=("Segoe UI", 10), padding=(18, 10))
+        style.configure("Title.TLabel", font=("DejaVu Sans", 21, "bold"), foreground="#102a43")
+        style.configure("Sub.TLabel", font=("DejaVu Sans", 10), foreground="#667085")
+        style.configure("Status.TLabel", font=("DejaVu Sans", 11, "bold"), foreground="#0f766e")
+        style.configure("Primary.TButton", font=("DejaVu Sans", 10, "bold"), padding=(18, 10))
+        style.configure("Secondary.TButton", font=("DejaVu Sans", 10), padding=(18, 10))
 
         frame = ttk.Frame(self.window, padding=26)
         frame.pack(fill=tk.BOTH, expand=True)
         ttk.Label(frame, text="FactoryGuard 智守 3.0", style="Title.TLabel").pack(anchor=tk.W)
-        ttk.Label(frame, text="安全运营控制台与本地服务控制器", style="Sub.TLabel").pack(anchor=tk.W, pady=(4, 18))
+        ttk.Label(frame, text="安全运营控制台与 Linux 服务控制器", style="Sub.TLabel").pack(anchor=tk.W, pady=(4, 18))
         ttk.Separator(frame).pack(fill=tk.X, pady=(0, 16))
 
         network = ttk.LabelFrame(frame, text="监听设置", padding=12)
@@ -183,8 +98,7 @@ class LauncherWindow:
         ttk.Label(network, text="端口").grid(row=1, column=0, sticky=tk.W, padx=(0, 10), pady=4)
         self.port_box = ttk.Spinbox(network, from_=1, to=65535, textvariable=self.port)
         self.port_box.grid(row=1, column=1, sticky=tk.EW, pady=4)
-        ttk.Label(network, text="0.0.0.0 允许同一网络内的其他电脑访问；请同时在防火墙放行端口。",
-                  style="Sub.TLabel", wraplength=470).grid(row=2, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
+        ttk.Label(network, text="0.0.0.0 允许同一网络访问；请同时在 Ubuntu 防火墙放行端口。", style="Sub.TLabel", wraplength=470).grid(row=2, column=0, columnspan=2, sticky=tk.W, pady=(6, 0))
 
         ttk.Label(frame, textvariable=self.status, style="Status.TLabel").pack(anchor=tk.W, pady=(12, 0))
         ttk.Label(frame, textvariable=self.detail, style="Sub.TLabel", wraplength=500, justify=tk.LEFT).pack(anchor=tk.W, pady=(6, 18))
@@ -193,7 +107,7 @@ class LauncherWindow:
         actions.pack(fill=tk.X)
         self.start_button = ttk.Button(actions, text="启动服务", style="Primary.TButton", command=self.start)
         self.stop_button = ttk.Button(actions, text="停止服务", style="Secondary.TButton", command=self.stop)
-        self.open_button = ttk.Button(actions, text="打开控制台", style="Secondary.TButton", command=lambda: webbrowser.open(self.console_url))
+        self.open_button = ttk.Button(actions, text="打开控制台", style="Secondary.TButton", command=self.open_console)
         self.start_button.pack(side=tk.LEFT)
         self.stop_button.pack(side=tk.LEFT, padx=8)
         self.open_button.pack(side=tk.LEFT)
@@ -209,9 +123,9 @@ class LauncherWindow:
         if getattr(sys, "frozen", False):
             return [sys.executable, mode]
         repository = Path(__file__).resolve().parents[2]
-        if mode == "--service":
-            return [sys.executable, str(repository / "python" / "launcher.py"), mode]
-        return [sys.executable, str(repository / "simulators" / "rtsp_cli.py"), "--headless"]
+        if mode == "--simulator":
+            return [sys.executable, str(repository / "simulators" / "rtsp_cli.py"), "--headless"]
+        return [sys.executable, str(repository / "python" / "launcher.py"), mode]
 
     def _path_from_env(self, name: str, default: str) -> Path:
         value = os.environ.get(name, default)
@@ -221,18 +135,11 @@ class LauncherWindow:
     def _spawn(self, argv: list[str], cwd: Path, name: str, env: dict[str, str]) -> subprocess.Popen[bytes]:
         logs = self.root / "logs"
         logs.mkdir(parents=True, exist_ok=True)
-        stdout = (logs / f"{name}.out.log").open("ab")
-        stderr = (logs / f"{name}.err.log").open("ab")
-        if os.name == "nt":
-            process = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                                       stdout=stdout, stderr=stderr, creationflags=CREATE_NO_WINDOW)
-        else:
-            process = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
-                                       stdout=stdout, stderr=stderr, start_new_session=True)
-        stdout.close()
-        stderr.close()
-        self.process_job.assign(process)
-        return process
+        with (logs / f"{name}.out.log").open("ab") as stdout, (logs / f"{name}.err.log").open("ab") as stderr:
+            return subprocess.Popen(
+                argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
+                stdout=stdout, stderr=stderr, start_new_session=True,
+            )
 
     def start(self) -> None:
         if self.service and self.service.poll() is None:
@@ -249,22 +156,17 @@ class LauncherWindow:
         self._save_config()
         browser_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
         self.console_url = f"http://{browser_host}:{port}/"
-        self.status.set("正在启动本地服务…")
+        self.status.set("正在启动 Linux 服务…")
         self.detail.set(f"监听 {host}:{port}")
         self._set_network_enabled(False)
-        simulator_exe = self._path_from_env("FG_SIMULATOR_EXE", "../rtsp-simulator/rtsp-simulator.exe")
-        sim_env = os.environ.copy()
-        sim_env["FG_FFMPEG"] = str(self._path_from_env("FG_FFMPEG", "../rtsp-simulator/tools/ffmpeg/ffmpeg.exe"))
-        sim_env["FG_MEDIAMTX"] = str(self._path_from_env("FG_MEDIAMTX", "../rtsp-simulator/tools/mediamtx/mediamtx.exe"))
-        sim_env["FG_VIDEO_DIR"] = str(self._path_from_env("FG_VIDEO_DIR", "../rtsp-simulator/videos"))
+        simulator_exe = self._path_from_env("FG_SIMULATOR_EXE", "../rtsp-simulator/rtsp-simulator")
         if simulator_exe.exists():
-            self.simulator = self._spawn([str(simulator_exe), "--headless"], simulator_exe.parent, "simulator", sim_env)
+            self.simulator = self._spawn([str(simulator_exe), "--headless"], simulator_exe.parent, "simulator", os.environ.copy())
         else:
-            self.simulator = self._spawn(self._runtime_command("--simulator"), self.root, "simulator", sim_env)
+            self.simulator = self._spawn(self._runtime_command("--simulator"), self.root, "simulator", os.environ.copy())
         env = os.environ.copy()
         env["FG_HOST"] = host
         env["FG_PORT"] = str(port)
-        env["FG_SIMULATOR_EXE"] = str(simulator_exe)
         self.service = self._spawn(self._runtime_command("--service"), self.root, "launcher", env)
         self.stop_button.state(["!disabled"])
         self.start_button.state(["disabled"])
@@ -302,28 +204,27 @@ class LauncherWindow:
         self.open_button.state(["disabled"])
         self._set_network_enabled(True)
 
-    def _kill_tree(self, process: subprocess.Popen[bytes] | None) -> None:
+    def _kill_group(self, process: subprocess.Popen[bytes] | None) -> None:
         if not process or process.poll() is not None:
             return
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           creationflags=CREATE_NO_WINDOW, check=False)
-        else:
-            process.terminate()
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     def stop(self) -> None:
         self.status.set("正在停止服务…")
         self.detail.set("正在回收应用进程、模块和推流工具。")
         self.window.update_idletasks()
-        self.process_job.terminate()
-        self._kill_tree(self.service)
-        self._kill_tree(self.simulator)
-        self.process_job = LauncherProcessJob()
+        self._kill_group(self.service)
+        self._kill_group(self.simulator)
         self.service = None
         self.simulator = None
         self.status.set("服务已停止")
@@ -333,9 +234,11 @@ class LauncherWindow:
         self.open_button.state(["disabled"])
         self._set_network_enabled(True)
 
+    def open_console(self) -> None:
+        webbrowser.open(self.console_url)
+
     def close(self) -> None:
         self.stop()
-        self.process_job.close()
         self.window.destroy()
 
     def run(self) -> None:
@@ -343,6 +246,11 @@ class LauncherWindow:
 
 
 def main(root: Path) -> None:
-    if not acquire_launcher_instance():
+    lock = acquire_launcher_lock()
+    if not lock:
         return
-    LauncherWindow(root).run()
+    try:
+        LauncherWindow(root).run()
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()

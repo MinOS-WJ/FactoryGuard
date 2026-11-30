@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +13,7 @@ class Settings:
     build_dir: Path
     host: str
     port: int
-    ipc_dir: Path | None
+    ipc_dir: Path
     secret_key_file: Path
     sim_token: str
     bootstrap_key_hash: str
@@ -26,9 +25,7 @@ class Settings:
         data_dir = Path(os.environ.get("FG_DATA_DIR", root / "data")).resolve()
         configured_ipc = os.environ.get("FG_IPC_DIR")
         if configured_ipc:
-            ipc_dir: Path | None = Path(configured_ipc).expanduser().resolve()
-        elif sys.platform == "win32":
-            ipc_dir = None
+            ipc_dir = Path(configured_ipc).expanduser().resolve()
         else:
             runtime = os.environ.get("XDG_RUNTIME_DIR")
             if runtime:

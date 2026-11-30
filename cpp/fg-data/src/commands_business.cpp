@@ -185,7 +185,7 @@ QJsonObject DataStore::methodEvidence(const QString& method,const QJsonObject& p
         if(text(s,3)!="READY"||text(s,4).isEmpty()){sqlite3_finalize(s);berr(e,"CONFLICT","evidence is not ready");return {};}
         QByteArray nonce;fgRandomBytes(nonce,16);
         QJsonObject claim{{"module","fg-media"},{"evidenceId",text(s,0)},{"objectKey",text(s,4)},{"action","read"},{"expiresAt",QDateTime::currentDateTimeUtc().addSecs(300).toSecsSinceEpoch()},{"nonce",QString::fromLatin1(nonce.toBase64())}};
-        QString derr;const QByteArray cipher=fgDpapiProtect(QJsonDocument(claim).toJson(QJsonDocument::Compact),&derr);
+        QString derr;const QByteArray cipher=fgSecretProtect(QJsonDocument(claim).toJson(QJsonDocument::Compact),&derr);
         if(cipher.isEmpty()){sqlite3_finalize(s);berr(e,"INTERNAL","ticket generation failed");return {};}
         QJsonObject out{{"id",text(s,0)},{"incidentId",text(s,1)},{"channelId",text(s,2)},{"status",text(s,3)},{"sha256",text(s,5)},{"fileSize",integer(s,6)},{"durationMs",integer(s,7)},{"coverageRatio",sqlite3_column_double(s,8)},{"evidenceTicket",QString::fromLatin1(cipher.toBase64())}};
         sqlite3_finalize(s);audit(requester,"EVIDENCE_LOOKUP","EVIDENCE",out.value("id").toString(),"SUCCESS");return out;
