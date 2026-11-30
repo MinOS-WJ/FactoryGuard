@@ -43,6 +43,18 @@ private:
     QHttpServerResponse login(const QHttpServerRequest& request);
     QHttpServerResponse logout(const QHttpServerRequest& request);
     QHttpServerResponse me(const QHttpServerRequest& request);
+    QHttpServerResponse sites(const QHttpServerRequest& request);
+    QHttpServerResponse channels(const QHttpServerRequest& request);
+    QHttpServerResponse devices(const QHttpServerRequest& request);
+    QHttpServerResponse incidents(const QHttpServerRequest& request);
+    QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
+    QHttpServerResponse users(const QHttpServerRequest& request);
+    QHttpServerResponse permissions(const QHttpServerRequest& request);
+    QHttpServerResponse userPermissions(const QHttpServerRequest& request, const QString& userId);
+    QHttpServerResponse audit(const QHttpServerRequest& request);
+    QHttpServerResponse dataRead(const QHttpServerRequest& request, const QString& method,
+                                 const QJsonObject& params = {}, const QString& permission = {},
+                                 bool rootOnly = false);
     QHttpServerResponse unavailableMedia() const;
     QHttpServerResponse staticResponse(const QHttpServerRequest& request) const;
     QHttpServerResponse rangeFixture(const QHttpServerRequest& request) const;

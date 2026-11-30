@@ -17,6 +17,7 @@
 #include <QRegularExpression>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QWebSocket>
 #include <QUuid>
 
@@ -182,6 +183,28 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QHttpServerRequest& request) { return logout(request); });
     server_.route(QStringLiteral("/api/me"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return me(request); });
+    server_.route(QStringLiteral("/api/sites"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return sites(request); });
+    server_.route(QStringLiteral("/api/channels"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return channels(request); });
+    server_.route(QStringLiteral("/api/devices"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return devices(request); });
+    server_.route(QStringLiteral("/api/incidents"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return incidents(request); });
+    server_.route(QStringLiteral("/api/incidents/<arg>"), QHttpServerRequest::Method::Get,
+                  [this](const QString& incidentId, const QHttpServerRequest& request) {
+                      return incidentDetail(request, incidentId);
+                  });
+    server_.route(QStringLiteral("/api/users"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return users(request); });
+    server_.route(QStringLiteral("/api/permissions"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return permissions(request); });
+    server_.route(QStringLiteral("/api/users/<arg>/permissions"), QHttpServerRequest::Method::Get,
+                  [this](const QString& userId, const QHttpServerRequest& request) {
+                      return userPermissions(request, userId);
+                  });
+    server_.route(QStringLiteral("/api/audit"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return audit(request); });
     server_.route(QStringLiteral("/api/hls/<arg>/index.m3u8"), QHttpServerRequest::Method::Get,
                   [this](const QString&, const QHttpServerRequest&) { return unavailableMedia(); });
     server_.route(QStringLiteral("/api/hls/<arg>/<arg>"), QHttpServerRequest::Method::Get,
@@ -465,6 +488,96 @@ void CoreServer::requireRoot(const QJsonObject& context) {
              .value(QStringLiteral("isRoot")).toBool()) {
         throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
                           "permission denied"};
+    }
+}
+
+QHttpServerResponse CoreServer::sites(const QHttpServerRequest& request) {
+    return dataRead(request, QStringLiteral("topology.sites"));
+}
+
+QHttpServerResponse CoreServer::channels(const QHttpServerRequest& request) {
+    return dataRead(request, QStringLiteral("topology.channels"), {},
+                    QStringLiteral("media.preview.view"));
+}
+
+QHttpServerResponse CoreServer::devices(const QHttpServerRequest& request) {
+    return dataRead(request, QStringLiteral("topology.devices"), {},
+                    QStringLiteral("device.view"));
+}
+
+QHttpServerResponse CoreServer::incidents(const QHttpServerRequest& request) {
+    const QUrlQuery query(request.url());
+    const QJsonObject params{
+        {"status", query.queryItemValue(QStringLiteral("status"), QUrl::FullyDecoded)},
+        {"severity", query.queryItemValue(QStringLiteral("severity"), QUrl::FullyDecoded)},
+        {"limit", qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded).toInt(), 500)}
+    };
+    return dataRead(request, QStringLiteral("incident.list"), params,
+                    QStringLiteral("incident.view"));
+}
+
+QHttpServerResponse CoreServer::incidentDetail(const QHttpServerRequest& request,
+                                               const QString& incidentId) {
+    if (incidentId.isEmpty()) {
+        return errorResponse(QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                             "incident not found");
+    }
+    return dataRead(request, QStringLiteral("incident.detail"),
+                    QJsonObject{{"incidentId", incidentId}}, QStringLiteral("incident.view"));
+}
+
+QHttpServerResponse CoreServer::users(const QHttpServerRequest& request) {
+    return dataRead(request, QStringLiteral("user.list"), {}, {}, true);
+}
+
+QHttpServerResponse CoreServer::permissions(const QHttpServerRequest& request) {
+    return dataRead(request, QStringLiteral("authz.catalog"), {}, {}, true);
+}
+
+QHttpServerResponse CoreServer::userPermissions(const QHttpServerRequest& request,
+                                                const QString& userId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireRoot(context);
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                       .value(QStringLiteral("id")).toString();
+        const QJsonObject result = callData(QStringLiteral("user.list"),
+                                            QJsonObject{{"requesterUserId", requesterId}}).result;
+        for (const QJsonValue& value : result.value(QStringLiteral("users")).toArray()) {
+            const QJsonObject user = value.toObject();
+            if (user.value(QStringLiteral("id")).toString() == userId) return jsonResponse(user);
+        }
+        throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND", "user not found"};
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::audit(const QHttpServerRequest& request) {
+    const QUrlQuery query(request.url());
+    const int limit = qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded).toInt(), 1000);
+    return dataRead(request, QStringLiteral("audit.query"), QJsonObject{{"limit", limit}},
+                    QStringLiteral("audit.view"));
+}
+
+QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
+                                         const QString& method, const QJsonObject& params,
+                                         const QString& permission, bool rootOnly) {
+    try {
+        const QJsonObject context = requireSession(request);
+        if (rootOnly) requireRoot(context);
+        else if (!permission.isEmpty()) requirePermission(context, permission);
+        QJsonObject callParams = params;
+        callParams.insert(QStringLiteral("requesterUserId"),
+                          context.value(QStringLiteral("user")).toObject()
+                              .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(method, callParams).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
     }
 }
 

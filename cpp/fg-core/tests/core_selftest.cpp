@@ -292,6 +292,7 @@ private slots:
     void websocketHelloAndPing();
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
+    void readOnlyBusinessRoutes();
     void cleanupTestCase();
 
 private:
@@ -616,6 +617,104 @@ void CoreSelftest::authenticationAndSessionFlow() {
              QStringList({QStringLiteral("auth.bootstrap_status"), QStringLiteral("auth.login"),
                           QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
                           QStringLiteral("auth.logout")}));
+}
+
+void CoreSelftest::readOnlyBusinessRoutes() {
+    const QJsonObject user{{"id", QStringLiteral("user-root")},
+                           {"username", QStringLiteral("root")},
+                           {"displayName", QStringLiteral("Root")},
+                           {"isRoot", true}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{}},
+                              {"siteIds", QJsonArray{}},
+                              {"authzVersion", 1}};
+    const QString socketPath = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    const auto validate = IpcScriptEntry{QStringLiteral("auth.validate"), context, {}, {}};
+    ScriptedIpcServer dataServer(socketPath, {
+        validate,
+        {QStringLiteral("topology.sites"), QJsonObject{{"sites", QJsonArray{QJsonObject{{"id", "site-a"}}}}}, {}, {}},
+        validate,
+        {QStringLiteral("topology.channels"), QJsonObject{{"channels", QJsonArray{QJsonObject{{"id", "ch-1"}, {"siteId", "site-a"}}}}}, {}, {}},
+        validate,
+        {QStringLiteral("topology.devices"), QJsonObject{{"devices", QJsonArray{QJsonObject{{"id", "device-1"}}}}}, {}, {}},
+        validate,
+        {QStringLiteral("incident.list"), QJsonObject{{"incidents", QJsonArray{QJsonObject{{"id", "incident-1"}}}}}, {}, {}},
+        validate,
+        {QStringLiteral("incident.detail"), QJsonObject{{"id", "incident-1"}, {"siteId", "site-a"}}, {}, {}},
+        validate,
+        {QStringLiteral("user.list"), QJsonObject{{"users", QJsonArray{user, QJsonObject{{"id", "user-op"}, {"username", "op"}}}}}, {}, {}},
+        validate,
+        {QStringLiteral("authz.catalog"), QJsonObject{{"permissions", QJsonArray{QStringLiteral("incident.view")}}}, {}, {}},
+        validate,
+        {QStringLiteral("user.list"), QJsonObject{{"users", QJsonArray{user, QJsonObject{{"id", "user-op"}, {"username", "op"}}}}}, {}, {}},
+        validate,
+        {QStringLiteral("audit.query"), QJsonObject{{"audit", QJsonArray{QJsonObject{{"id", 1}}}}}, {}, {}},
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer businessServer;
+    businessServer.setStaticRoot(tempDir_.path());
+    businessServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(businessServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 businessPort = businessServer.port();
+
+    const HttpResult unauthenticated = request("GET", QStringLiteral("/api/sites"), {}, {}, businessPort);
+    QCOMPARE(unauthenticated.status, 401);
+
+    const QList<QPair<QByteArray, QByteArray>> authHeaders{{"Cookie", "fg_session=session-token"}};
+    const auto getJson = [&](const QString& path) {
+        const HttpResult response = request("GET", path, authHeaders, {}, businessPort);
+        return QPair<HttpResult, QJsonObject>{response, QJsonDocument::fromJson(response.body).object()};
+    };
+
+    auto [sitesResponse, sitesBody] = getJson(QStringLiteral("/api/sites"));
+    QCOMPARE(sitesResponse.status, 200);
+    QCOMPARE(sitesBody.value(QStringLiteral("sites")).toArray().first().toObject()
+                 .value(QStringLiteral("id")).toString(), QStringLiteral("site-a"));
+
+    auto [channelsResponse, channelsBody] = getJson(QStringLiteral("/api/channels"));
+    QCOMPARE(channelsResponse.status, 200);
+    QCOMPARE(channelsBody.value(QStringLiteral("channels")).toArray().first().toObject()
+                 .value(QStringLiteral("id")).toString(), QStringLiteral("ch-1"));
+
+    auto [devicesResponse, devicesBody] = getJson(QStringLiteral("/api/devices"));
+    QCOMPARE(devicesResponse.status, 200);
+    QCOMPARE(devicesBody.value(QStringLiteral("devices")).toArray().first().toObject()
+                 .value(QStringLiteral("id")).toString(), QStringLiteral("device-1"));
+
+    auto [incidentsResponse, incidentsBody] =
+        getJson(QStringLiteral("/api/incidents?status=OPEN&severity=high&limit=50"));
+    QCOMPARE(incidentsResponse.status, 200);
+    QCOMPARE(incidentsBody.value(QStringLiteral("incidents")).toArray().first().toObject()
+                 .value(QStringLiteral("id")).toString(), QStringLiteral("incident-1"));
+
+    auto [incidentResponse, incidentBody] = getJson(QStringLiteral("/api/incidents/incident-1"));
+    QCOMPARE(incidentResponse.status, 200);
+    QCOMPARE(incidentBody.value(QStringLiteral("id")).toString(), QStringLiteral("incident-1"));
+
+    auto [usersResponse, usersBody] = getJson(QStringLiteral("/api/users"));
+    QCOMPARE(usersResponse.status, 200);
+    QCOMPARE(usersBody.value(QStringLiteral("users")).toArray().size(), 2);
+
+    auto [permissionsResponse, permissionsBody] = getJson(QStringLiteral("/api/permissions"));
+    QCOMPARE(permissionsResponse.status, 200);
+    QCOMPARE(permissionsBody.value(QStringLiteral("permissions")).toArray().first().toString(),
+             QStringLiteral("incident.view"));
+
+    auto [userPermissionsResponse, userPermissionsBody] =
+        getJson(QStringLiteral("/api/users/user-op/permissions"));
+    QCOMPARE(userPermissionsResponse.status, 200);
+    QCOMPARE(userPermissionsBody.value(QStringLiteral("id")).toString(), QStringLiteral("user-op"));
+
+    auto [auditResponse, auditBody] = getJson(QStringLiteral("/api/audit?limit=10"));
+    QCOMPARE(auditResponse.status, 200);
+    QCOMPARE(auditBody.value(QStringLiteral("audit")).toArray().size(), 1);
+
+    QVERIFY2(dataServer.wait(8000), "scripted IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods.size(), 18);
 }
 
 void CoreSelftest::cleanupTestCase() {
