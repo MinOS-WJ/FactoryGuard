@@ -549,7 +549,7 @@ sequenceDiagram
     OPS->>HOST: 采集 CPU / 内存 / 磁盘 / 网络
     OPS->>OPS: 更新内存快照与阈值判断
     OPS-->>CORE: 当前指标与告警变化
-    CORE->>DATA: data.ops.ingest_batch(指标/告警)
+    CORE->>DATA: ops.ingest_batch(指标/告警)
     DATA->>DB: 批量写样本、聚合与告警状态
   end
 
@@ -699,7 +699,7 @@ flowchart LR
   VAL -->|"失败"| WEBHOOK
   VAL -->|"通过"| NORM
   NORM -->|"device.event.candidate"| RULE
-  RULE -->|"data.event.ingest"| DEDUP
+  RULE -->|"event.ingest"| DEDUP
   DEDUP -->|"重复"| HIT["返回已有事件结果"]
   DEDUP -->|"新事件"| RAW
   DEDUP -->|"新事件"| STD
@@ -707,7 +707,7 @@ flowchart LR
   STD --> DB
   DB -->|"event.ingest 结果"| RULE
   RULE --> INC
-  INC -->|"data.incident.create / transition"| DB
+  INC -->|"incident.create / transition"| DB
   DB --> OUTBOX
   OUTBOX -->|"fg-core 领取后推送"| WS
 ```
@@ -717,9 +717,9 @@ flowchart LR
 事件处理分为四个阶段：
 
 1. **事件入口阶段**：设备协议事件由 `fg-device` 接收；HTTP Webhook 和人工上报由 `fg-core` 接收。`fg-core` 负责入站验签、限流和防重放，`fg-device` 负责设备字段校验、设备映射、标准化和稳定 `dedup_key` 生成。
-2. **`fg-data` 原子落库阶段**：`fg-core` 把事件候选交给 `fg-data` 的 `data.event.ingest` 命令，`fg-data` 在同一 SQLite 事务内写 `raw_event` 和 `standard_event`，并用唯一约束完成去重。
+2. **`fg-data` 原子落库阶段**：`fg-core` 把事件候选交给 `fg-data` 的 `event.ingest` 命令，`fg-data` 在同一 SQLite 事务内写 `raw_event` 和 `standard_event`，并用唯一约束完成去重。
 3. **`fg-core` 业务判断阶段**：`fg-data` 返回规范化结果后，`fg-core` 执行规则匹配、合并判断和险情业务决策。重复事件直接返回第一次结果。
-4. **`fg-data` 事务执行阶段**：`fg-core` 通过 IPC 提交 `data.incident.create` 或事务内合并命令，`fg-data` 在同一 SQLite 事务内写 `incident`、`incident_event`、`incident_action`、`audit_log`、`outbox_message` 和 `evidence_clip(QUEUED)`。
+4. **`fg-data` 事务执行阶段**：`fg-core` 通过 IPC 提交 `incident.create` 或事务内合并命令，`fg-data` 在同一 SQLite 事务内写 `incident`、`incident_event`、`incident_action`、`audit_log`、`outbox_message` 和 `evidence_clip(QUEUED)`。
 
 IPC 事件采用可恢复游标：`fg-core` 断线重连后可以用最后收到的 `event_cursor` 请求补发，`fg-data` 从 SQLite 事件表恢复，不依赖内存队列。高危/紧急事件、频道离线、SLA 超时和证据失败可由 `fg-core` 触发一次固定快照专项报告。
 
@@ -796,7 +796,7 @@ RECORDING → FINALIZING → INDEXED → EXPIRED
                          ↘ CORRUPTED
 ```
 
-只有 `INDEXED` 状态的分段可对外提供回放和切片。`FINALIZING` 时文件尚未完整写入，不能进入时间轴结果。`fg-media` 完成文件写入和校验后把元数据返回 `fg-core`，由 `fg-core` 调用 `fg-data` 的 `data.recording.segment.complete` 原子写索引；索引成功后才能进入 `INDEXED`。
+只有 `INDEXED` 状态的分段可对外提供回放和切片。`FINALIZING` 时文件尚未完整写入，不能进入时间轴结果。`fg-media` 完成文件写入和校验后把元数据返回 `fg-core`，由 `fg-core` 调用 `fg-data` 的 `recording.segment.complete` 原子写索引；索引成功后才能进入 `INDEXED`。
 
 ### 7.3 HLS 实时预览与 MP4 下载数据流
 
@@ -814,7 +814,7 @@ sequenceDiagram
   participant DISK as 录像/证据目录
 
   B->>CORE: 请求 HLS 播放列表
-  CORE->>DATA: data.authz.check + 频道范围
+  CORE->>DATA: authz.check + 频道范围
   DATA-->>CORE: 授权结果
   CORE->>DEV: device.media_ticket
   DEV-->>CORE: 短期加密媒体票据
@@ -824,14 +824,14 @@ sequenceDiagram
   MED-->>CORE: 播放列表/分片字节
   CORE-->>B: HLS 播放列表和分片
   B->>CORE: 请求 MP4 证据下载
-  CORE->>DATA: data.evidence.lookup(clip_id)
+  CORE->>DATA: evidence.lookup(clip_id)
   DATA-->>CORE: evidence_ticket（不暴露路径）
   CORE->>MED: media.evidence.open(evidence_ticket)
   MED->>DISK: 解密票据并读取 MP4
   DISK-->>MED: MP4 字节
   MED-->>CORE: MP4 流
   CORE-->>B: 下载响应
-  CORE->>DATA: data.audit.append
+  CORE->>DATA: audit.append
 ```
 
 浏览器不接触文件路径和 RTSP 地址。`fg-core` 只代理 HLS/MP4 字节，不解析、不转封装、不落盘。
@@ -851,10 +851,10 @@ sequenceDiagram
 
   DEV-->>CORE: device.event.candidate
   CORE->>CORE: 规则匹配与险情业务判断
-  CORE->>DATA: data.incident.create / merge
+  CORE->>DATA: incident.create / merge
   DATA->>DB: 事务写险情、关联、动作、审计、outbox、evidence QUEUED
   DATA-->>CORE: 险情与证据任务
-  CORE->>DATA: data.media.timeline 查询录像时间索引
+  CORE->>DATA: media.timeline 查询录像时间索引
   DATA->>DB: 查询录像分段
   DB-->>DATA: 分段清单
   DATA-->>CORE: 可用时间索引
@@ -870,7 +870,7 @@ sequenceDiagram
   MED->>MED: 计算 SHA-256、时长和覆盖比例
   MED->>FS: 写临时文件并原子提交
   MED-->>CORE: evidence.ready / failed
-  CORE->>DATA: data.evidence.update
+  CORE->>DATA: evidence.update
   DATA->>DB: 更新证据状态与审计
   CORE-->>B: WebSocket 刷新
 ```
@@ -1087,7 +1087,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-  CORE["fg-core 业务编排"] -->|"data.outbox.claim"| DATA["fg-data"]
+  CORE["fg-core 业务编排"] -->|"outbox.claim"| DATA["fg-data"]
   DATA -->|"SQLite 事务"| OUT[("outbox_message<br/>PENDING")]
   CORE -->|"claim due task"| DATA
   DATA -->|"返回租约任务"| CORE
@@ -1098,7 +1098,7 @@ flowchart LR
   WH --> RES["成功 / 失败"]
   EM --> RES
   SMS --> RES
-  CORE -->|"data.outbox.complete + delivery 结果"| DATA
+  CORE -->|"outbox.complete + delivery 结果"| DATA
   DATA -->|"成功"| SENT["SENT"]
   DATA -->|"失败"| RETRY["FAILED + next_retry_at"]
   RETRY -->|"到期重新领取"| CORE
@@ -1206,22 +1206,23 @@ ReportValidator 检查 JSON Schema、字段白名单、枚举、长度、数量�
 
 ### 9.7 持久化
 
-v2 目标方法统一使用 `data.agent.*` 前缀；v1 过渡实现仍使用无前缀方法，见 `contracts/ipc-v1.md`。
+当前 `fg-data` 与 v2 契约统一使用下列 `agent.*` 方法；legacy
+`agent.tool_*` / `agent.context.*` 已拒绝，见 `contracts/ipc-v1.md` 的历史说明。
 
 允许：
 
-- `data.agent.run.begin`
-- `data.agent.run.finish`
-- `data.agent.report_create`
-- `data.agent.report_get`
-- `data.agent.reports.list`
-- `data.agent.findings.list`
-- `data.agent.schedule_due`
-- `data.agent.task_upsert`
+- `agent.run.begin`
+- `agent.run.finish`
+- `agent.report_create`
+- `agent.report.get`
+- `agent.reports.list`
+- `agent.findings.list`
+- `agent.schedule_due`
+- `agent.task_upsert`
 
 禁止：`agent.tool_schema`、`agent.tool_query`、`agent.context.install`、`agent.context.revoke`。
 
-`data.agent.task_upsert` 只允许写 Agent 自身任务、置顶、优先级和运行状态。报告、审计和调度写入全部由 fg-data 校验。
+`agent.task_upsert` 只允许写 Agent 自身任务、置顶、优先级和运行状态。报告、审计和调度写入全部由 fg-data 校验。
 
 ### 9.8 LLM 配置
 
@@ -1253,22 +1254,22 @@ root 或获 `agent.provider.manage` 的账号可以配置 Responses 或 Chat Com
 
 | C++ 命令 | 同一事务内写入 | 事务外动作 |
 | --- | --- | --- |
-| `data.event.ingest` | `raw_event`、`standard_event`、事件审计、必要的险情和 Outbox | IPC 推送 `event.normalized` / `incident.created` |
-| `data.incident.create` | `incident`、`incident_event`、`incident_action`、`audit_log`、`outbox_message`、`evidence_clip(QUEUED)` | IPC 推送 `incident.created` |
-| `data.incident.transition` | 状态更新、`incident_action`、`audit_log`、`outbox_message` | IPC 推送 `incident.changed` |
-| `data.incident.transition`（assign 动作） | 负责人、期限、动作、审计、通知任务 | IPC 推送 `incident.assigned` |
-| `data.evidence.update` | 证据状态、审计、必要时重试 | IPC 推送 `evidence.ready/failed` |
-| `data.recording.segment.complete` | `recording_segment`、分段审计 | IPC 推送时间轴变化 |
-| `data.outbox.claim / complete` | Outbox 租约与投递状态 | `fg-core` 派发，`fg-egress` 执行 LLM/Webhook/SMTP/短信 |
-| `data.agent.run.begin` | 记录快照哈希、报告类型和请求者 | 返回 run id |
-| `data.agent.run.finish` | 记录成功、降级或失败及耗时 | 不保存完整提示词或秘密 |
-| `data.agent.report_create` | `agent_run`、`agent_finding`、`agent_report`、`agent_report_citation`、审计 | IPC 推送报告事件 |
-| `data.agent.task_upsert` | 写 Agent 自身任务、置顶、优先级和运行状态 | Schema、字段白名单、状态机、范围和幂等校验 |
-| `data.provider.config.get / set` | 读取/保存 LLM Provider 非敏感配置 | 写审计；密钥单独管理 |
-| `data.provider.secret.get` | 单次返回 AES-256-GCM 解密的 API Key | 不写日志、不缓存、不返回浏览器 |
-| `data.integration.secret.get` | 单次返回 Webhook/SMTP/短信密钥 | `fg-egress` 只用于当前网络请求 |
-| `data.ops.ingest_batch` | 运维指标、聚合和告警状态 | `fg-ops` 快照由 `fg-core` 编排写入 |
-| `data.auth.validate_session` | 校验会话、读取用户与场所范围 | 返回认证上下文 |
+| `event.ingest` | `raw_event`、`standard_event`、事件审计、必要的险情和 Outbox | IPC 推送 `event.normalized` / `incident.created` |
+| `incident.create` | `incident`、`incident_event`、`incident_action`、`audit_log`、`outbox_message`、`evidence_clip(QUEUED)` | IPC 推送 `incident.created` |
+| `incident.transition` | 状态更新、`incident_action`、`audit_log`、`outbox_message` | IPC 推送 `incident.changed` |
+| `incident.transition`（assign 动作） | 负责人、期限、动作、审计、通知任务 | IPC 推送 `incident.assigned` |
+| `evidence.update` | 证据状态、审计、必要时重试 | IPC 推送 `evidence.ready/failed` |
+| `recording.segment.complete` | `recording_segment`、分段审计 | IPC 推送时间轴变化 |
+| `outbox.claim / complete` | Outbox 租约与投递状态 | `fg-core` 派发，`fg-egress` 执行 LLM/Webhook/SMTP/短信 |
+| `agent.run.begin` | 记录快照哈希、报告类型和请求者 | 返回 run id |
+| `agent.run.finish` | 记录成功、降级或失败及耗时 | 不保存完整提示词或秘密 |
+| `agent.report_create` | `agent_run`、`agent_finding`、`agent_report`、`agent_report_citation`、审计 | IPC 推送报告事件 |
+| `agent.task_upsert` | 写 Agent 自身任务、置顶、优先级和运行状态 | Schema、字段白名单、状态机、范围和幂等校验 |
+| `provider.config.get / set` | 读取/保存 LLM Provider 非敏感配置 | 写审计；密钥单独管理 |
+| `provider.secret.get` | 单次返回 AES-256-GCM 解密的 API Key | 不写日志、不缓存、不返回浏览器 |
+| `integration.secret.get` | 单次返回 Webhook/SMTP/短信密钥 | `fg-egress` 只用于当前网络请求 |
+| `ops.ingest_batch` | 运维指标、聚合和告警状态 | `fg-ops` 快照由 `fg-core` 编排写入 |
+| `auth.validate` | 校验会话、读取用户与场所范围 | 返回认证上下文 |
 
 原则：
 
@@ -1295,7 +1296,7 @@ root 或获 `agent.provider.manage` 的账号可以配置 Responses 或 Chat Com
 | `last_error` | 脱敏错误 |
 | `created_at / sent_at` | 时间 |
 
-`fg-core` 定期读取 `PENDING/FAILED` 到期任务，`fg-data` 在事务内条件更新为 `CLAIMED` 并返回租约。`fg-core` 按 `topic` 派发给目标模块或 `fg-egress`，完成后调用 `data.outbox.complete` 标记 `SENT` 或 `FAILED`，失败按指数退避。`ws.push` 任务只表示“业务状态变化需要通知浏览器”，由 `fg-core` 负责最终 WebSocket 推送。
+`fg-core` 定期读取 `PENDING/FAILED` 到期任务，`fg-data` 在事务内条件更新为 `CLAIMED` 并返回租约。`fg-core` 按 `topic` 派发给目标模块或 `fg-egress`，完成后调用 `outbox.complete` 标记 `SENT` 或 `FAILED`，失败按指数退避。`ws.push` 任务只表示“业务状态变化需要通知浏览器”，由 `fg-core` 负责最终 WebSocket 推送。
 
 不引入额外消息中间件。当前单机规模下，任务由 `fg-data` 的 SQLite 单写者、各模块内部执行器和 IPC 事件游标覆盖。
 
@@ -1786,7 +1787,7 @@ v2 外部 API 只由 `fg-core` 提供。详细路由见 `contracts/http-api-v2-d
 
 模块方法族：
 
-- `data.*`：bootstrap、auth、authz、用户、拓扑、事件、险情、证据、Agent 持久化、运维、审计和秘密。
+- `auth.*`、`topology.*`、`agent.*`、`ops.*` 等无前缀方法：bootstrap、auth、authz、用户、拓扑、事件、险情、证据、Agent 持久化、运维、审计和秘密。
 - `device.*`：发现、设备健康、媒体票据、控制、事件候选。
 - `media.*`：HLS、切片、证据、录像健康和二进制流。
 - `ops.*`：健康输入、状态、快照和规则。
@@ -1810,7 +1811,7 @@ v2 禁止 `agent.tool_schema`、`agent.tool_query`、`agent.context.install/revo
 
 - 密码哈希和凭据校验由唯一数据库模块 `fg-data` 完成，使用 Argon2id；如运行环境受限则使用 bcrypt。
 - v2 由 `fg-core` 负责 HttpOnly、Secure、SameSite Cookie 和 CSRF 防护；v1 当前由 Python FastAPI 承担，仅作迁移期事实。
-- 会话记录保存在 SQLite，`fg-core` 通过 `data.auth.validate_session` IPC 校验；可短时缓存但不作为最终事实。
+- 会话记录保存在 SQLite，`fg-core` 通过 `auth.validate` IPC 校验；可短时缓存但不作为最终事实。
 - 登录失败限流，连续失败写安全事件。
 - 浏览器 WebSocket 只接受已认证会话，校验 Origin、CSRF/会话绑定和权限订阅；连接后权限撤销必须使相关订阅失效。
 - 入站 Webhook 由 `fg-core` 校验 HMAC、时间戳和防重放窗口；签名密钥由 `fg-data` 加密保存，`fg-core` 仅在验签时临时取用。

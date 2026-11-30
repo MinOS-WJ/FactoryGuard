@@ -93,7 +93,7 @@ offset  size  field
 {
   "jsonrpc": "2.0",
   "id": "uuid",
-  "method": "data.incident.list",
+  "method": "incident.list",
   "params": {},
   "meta": {
     "schemaVersion": "2.0",
@@ -299,66 +299,68 @@ supervisor CTest 至少覆盖：
 
 身份与权限：
 
-- `data.bootstrap.status`
-- `data.bootstrap.root`
-- `data.auth.login`
-- `data.auth.validate_session`
-- `data.auth.logout`
-- `data.authz.catalog`
-- `data.authz.check`
-- `data.user.list`
-- `data.user.create`
-- `data.user.permission.set`
-- `data.user.scope.set`
+- `auth.bootstrap_status`
+- `auth.bootstrap_root`
+- `auth.login`
+- `auth.validate`
+- `auth.logout`
+- `authz.catalog`
+- `authz.check`
+- `user.list`
+- `user.create`
+- `user.permission.set`
+- `user.scope.set`
 
 拓扑与业务：
 
-- `data.site.list`
-- `data.channel.list`
-- `data.channel.get`
-- `data.device.list`
-- `data.device.upsert`
-- `data.device.update`
-- `data.event.ingest`
-- `data.incident.list`
-- `data.incident.detail`
-- `data.incident.create`
-- `data.incident.transition`
-- `data.incident.timeline`
-- `data.evidence.status`
-- `data.evidence.lookup`
-- `data.evidence.update`
-- `data.recording.segment.complete`
-- `data.media.timeline`
+- `topology.sites`
+- `topology.channels`
+- `topology.channel.get`
+- `topology.devices`
+- `topology.device.upsert`
+- `topology.device.update`
+- `event.ingest`
+- `incident.list`
+- `incident.detail`
+- `incident.create`
+- `incident.transition`
+- `incident.timeline`
+- `evidence.status`
+- `evidence.lookup`
+- `evidence.update`
+- `recording.segment.complete`
+- `media.timeline`
 
 Agent 固定快照持久化：
 
-- `data.agent.run.begin`
-- `data.agent.run.finish`
-- `data.agent.report_create`
-- `data.agent.report_get`
-- `data.agent.reports.list`
-- `data.agent.findings.list`
-- `data.agent.schedule_due`
-- `data.agent.task_upsert`
+- `agent.run.begin`
+- `agent.run.finish`
+- `agent.report_create`
+- `agent.report.get`
+- `agent.reports.list`
+- `agent.findings.list`
+- `agent.schedule_due`
+- `agent.task_upsert`
 
 运维、审计与秘密：
 
-- `data.ops.ingest_batch`
-- `data.ops.metrics.query`
-- `data.ops.alerts.list`
-- `data.ops.alert.ack`
-- `data.ops.alert_rule.command`
-- `data.provider.config.get`
-- `data.provider.config.set`
-- `data.provider.secret.get`
-- `data.integration.secret.get`
-- `data.outbox.claim`
-- `data.outbox.complete`
-- `data.audit.append`
-- `data.audit.query`
-- `data.system.integrity`
-- `data.system.backup`
+- `ops.ingest_batch`
+- `ops.metrics.query`
+- `ops.alerts.list`
+- `ops.alert.ack`
+- `ops.alert_rule.command`
+- `provider.config.get`
+- `provider.config.set`
+- `provider.secret.get`
+- `integration.secret.set`
+- `integration.secret.get`
+- `notification.enqueue`
+- `outbox.claim`
+- `outbox.complete`
+- `audit.append`
+- `audit.query`
+- `system.integrity`
+- `system.backup`
 
 ### 7.2 `fg-device`
 

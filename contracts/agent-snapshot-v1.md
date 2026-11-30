@@ -192,34 +192,24 @@ ReportValidator 必须执行：
 ## 8. 持久化方法
 
 ```text
-data.agent.run.begin
-data.agent.run.finish
-data.agent.report_create
-data.agent.report_get
-data.agent.reports.list
-data.agent.findings.list
-data.agent.schedule_due
-data.agent.task_upsert
+agent.run.begin
+agent.run.finish
+agent.report_create
+agent.report.get
+agent.reports.list
+agent.findings.list
+agent.schedule_due
+agent.task_upsert
 ```
 
-- `data.agent.run.begin` 记录快照哈希、报告类型、请求者和开始时间。
-- `data.agent.run.finish` 记录成功/降级/失败、模型元数据摘要和耗时，不保存秘密或完整提示词。
-- `data.agent.report_create` 保存校验通过的固定结构报告和 citations。
-- `data.agent.task_upsert` 只允许写 Agent 自身任务、置顶、优先级和运行状态。
+- `agent.run.begin` 记录快照哈希、报告类型、请求者和开始时间。
+- `agent.run.finish` 记录成功/降级/失败、模型元数据摘要和耗时，不保存秘密或完整提示词。
+- `agent.report_create` 保存校验通过的固定结构报告和 citations。
+- `agent.task_upsert` 只允许写 Agent 自身任务、置顶、优先级和运行状态。
 - 不提供 `agent.tool_*` 或 `agent.context.*` 方法。
 
-当前 v1 过渡实现使用下表左侧的 `agent.*` 方法名；v2 目标契约使用 `data.agent.*`。迁移期间两套名称指向同一固定快照/固定报告语义，legacy `agent.tool_*` 与 `agent.context.*` 不属于该映射。
-
-| v1 实现方法 | v2 目标方法 |
-| --- | --- |
-| `agent.run.begin` | `data.agent.run.begin` |
-| `agent.run.finish` | `data.agent.run.finish` |
-| `agent.report_create` | `data.agent.report_create` |
-| `agent.report.get` | `data.agent.report_get` |
-| `agent.reports.list` | `data.agent.reports.list` |
-| `agent.findings.list` | `data.agent.findings.list` |
-| `agent.schedule_due` | `data.agent.schedule_due` |
-| `agent.task_upsert` | `data.agent.task_upsert` |
+上述方法名是 v1 与 v2 共用的固定持久化契约。legacy `agent.tool_*` 与
+`agent.context.*` 不属于该契约，任何模块都不得转发或兼容这些方法。
 
 ## 9. 审计要求
 

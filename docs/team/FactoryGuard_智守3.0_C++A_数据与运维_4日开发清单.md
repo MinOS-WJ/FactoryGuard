@@ -23,7 +23,7 @@
 ## 2. P0 工作
 
 1. 保留 v1 兼容层，同时实现 IPC v2 帧和方法。
-2. `fg-data` 增加 `data.*` 方法命名和 v2 错误信封。
+2. `fg-data` 使用 `auth.*`、`topology.*`、`agent.*`、`ops.*` 等无模块前缀的方法名和 v2 错误信封。
 3. `fg-ops` 增加 `ops.*` 方法命名和 v2 错误信封。
 4. 服务端校验 `SO_PEERCRED`、运行目录 0700 和 socket 0600。
 5. 只接受 `fg-core` 业务调用；supervisor 只可调用生命周期管理。
