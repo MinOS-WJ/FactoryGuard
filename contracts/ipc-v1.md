@@ -72,6 +72,10 @@ Status: `STARTING`, `READY`, `DEGRADED`, `FAILED`, `STOPPING`.
 - `fg-media`: `media.hls_open`, `media.hls_segment`, `media.status`, `media.clip_enqueue`, `media.clip_status`, `media.evidence_open`, `agent.tool_schema`, `agent.tool_query`, `agent.context.install`, `agent.context.revoke`.
 - `fg-ops`: `ops.ingest_health`, `ops.status`, `ops.rules.apply`, `ops.snapshot.pull`, `agent.tool_schema`, `agent.tool_query`, `agent.context.install`, `agent.context.revoke`.
 
+### Legacy Agent commands
+
+为保持 v1 契约可追溯，上面的 `agent.tool_*` 和 `agent.context.*` 名称继续保留为 legacy 标识，但不再属于可用能力：新 Agent 流程必须使用固定快照和固定报告方法，`fg-data` 对这些 legacy 请求返回 `BAD_REQUEST`。
+
 ## Media ticket
 
 `media_stream_ticket` is AES-256-GCM-protected opaque data issued by `fg-device`. It binds channel, logical source reference, action, nonce and expiry. Python may pass a logical `sourceRef` stored by `fg-data`; it never receives an actual RTSP URL or device credential. `fg-device` resolves that reference to the camera-side URL internally. `evidence_ticket` is issued by `fg-data` and binds evidence id, relative object key, action and expiry. Only `fg-media` decrypts either ticket.

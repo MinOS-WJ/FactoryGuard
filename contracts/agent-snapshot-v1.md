@@ -205,6 +205,19 @@ data.agent.task_upsert
 - `data.agent.task_upsert` 只允许写 Agent 自身任务、置顶、优先级和运行状态。
 - 不提供 `agent.tool_*` 或 `agent.context.*` 方法。
 
+当前 v1 过渡实现使用下表左侧的 `agent.*` 方法名；v2 目标契约使用 `data.agent.*`。迁移期间两套名称指向同一固定快照/固定报告语义，legacy `agent.tool_*` 与 `agent.context.*` 不属于该映射。
+
+| v1 实现方法 | v2 目标方法 |
+| --- | --- |
+| `agent.run.begin` | `data.agent.run.begin` |
+| `agent.run.finish` | `data.agent.run.finish` |
+| `agent.report_create` | `data.agent.report_create` |
+| `agent.report.get` | `data.agent.report_get` |
+| `agent.reports.list` | `data.agent.reports.list` |
+| `agent.findings.list` | `data.agent.findings.list` |
+| `agent.schedule_due` | `data.agent.schedule_due` |
+| `agent.task_upsert` | `data.agent.task_upsert` |
+
 ## 9. 审计要求
 
 至少记录：

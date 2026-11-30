@@ -35,7 +35,7 @@
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-for m in fg-data fg-ops fg-device fg-media; do
+for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
   cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build "cpp/$m/build"
   ctest --test-dir "cpp/$m/build" --output-on-failure

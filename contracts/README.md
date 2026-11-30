@@ -9,7 +9,7 @@
 - `permission-catalog-v1.md`：首版权限点目录。
 - `error-codes.md`：统一错误码和 HTTP 映射。
 
-v1 是当前可运行事实。v1 中的 `agent.tool_*` 和 `agent.context.*` 只代表尚未迁移的过渡实现。
+v1 是当前可运行事实。`agent.tool_*` 和 `agent.context.*` 是冻结契约中的 legacy 名称；新 Agent 流程不再调用它们，`fg-data` 对相关请求返回 `BAD_REQUEST`。
 
 ## 目标：v2（未实现）
 

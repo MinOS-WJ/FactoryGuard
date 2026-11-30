@@ -11,7 +11,7 @@
 | `fg-data` | 唯一 SQLite、权限、险情、审计、密钥存储 | `<RUN_DIR>/factoryguard-data.sock` |
 | `fg-ops` | `/proc` 主机指标、模块健康、阈值判断 | `<RUN_DIR>/factoryguard-ops.sock` |
 
-v1 由 Python Gateway/Agent 编排。当前 Python Agent 仍使用 tool-call，属于待迁移的过渡实现。
+v1 由 Python Gateway/Agent 编排。Agent 新流程已使用固定快照、固定报告和规则降级；旧 tool/context 方法在新流程中禁用。v1 仍是迁移期事实，不是 v2 纯 C++ 进程树。
 
 ## v2 目标
 
@@ -36,7 +36,7 @@ factoryguard-supervisor
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-for m in fg-data fg-ops fg-device fg-media; do
+for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
   cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build "cpp/$m/build"
   ctest --test-dir "cpp/$m/build" --output-on-failure

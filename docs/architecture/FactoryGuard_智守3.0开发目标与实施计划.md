@@ -4,7 +4,7 @@
 > 修订日期：2026-11-30
 > 修订说明：冻结纯 C++ v2 总分拓扑；Python 退回模拟器和测试工具；Agent 改为固定快照报告；明确 v1/v2 事实边界。
 > 产品形态：Ubuntu Linux、Vue 前端、纯 C++ 后端进程组
-> 文档状态：M0 迁移基线
+> 文档状态：M2 骨架阶段；v1 过渡主链可运行
 
 ## 1. 项目定位
 
@@ -29,8 +29,8 @@ Python launcher / FastAPI Gateway / Python Agent
 
 - 当前可执行主链仍是 Python + 4 个 C++ 模块。
 - Python 当前承载浏览器 HTTP/WebSocket、HLS 代理、LLM、Webhook、SMTP 和编排。
-- v1 过渡 Agent 的 tool-call 正在移除；目标是一个固定快照、一个固定提示词、一个固定 JSON 报告和规则降级。
-- 当前 HLS AAC 音频路径和停止回收存在 P1 风险。
+- v1 过渡 Agent 的新流程已改为固定快照、固定提示词、固定 JSON 报告、validator 和规则降级；旧 tool/context 方法在新流程中返回 `BAD_REQUEST`。
+- HLS AAC 音频仍未验证；短时停止回收已有通过记录，但重复运行和异常退出回收仍需后续证据。
 - v1 只用于迁移期回归，不是最终产品架构。
 
 ### 2.2 v2 目标
@@ -160,20 +160,10 @@ v2 HTTP/WS 候选：
 
 ## 7. 构建与运行规则
 
-统一构建目录为 `cpp/<module>/build`：
+统一构建目录为 `cpp/<module>/build`，当前七个 C++ 工程均按同一规则配置、构建和测试：
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-for m in fg-data fg-ops fg-device fg-media; do
-  cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
-  cmake --build "cpp/$m/build"
-  ctest --test-dir "cpp/$m/build" --output-on-failure
-done
-```
-
-v2 扩展到：
-
-```bash
 for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
   cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build "cpp/$m/build"
@@ -255,14 +245,14 @@ done
 - 已执行、历史通过、失败和未执行必须分栏记录。
 - 测试账号和初始化密钥只在运行时生成，不写真实秘密。
 - 不以单个 pytest 通过代替整体验收。
-- HLS AAC 音频缺陷和停止回收缺陷必须保留为 P1，直到有修复证据。
+- HLS AAC 音频缺失验证必须保留为 P1，直到有可复现的音视频验收证据；停止回收在短时可复现通过前同样按 P1 管理。
 - 两小时稳定性测试、真实摄像头兼容性、Ubuntu 22.04/24.04 回归必须标为未执行。
 - v2 未实现时，所有 v2 文档保持 `TARGET / NOT IMPLEMENTED`。
 
 ## 13. 下一步
 
-1. 完成 M0 文档冻结和一致性检查。
-2. 解决 Ubuntu Qt HttpServer/WebSockets 安装或提交 ADR 替代方案。
-3. 完成 M1 原型和自动化测试。
-4. 建立 supervisor、fg-core、fg-egress 骨架。
-5. 先跑 v1 短时全流程建立行为基线，再逐路由迁移到 v2。
+1. 保持 M0 文档冻结和一致性检查可重复执行。
+2. 保留 M1 Qt HTTP/WS 夹具证据，并补充真实 HLS/MP4 流式、背压和慢客户端门禁。
+3. 将 supervisor、fg-core、fg-egress 的 M2 独立骨架接入统一生命周期和 doctor 验收。
+4. 先跑 v1 短时全流程建立行为基线，再按路由迁移 M3-M5。
+5. 完成 M6 纯 C++ 短时黑盒后才进入 M7 删除 Python 产品运行时。

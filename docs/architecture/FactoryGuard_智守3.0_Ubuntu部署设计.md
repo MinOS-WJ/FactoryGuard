@@ -172,20 +172,10 @@ M1 原型门禁：
 
 ## 7. 统一构建命令
 
-当前四个模块：
+当前七个 C++ 工程统一使用 `cpp/<module>/build`：
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-for m in fg-data fg-ops fg-device fg-media; do
-  cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
-  cmake --build "cpp/$m/build"
-  ctest --test-dir "cpp/$m/build" --output-on-failure
-done
-```
-
-v2 新增模块后扩展为：
-
-```bash
 for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
   cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build "cpp/$m/build"
@@ -214,7 +204,7 @@ ldd cpp/fg-media/build/fg-media | rg 'libav(format|codec|util)|libsw(scale|resam
 ```text
 testbuild-linux/
   factoryguard
-  bin/{fg-data,fg-ops,fg-device,fg-media}
+  bin/{fg-data,fg-ops,fg-device,fg-media}   # 当前 v1 测试包
   tools/mediamtx
   tools/mediamtx.yml
   web/dist/
@@ -226,11 +216,11 @@ testbuild-linux/
   INITIAL-ROOT-KEY.txt
 ```
 
-v2 完成后 `bin/` 应包含 supervisor、fg-core 和 fg-egress，且不包含 Python 产品运行时。`testbuild-linux/`、数据库、日志、媒体、账号文件和构建产物不得提交。
+v2 完成后 `bin/` 应包含 `factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-ops`、`fg-device`、`fg-media` 和 `fg-egress`，且不包含 Python 产品运行时。`testbuild-linux/`、数据库、日志、媒体、账号文件和构建产物不得提交。
 
 ## 9. 验收检查
 
-1. v1 四个 C++ 模块独立构建、4 个 CTest 通过；v2 模块逐个增加 CTest。
+1. 七个 C++ 工程均独立配置、构建通过，7 个 CTest 通过；M1/M2 夹具通过不等于 v2 主链完成。
 2. Python ruff/mypy/pytest 只作为 v1 和测试工具检查。
 3. Vue 生产构建通过。
 4. v1 短时全流程：登录、4 路模拟 RTSP、HLS、事件、险情、MP4、权限、WebSocket、Agent、停止回收。
@@ -243,4 +233,4 @@ v2 完成后 `bin/` 应包含 supervisor、fg-core 和 fg-egress，且不包含 
 - Ubuntu 26.04.1 x64 是当前唯一实机验证基线。
 - Ubuntu 22.04/24.04 未独立回归。
 - 真实 ONVIF/GB28181/RTSP 摄像头兼容性未完成。
-- 当前 HLS AAC 音频路径和 v1 停止回收存在 P1 风险，不能写成通过。
+- 当前 HLS AAC 音频尚未验证；短时停止回收有通过记录，但异常退出和重复运行仍需保留为 P1 风险，不能写成全面通过。

@@ -40,13 +40,13 @@ v2 目标运行时的权威边界如下。当前仓库仍保留 v1 Python 过渡
 
 | 目录 | v2 目标职责 | v1 当前事实 |
 | --- | --- | --- |
-| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | 目标，待实现 |
-| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 目标，待实现 |
+| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | M2 骨架已建立，集成待完成 |
+| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | M1 能力原型已建立，真实主链待迁移 |
 | `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | 已存在，需迁移 v2 IPC |
 | `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | 已存在，需迁移 v2 IPC |
 | `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | 已存在，需迁移 v2 IPC |
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | 已存在，需迁移 v2 IPC |
-| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | 目标，待实现 |
+| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | M2 骨架已建立，外部发送待实现 |
 | `python/` | v1 过渡 Gateway/Agent；迁移后只保留测试工具 | 当前仍可运行 |
 | `web/` | Vue 3 控制台，只访问 `fg-core` | 已存在 |
 | `simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留 |

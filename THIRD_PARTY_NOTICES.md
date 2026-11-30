@@ -22,12 +22,12 @@
 - C++ 模块通过 `find_package(Qt6 REQUIRED COMPONENTS Core Network)` 链接 Ubuntu 系统 shared Qt 库。
 - Ubuntu 包版权文件列出 LGPL-3 或 GPL-2 等许可选项；不同 Qt 子模块可能采用不同条款。发布前必须按最终链接模块复核许可证和通知要求。
 
-### v2 候选依赖（尚未安装、尚未验收）
+### v2 已验证原型依赖（真实主链待验收）
 
-- `qt6-httpserver-dev`：Ubuntu 候选版本 `6.10.2-4build1`，来源 Ubuntu `resolute/universe`。用于 `fg-core` HTTP 原型，必须验证 keep-alive、SPA fallback、HLS 流式、MP4 Range、背压和慢客户端。
-- `qt6-websockets-dev`：Ubuntu 候选版本 `6.10.2-1`，来源 Ubuntu `resolute/universe`。用于 `fg-core` WebSocket 原型。
-- 当前工作区尚未安装上述包，不能写成已验证产品依赖。若 M1 原型失败，必须先通过 ADR 变更选择替代方案，不得静默恢复 Python 网络层。
-- 安装和验证后必须补充实际包的版权文件、链接模块和发行合规结论。
+- `qt6-httpserver-dev`：Ubuntu 系统包版本 `6.10.2-4build1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` M1 HTTP 原型，内部夹具验证 keep-alive、SPA fallback、Range/HEAD 和分块流；真实 HLS/MP4、背压和慢客户端主链仍需验收。
+- `qt6-websockets-dev`：Ubuntu 系统包版本 `6.10.2-1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` M1 WebSocket hello/ping/pong 原型；鉴权、撤销和慢客户端主链仍需验收。
+- M1 夹具通过不等于真实产品主链通过。若后续主链无法满足流式、背压和取消要求，必须先通过 ADR 变更选择替代方案，不得静默恢复 Python 网络层。
+- 发布前仍必须复核实际链接模块的版权文件、许可证和发行合规结论。
 
 ## OpenSSL
 

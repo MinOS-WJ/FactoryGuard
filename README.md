@@ -9,7 +9,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 - v1 当前可运行：Python FastAPI Gateway/Agent + `fg-data`、`fg-ops`、`fg-device`、`fg-media` 四个独立 C++ 进程。
 - v2 已冻结目标：`factoryguard-supervisor` + `fg-core` + `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
 - v2 尚未完成，不能宣称“纯 C++ 产品运行时已可运行”。
-- Agent 的当前 v1 实现仍是 tool-call；v2 将改为“固定状态快照 + 固定提示词 + 固定 JSON 报告 + 规则降级”。
+- Agent 的新流程已改为“固定状态快照 + 固定提示词 + 固定 JSON 报告 + 规则降级”；旧 `agent.tool_*` / `agent.context.*` 方法在新流程中禁用。
 
 目标拓扑：
 
@@ -41,13 +41,13 @@ factoryguard-supervisor
 
 ```text
 contracts/              v1 当前契约与 v2 目标契约
-cpp/factoryguard-supervisor/  v2 生命周期管理（待实现）
-cpp/fg-core/            v2 浏览器入口和业务编排（待实现）
+cpp/factoryguard-supervisor/  v2 生命周期管理（M2 骨架，集成待完成）
+cpp/fg-core/            v2 浏览器入口和业务编排（M1 原型，主链待迁移）
 cpp/fg-data/            唯一 SQLite 模块
 cpp/fg-device/          设备协议、发现与媒体票据
 cpp/fg-media/           libav、HLS、录像与 MP4 证据
 cpp/fg-ops/             主机指标与模块健康
-cpp/fg-egress/          v2 外部网络出口（待实现）
+cpp/fg-egress/          v2 外部网络出口（M2 骨架，发送实现待完成）
 python/                 v1 Gateway/Agent；迁移后只保留测试工具
 web/                    Vue 3 + TypeScript + Vite 控制台
 simulators/             外部 RTSP、事件与稳定性测试工具
@@ -93,7 +93,7 @@ sudo apt install -y qt6-httpserver-dev qt6-websockets-dev
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-for m in fg-data fg-ops fg-device fg-media; do
+for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
   cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build "cpp/$m/build"
   ctest --test-dir "cpp/$m/build" --output-on-failure
@@ -141,7 +141,7 @@ cd testbuild-linux
 ./stop.sh
 ```
 
-`start.sh` 启动 v1 Python 服务、四个 C++ 模块、Agent 和模拟 RTSP 源。测试账号与 root 初始化密钥只在运行时生成到 `testbuild-linux/`，不得提交或打印秘密。完整 live 测试使用 `python/tests/test_live_api.py`，不执行两小时稳定性压测。
+当前 `start.sh` 启动 v1 Python 服务、四个 v1 C++ 业务模块、Agent 和模拟 RTSP 源；这是迁移期测试包，不是 v2 纯 C++ 进程树。v2 完成后才由 supervisor 启动七个 C++ 进程并移除 Python 产品运行时。测试账号与 root 初始化密钥只在运行时生成到 `testbuild-linux/`，不得提交或打印秘密。完整 live 测试使用 `python/tests/test_live_api.py`，本轮只跑短时全流程，不执行两小时稳定性压测。
 
 ## 标准验收
 

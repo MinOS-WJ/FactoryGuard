@@ -46,8 +46,8 @@ Python launcher / FastAPI Gateway / Python Agent
 因此：
 
 - `contracts/ipc-v1.md` 和 `contracts/http-api-v1.md` 描述当前已存在的 v1 契约。
-- v1 Python Agent 的 tool-call 语义正在迁移为一次性固定快照；迁移完成前，v1 模块为兼容保留的旧方法不得被新流程调用。
-- 现有四个 C++ 模块仍包含 v1 兼容方法。
+- v1 Python Agent 的新流程已使用一次性固定快照、固定报告和规则降级；新流程不得调用旧 tool/context 语义。
+- `fg-data` 对旧 `agent.tool_*` / `agent.context.*` 请求返回 `BAD_REQUEST`；四个现有 C++ 模块仍保留其他 v1 兼容方法，供迁移期主链使用。
 - 当前实现不能被描述为纯 C++，也不能把 v2 目标契约当成已运行事实。
 
 ### 2.2 当前实施进度
