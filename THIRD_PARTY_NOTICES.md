@@ -15,14 +15,14 @@
 
 ## Qt
 
-### v1 当前依赖
+### Linux 当前依赖
 
 - 当前 Ubuntu 26.04.1 验证版本：`qt6-base-dev` `6.10.2+dfsg-7`。
 - 来源：Ubuntu 官方源包与系统开发包；上游为 https://www.qt.io/。
 - C++ 模块通过 `find_package(Qt6 REQUIRED COMPONENTS Core Network)` 链接 Ubuntu 系统 shared Qt 库。
 - Ubuntu 包版权文件列出 LGPL-3 或 GPL-2 等许可选项；不同 Qt 子模块可能采用不同条款。发布前必须按最终链接模块复核许可证和通知要求。
 
-### v2 已验证原型依赖（真实主链待验收）
+### v2 当前运行依赖
 
 - `qt6-httpserver-dev`：Ubuntu 系统包版本 `6.10.2-4build1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` M1 HTTP 原型，内部夹具验证 keep-alive、SPA fallback、Range/HEAD 和分块流；真实 HLS/MP4、背压和慢客户端主链仍需验收。
 - `qt6-websockets-dev`：Ubuntu 系统包版本 `6.10.2-1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` M1 WebSocket hello/ping/pong 原型；鉴权、撤销和慢客户端主链仍需验收。
@@ -50,7 +50,7 @@
 新增任何第三方库时，必须更新本文件，记录名称、版本、许可证、来源和 SHA-256。
 Linux 发行或重新打包前必须复核最终分发组合，并随附许可证、版本、来源和需要时的对应源码获取方式；当前记录不构成法务确认。
 
-## Python runtime（v1 过渡依赖）
+## Python 工具依赖（非产品运行时）
 
 - FastAPI 0.165.0 — MIT
 - Uvicorn 0.54.0 — BSD-3-Clause
@@ -62,7 +62,7 @@ Linux 发行或重新打包前必须复核最终分发组合，并随附许可�
 - pytest-asyncio 1.5.0 — Apache-2.0
 - Ruff 0.17.6 — MIT
 
-这些依赖不直接访问 SQLite、媒体文件或设备协议。
+这些依赖只用于模拟器、黑盒测试和开发验证，不属于七个 C++ 产品进程；不得直接访问产品 SQLite、媒体/证据文件或设备协议。
 
 ## Frontend
 

@@ -3,7 +3,7 @@
 > 文档版本：V2.0
 > 修订日期：2026-11-30
 > 平台基线：Ubuntu 原生 Node/npm，使用 `package-lock.json`
-> 当前事实：前端只适配 v1 过渡 API；v2 由 `fg-core` 提供同形接口后再切换
+> 当前事实：前端只访问 `fg-core` 的 v2 HTTP/WebSocket 接口；未实现的 C++ 路由保持显式错误，不回退 Python 入口
 
 ## 1. 边界
 

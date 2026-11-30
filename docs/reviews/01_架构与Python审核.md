@@ -56,7 +56,7 @@ rg -n "FG_RUN_DIR|FG_IPC_DIR|XDG_RUNTIME_DIR|SO_PEERCRED" cpp contracts docs
 rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-supervisor cpp/fg-egress python
 ```
 
-注意：`python/` 当前仍是 v1 过渡实现，不能据此宣称 v2 已通过。两小时稳定性测试本阶段未执行。
+注意：`python/` 中的旧 Gateway/launcher 只作为历史追溯材料，不得启动或据此宣称 v2 已通过；当前产品链路只以七个 C++ 进程和黑盒结果为准。两小时稳定性测试本阶段未执行。
 
 ## 审核结论
 
