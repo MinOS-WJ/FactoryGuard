@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
     server.setIpcDirectory(parser.value(ipcDirectoryOption));
     server.setCookieSecure(qEnvironmentVariable("FG_COOKIE_SECURE").trimmed().toLower()
                            == QStringLiteral("true"));
+    server.setOutboxEnabled(true);
     if (!parser.value(webRootOption).isEmpty()) {
         server.setStaticRoot(QDir(parser.value(webRootOption)).absolutePath());
     }

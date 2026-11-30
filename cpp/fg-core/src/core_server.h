@@ -18,6 +18,7 @@
 
 class QHttpServerRequest;
 class QHttpServerResponder;
+class QThread;
 class QWebSocket;
 
 namespace factoryguard::core {
@@ -33,6 +34,7 @@ public:
     void setIpcDirectory(const QString& path);
     void setCookieSecure(bool enabled);
     void setSimulatorToken(const QString& token);
+    void setOutboxEnabled(bool enabled);
     void enableM1TestFixtures(bool enabled);
     bool listen(const QHostAddress& address, quint16 port, QString* errorMessage);
     quint16 port() const;
@@ -41,6 +43,8 @@ private:
     void registerCommonRoutes();
     void registerM1TestFixtures();
     void acceptWebSockets();
+    void startOutbox();
+    void stopOutbox();
 
     QHttpServerResponse health() const;
     QHttpServerResponse bootstrapStatus() const;
@@ -97,6 +101,9 @@ private:
     std::unique_ptr<IpcClient> mediaClient_;
     std::unique_ptr<IpcClient> opsClient_;
     std::unique_ptr<IpcClient> agentClient_;
+    QThread* outboxThread_ = nullptr;
+    class OutboxWorker* outboxWorker_ = nullptr;
+    bool outboxEnabled_ = false;
     struct HlsProxySession {
         QString userId;
         QString channelId;

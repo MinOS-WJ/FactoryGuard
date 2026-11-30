@@ -1,4 +1,5 @@
 #include "core_server.h"
+#include "outbox_worker.h"
 
 #include "fg_core.h"
 
@@ -11,6 +12,7 @@
 #include <QHttpServerRequest>
 #include <QHttpServerResponder>
 #include <QJsonArray>
+#include <QMetaObject>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QCryptographicHash>
@@ -206,7 +208,9 @@ CoreServer::CoreServer(QObject* parent)
     acceptWebSockets();
 }
 
-CoreServer::~CoreServer() = default;
+CoreServer::~CoreServer() {
+    stopOutbox();
+}
 
 void CoreServer::setStaticRoot(const QString& path) {
     const QFileInfo info(path);
@@ -233,6 +237,10 @@ void CoreServer::setSimulatorToken(const QString& token) {
     simulatorToken_ = token;
 }
 
+void CoreServer::setOutboxEnabled(bool enabled) {
+    outboxEnabled_ = enabled;
+}
+
 void CoreServer::enableM1TestFixtures(bool enabled) {
     if (m1TestFixtures_ == enabled) return;
     m1TestFixtures_ = enabled;
@@ -249,11 +257,35 @@ bool CoreServer::listen(const QHostAddress& address, quint16 port, QString* erro
         if (errorMessage) *errorMessage = QStringLiteral("fg-core HTTP bind failed");
         return false;
     }
+    startOutbox();
     return true;
 }
 
 quint16 CoreServer::port() const {
     return tcpServer_.serverPort();
+}
+
+void CoreServer::startOutbox() {
+    if (!outboxEnabled_ || outboxThread_ || ipcDirectory_.isEmpty()) return;
+    outboxThread_ = new QThread(this);
+    outboxWorker_ = new OutboxWorker(ipcDirectory_);
+    outboxWorker_->moveToThread(outboxThread_);
+    connect(outboxThread_, &QThread::started, outboxWorker_, &OutboxWorker::start);
+    connect(outboxWorker_, &OutboxWorker::eventRaised, this, &CoreServer::broadcastEvent,
+            Qt::QueuedConnection);
+    connect(outboxThread_, &QThread::finished, outboxWorker_, &QObject::deleteLater);
+    outboxThread_->start();
+}
+
+void CoreServer::stopOutbox() {
+    if (!outboxThread_) return;
+    if (outboxWorker_ && outboxThread_->isRunning()) {
+        QMetaObject::invokeMethod(outboxWorker_, "stop", Qt::BlockingQueuedConnection);
+    }
+    outboxThread_->quit();
+    outboxThread_->wait();
+    outboxThread_ = nullptr;
+    outboxWorker_ = nullptr;
 }
 
 void CoreServer::registerCommonRoutes() {

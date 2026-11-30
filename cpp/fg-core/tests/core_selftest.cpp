@@ -1,5 +1,6 @@
 #include "core_server.h"
 #include "ipc_client.h"
+#include "outbox_worker.h"
 
 #include <QDir>
 #include <QEventLoop>
@@ -29,6 +30,7 @@
 using factoryguard::core::CoreServer;
 using factoryguard::core::IpcClient;
 using factoryguard::core::IpcClientError;
+using factoryguard::core::OutboxWorker;
 
 namespace {
 
@@ -303,6 +305,7 @@ private slots:
     void duplicateEventAndInvalidSimulatorToken();
     void sessionEventIngestFlow();
     void incidentActionFlow();
+    void outboxEvidenceRenderFlow();
     void cleanupTestCase();
 
 private:
@@ -1429,6 +1432,131 @@ void CoreSelftest::incidentActionFlow() {
     QCOMPARE(params.value(QStringLiteral("action")).toString(), QStringLiteral("acknowledge"));
     QCOMPARE(params.value(QStringLiteral("expectedVersion")).toInt(), 1);
     QCOMPARE(params.value(QStringLiteral("note")).toString(), QStringLiteral("received"));
+}
+
+void CoreSelftest::outboxEvidenceRenderFlow() {
+    const QString outboxDir = tempDir_.filePath(QStringLiteral("outbox"));
+    QVERIFY(QDir().mkpath(outboxDir));
+    const QString dataSocket = QDir(outboxDir).filePath(QStringLiteral("factoryguard-data.sock"));
+    const QString deviceSocket = QDir(outboxDir).filePath(QStringLiteral("factoryguard-device.sock"));
+    const QString mediaSocket = QDir(outboxDir).filePath(QStringLiteral("factoryguard-media.sock"));
+
+    ScriptedIpcServer dataServer(dataSocket, {
+        {QStringLiteral("outbox.claim"),
+         QJsonObject{{"claimed", true},
+                     {"id", QStringLiteral("outbox-1")},
+                     {"topic", QStringLiteral("evidence.render")},
+                     {"payload", QJsonObject{{"evidenceId", QStringLiteral("evidence-1")},
+                                             {"channelId", QStringLiteral("channel-1")},
+                                             {"occurredAt", QStringLiteral("2026-11-30T12:00:00Z")}}}},
+         {}, {}},
+        {QStringLiteral("topology.channel.get"),
+         QJsonObject{{"id", QStringLiteral("channel-1")},
+                     {"sourceRef", QStringLiteral("rtsp://127.0.0.1/live")}},
+         {}, {}},
+        {QStringLiteral("evidence.update"), QJsonObject{{"status", QStringLiteral("READY")}}, {}, {}},
+        {QStringLiteral("outbox.complete"), QJsonObject{{"completed", true}}, {}, {}}
+    });
+    ScriptedIpcServer deviceServer(deviceSocket, {
+        {QStringLiteral("device.media_ticket"),
+         QJsonObject{{"ticket", QStringLiteral("media-ticket")},
+                     {"expiresAt", 1'800'000'000}},
+         {}, {}}
+    });
+    ScriptedIpcServer mediaServer(mediaSocket, {
+        {QStringLiteral("media.status"),
+         QJsonObject{{"sessions", QJsonArray{}}, {"clips", QJsonArray{}}}, {}, {}},
+        {QStringLiteral("media.hls_open"),
+         QJsonObject{{"sessionId", QStringLiteral("session-1")},
+                     {"status", QStringLiteral("STARTING")}},
+         {}, {}},
+        {QStringLiteral("media.hls_segment"),
+         QJsonObject{{"sessionId", QStringLiteral("session-1")},
+                     {"name", QStringLiteral("index.m3u8")}},
+         {}, QByteArrayLiteral("#EXTM3U\n#EXT-X-VERSION:3\n")},
+        {QStringLiteral("media.status"),
+         QJsonObject{{"sessions", QJsonArray{QJsonObject{
+                          {"sessionId", QStringLiteral("session-1")},
+                          {"channelId", QStringLiteral("channel-1")},
+                          {"status", QStringLiteral("RUNNING")}}}},
+                     {"clips", QJsonArray{}}},
+         {}, {}},
+        {QStringLiteral("media.clip_enqueue"),
+         QJsonObject{{"taskId", QStringLiteral("clip-1")},
+                     {"status", QStringLiteral("QUEUED")}},
+         {}, {}},
+        {QStringLiteral("media.clip_status"),
+         QJsonObject{{"taskId", QStringLiteral("clip-1")},
+                     {"evidenceId", QStringLiteral("evidence-1")},
+                     {"status", QStringLiteral("RUNNING")}},
+         {}, {}},
+        {QStringLiteral("media.clip_status"),
+         QJsonObject{{"taskId", QStringLiteral("clip-1")},
+                     {"evidenceId", QStringLiteral("evidence-1")},
+                     {"status", QStringLiteral("READY")},
+                     {"objectKey", QStringLiteral("evidence/evidence-1.mp4")},
+                     {"sizeBytes", 4096},
+                     {"sha256", QStringLiteral("0123456789abcdef")},
+                     {"durationSeconds", 45}},
+         {}, {}}
+    });
+
+    dataServer.start();
+    deviceServer.start();
+    mediaServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+    QVERIFY(deviceServer.waitUntilReady());
+    QVERIFY(mediaServer.waitUntilReady());
+
+    OutboxWorker worker(outboxDir);
+    worker.setTimingsForTest({
+        .pollIntervalMs = 10,
+        .hlsTimeoutMs = 500,
+        .clipTimeoutMs = 1'000,
+        .statusPollMs = 10,
+        .requestTimeoutMs = 2'000,
+    });
+    QSignalSpy eventSpy(&worker, &OutboxWorker::eventRaised);
+    worker.processOnce();
+
+    QCOMPARE(eventSpy.count(), 1);
+    const QJsonObject event = eventSpy.takeFirst().at(0).toJsonObject();
+    QCOMPARE(event.value(QStringLiteral("type")).toString(), QStringLiteral("evidence.changed"));
+    QCOMPARE(event.value(QStringLiteral("payload")).toObject()
+                 .value(QStringLiteral("status")).toString(), QStringLiteral("READY"));
+
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(deviceServer.wait(6000), "scripted device IPC server did not stop");
+    QVERIFY2(mediaServer.wait(6000), "scripted media IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QVERIFY2(deviceServer.failure.isEmpty(), qPrintable(deviceServer.failure));
+    QVERIFY2(mediaServer.failure.isEmpty(), qPrintable(mediaServer.failure));
+
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("outbox.claim"),
+                          QStringLiteral("topology.channel.get"),
+                          QStringLiteral("evidence.update"),
+                          QStringLiteral("outbox.complete")}));
+    QCOMPARE(deviceServer.methods, QStringList({QStringLiteral("device.media_ticket")}));
+    QCOMPARE(mediaServer.methods,
+             QStringList({QStringLiteral("media.status"),
+                          QStringLiteral("media.hls_open"),
+                          QStringLiteral("media.hls_segment"),
+                          QStringLiteral("media.status"),
+                          QStringLiteral("media.clip_enqueue"),
+                          QStringLiteral("media.clip_status"),
+                          QStringLiteral("media.clip_status")}));
+
+    const QJsonObject evidenceUpdate = dataServer.requests.at(2)
+                                           .value(QStringLiteral("params")).toObject();
+    QCOMPARE(evidenceUpdate.value(QStringLiteral("status")).toString(), QStringLiteral("READY"));
+    QCOMPARE(evidenceUpdate.value(QStringLiteral("objectKey")).toString(),
+             QStringLiteral("evidence/evidence-1.mp4"));
+    QCOMPARE(evidenceUpdate.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+    const QJsonObject outboxComplete = dataServer.requests.at(3)
+                                           .value(QStringLiteral("params")).toObject();
+    QCOMPARE(outboxComplete.value(QStringLiteral("status")).toString(), QStringLiteral("SENT"));
 }
 
 void CoreSelftest::cleanupTestCase() {
