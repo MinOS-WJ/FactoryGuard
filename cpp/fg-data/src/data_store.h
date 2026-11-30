@@ -4,6 +4,8 @@
 #include <QString>
 #include <sqlite3.h>
 
+#include "peer_identity.h"
+
 struct ProjectError {
     QString code;
     QString message;
@@ -18,7 +20,8 @@ public:
     ~DataStore();
     bool open(QString* error);
     bool selftest(QString* error);
-    QJsonObject dispatch(const QString& method, const QJsonObject& params, const QJsonObject& meta, ProjectError& error);
+    QJsonObject dispatch(const QString& method, const QJsonObject& params, const QJsonObject& meta,
+                          const PeerIdentity& caller, ProjectError& error);
     QJsonObject doctor() const;
 
 private:
@@ -41,6 +44,7 @@ private:
                const QString& resourceId, const QString& result, const QString& detail = {});
     QJsonObject userContext(const QString& userId, ProjectError& error);
     bool authorize(const QString& userId, const QString& permission, const QString& siteId, ProjectError& error);
+    bool hasPermission(const QString& userId, const QString& permission);
     bool isRoot(const QString& userId);
     bool userInSite(const QString& userId, const QString& siteId);
     QString newId() const;

@@ -6,8 +6,22 @@
 #include <QJsonArray>
 #include <QFile>
 
-QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,const QJsonObject&,ProjectError& e){
+namespace {
+bool supervisorMethodAllowed(const QString& method) {
+    return method == "ping" || method == "version.get" || method == "doctor.get"
+        || method == "system.health";
+}
+}
+
+QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,const QJsonObject&,const PeerIdentity& caller,ProjectError& e){
     try {
+        if (!caller.trusted) { e.code="FORBIDDEN"; e.message="untrusted internal caller"; return {}; }
+        if (caller.module == "factoryguard-supervisor" && !supervisorMethodAllowed(method)) {
+            e.code="FORBIDDEN"; e.message="supervisor is not allowed to call business methods"; return {};
+        }
+        if (caller.module != "fg-core" && caller.module != "factoryguard-supervisor") {
+            e.code="FORBIDDEN"; e.message="internal caller is not allowed to use the data socket"; return {};
+        }
         if(method=="ping") return QJsonObject{{"pong",true},{"timestamp",now()}};
         if(method=="version.get") return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"schemaVersion","1.0"}};
         if(method=="doctor.get") return doctor();
@@ -152,12 +166,38 @@ bool DataStore::selftest(QString* error){
     },outsiderCreateError);
     const QString outsiderId=outsiderCreated.value("user").toObject().value("id").toString();
     if(outsiderCreateError.isError()||outsiderId.isEmpty()){if(error)*error="outsider create failed: "+outsiderCreateError.message;return false;}
+    ProjectError noOpsPermissionError;
+    methodOps("ops.metrics.query",QJsonObject{{"requesterUserId",outsiderId}},noOpsPermissionError);
+    if(noOpsPermissionError.code!="FORBIDDEN"){if(error)*error="ops metrics without permission was accepted";return false;}
     ProjectError outsiderPermissionError;
     methodUsers("user.permission.set",QJsonObject{
         {"requesterUserId","user-root"},{"userId",outsiderId},
         {"permissionKeys",QJsonArray{"ops.server.view","ops.alert.view","ops.alert.ack"}}
     },outsiderPermissionError);
     if(outsiderPermissionError.isError()){if(error)*error="outsider permission grant failed: "+outsiderPermissionError.message;return false;}
+    ProjectError metricIngestError;
+    methodOps("ops.ingest_batch",QJsonObject{
+        {"metricGroup","host"},{"sampledAt","2026-11-30T10:00:00.000Z"},
+        {"payload",QJsonObject{{"hostname","test-host"},{"path","/var/lib/factoryguard/private"},
+                                {"pid",4242},{"cpuPercent",37.5},{"memoryPercent",61.0}}}
+    },metricIngestError);
+    if(metricIngestError.isError()){if(error)*error="ops metric ingest failed: "+metricIngestError.message;return false;}
+    ProjectError unscopedMetricsError;
+    methodOps("ops.metrics.query",QJsonObject{{"requesterUserId",outsiderId}},unscopedMetricsError);
+    if(unscopedMetricsError.code!="FORBIDDEN"){if(error)*error="unscoped ops metrics query was accepted";return false;}
+    ProjectError redactedMetricsError;
+    const QJsonObject redactedMetrics=methodOps("ops.metrics.query",QJsonObject{{"requesterUserId",operatorId}},redactedMetricsError);
+    const QJsonArray redactedSamples=redactedMetrics.value("samples").toArray();
+    if(redactedMetricsError.isError()||redactedSamples.size()!=1){if(error)*error="scoped ops metrics query failed: "+redactedMetricsError.message;return false;}
+    const QJsonObject redactedSample=redactedSamples.first().toObject();
+    if(redactedSample.contains("hostname")||redactedSample.contains("path")||redactedSample.contains("pid")||
+       redactedSample.value("cpuPercent").toDouble()!=37.5){if(error)*error="ops metric field redaction failed";return false;}
+    ProjectError detailedMetricsError;
+    const QJsonObject detailedMetrics=methodOps("ops.metrics.query",QJsonObject{{"requesterUserId","user-root"}},detailedMetricsError);
+    const QJsonArray detailedSamples=detailedMetrics.value("samples").toArray();
+    if(detailedMetricsError.isError()||detailedSamples.size()!=1||
+       detailedSamples.first().toObject().value("hostname").toString()!="test-host"||
+       detailedSamples.first().toObject().value("pid").toInt()!=4242){if(error)*error="root ops metric detail was not preserved";return false;}
     ProjectError outsiderListError;
     methodOps("ops.alerts.list",QJsonObject{{"requesterUserId",outsiderId}},outsiderListError);
     if(outsiderListError.code!="FORBIDDEN"){if(error)*error="unscoped alert list was accepted";return false;}
@@ -182,11 +222,19 @@ bool DataStore::selftest(QString* error){
     ProjectError missingAckError;
     methodOps("ops.alert.ack",QJsonObject{{"requesterUserId","user-root"},{"alertId","alert-missing"}},missingAckError);
     if(missingAckError.code!="NOT_FOUND"){if(error)*error="missing alert acknowledgement was accepted";return false;}
+    ProjectError missingRunRequesterError;
+    methodAgent("agent.run.begin",QJsonObject{{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"}},missingRunRequesterError);
+    if(missingRunRequesterError.code!="UNAUTHORIZED"){if(error)*error="agent run without requester was accepted";return false;}
+    ProjectError outsiderRunError;
+    methodAgent("agent.run.begin",QJsonObject{{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},{"requesterUserId",outsiderId}},outsiderRunError);
+    if(outsiderRunError.code!="FORBIDDEN"){if(error)*error="out-of-scope agent run was accepted";return false;}
     ProjectError runError;
     const QJsonObject run=methodAgent("agent.run.begin",QJsonObject{{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},{"requesterUserId","user-root"}},runError);
     if(runError.isError()||run.value("runId").toString().isEmpty()){if(error)*error="agent run begin failed: "+runError.message;return false;}
-    ProjectError reportError;
-    const QJsonObject createdReport=methodAgent("agent.report_create",QJsonObject{
+    ProjectError nonOwnerFinishError;
+    methodAgent("agent.run.finish",QJsonObject{{"runId",run.value("runId")},{"status","DONE"},{"requesterUserId",operatorId}},nonOwnerFinishError);
+    if(nonOwnerFinishError.code!="FORBIDDEN"){if(error)*error="non-owner agent run finish was accepted";return false;}
+    const QJsonObject reportPayload{
         {"runId",run.value("runId")},{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},
         {"riskLevel","medium"},{"summary","Selftest fixed report"},{"generatedBy","rules"},
         {"findings",QJsonArray{QJsonObject{{"findingId","finding-1"},{"severity","medium"},{"type","OPEN_INCIDENT"},{"title","Open incident"},{"detail","One incident is open."},{"factIds",QJsonArray{"incident:selftest"}}}}},
@@ -194,8 +242,40 @@ bool DataStore::selftest(QString* error){
         {"citations",QJsonArray{QJsonObject{{"factId","incident:selftest"},{"label","INC-SELFTEST"}}}},
         {"coverage",QJsonObject{{"complete",true},{"missingSources",QJsonArray{}},{"notes",QJsonArray{}}}},
         {"dataStartedAt","2026-11-30T09:00:00.000Z"},{"dataEndedAt","2026-11-30T10:00:00.000Z"}
-    },reportError);
+    };
+    ProjectError missingReportRequesterError;
+    methodAgent("agent.report_create",reportPayload,missingReportRequesterError);
+    if(missingReportRequesterError.code!="UNAUTHORIZED"){if(error)*error="agent report without requester was accepted";return false;}
+    QJsonObject wrongOwnerReport=reportPayload;
+    wrongOwnerReport.insert("requesterUserId",outsiderId);
+    ProjectError wrongOwnerReportError;
+    methodAgent("agent.report_create",wrongOwnerReport,wrongOwnerReportError);
+    if(wrongOwnerReportError.code!="FORBIDDEN"){if(error)*error="agent report with mismatched owner was accepted";return false;}
+    QJsonObject wrongSnapshotReport=reportPayload;
+    wrongSnapshotReport.insert("requesterUserId","user-root");
+    wrongSnapshotReport.insert("snapshotId","snapshot-other");
+    ProjectError wrongSnapshotReportError;
+    methodAgent("agent.report_create",wrongSnapshotReport,wrongSnapshotReportError);
+    if(wrongSnapshotReportError.code!="FORBIDDEN"){if(error)*error="agent report with mismatched snapshot was accepted";return false;}
+    ProjectError reportError;
+    QJsonObject reportRequest=reportPayload;
+    reportRequest.insert("requesterUserId","user-root");
+    const QJsonObject createdReport=methodAgent("agent.report_create",reportRequest,reportError);
     if(reportError.isError()||createdReport.value("reportId").toString().isEmpty()){if(error)*error="agent report create failed: "+reportError.message;return false;}
+    ProjectError taskMismatchError;
+    methodAgent("agent.task_upsert",QJsonObject{
+        {"taskId","task-selftest"},{"runId",run.value("runId")},{"siteId","site-demo"},
+        {"requesterUserId",outsiderId},{"ownerServiceId","factoryguard-agent"},
+        {"taskType","LIVE_SITUATION"},{"status","QUEUED"}
+    },taskMismatchError);
+    if(taskMismatchError.code!="FORBIDDEN"){if(error)*error="agent task with mismatched owner was accepted";return false;}
+    ProjectError taskError;
+    methodAgent("agent.task_upsert",QJsonObject{
+        {"taskId","task-selftest"},{"runId",run.value("runId")},{"siteId","site-demo"},
+        {"requesterUserId","user-root"},{"ownerServiceId","factoryguard-agent"},
+        {"taskType","LIVE_SITUATION"},{"status","QUEUED"},{"priority",50}
+    },taskError);
+    if(taskError.isError()){if(error)*error="agent task upsert failed: "+taskError.message;return false;}
     ProjectError missingRequesterError;
     methodAgent("agent.report.get",QJsonObject{{"reportId",createdReport.value("reportId")}},missingRequesterError);
     if(missingRequesterError.code!="UNAUTHORIZED"){if(error)*error="agent report read without requester was accepted";return false;}
@@ -230,7 +310,22 @@ bool DataStore::selftest(QString* error){
     methodAgent("agent.tool_query",QJsonObject{{"tool","incident.list"}},legacyError);
     if(legacyError.code!="BAD_REQUEST"){if(error)*error="legacy agent tool method was not rejected";return false;}
     ProjectError finishError;
-    methodAgent("agent.run.finish",QJsonObject{{"runId",run.value("runId")},{"status","DONE"}},finishError);
+    methodAgent("agent.run.finish",QJsonObject{{"runId",run.value("runId")},{"status","DONE"},{"requesterUserId","user-root"}},finishError);
     if(finishError.isError()){if(error)*error="agent run finish failed: "+finishError.message;return false;}
+    PeerIdentity coreIdentity;coreIdentity.module="fg-core";coreIdentity.trusted=true;
+    PeerIdentity supervisorIdentity;supervisorIdentity.module="factoryguard-supervisor";supervisorIdentity.trusted=true;
+    PeerIdentity untrustedIdentity;untrustedIdentity.module="fg-core";untrustedIdentity.trusted=false;
+    ProjectError untrustedDispatchError;
+    dispatch("ping",{}, {},untrustedIdentity,untrustedDispatchError);
+    if(untrustedDispatchError.code!="FORBIDDEN"){if(error)*error="untrusted IPC caller reached dispatch";return false;}
+    ProjectError supervisorBusinessError;
+    dispatch("agent.report.get",QJsonObject{{"requesterUserId","user-root"}}, {},supervisorIdentity,supervisorBusinessError);
+    if(supervisorBusinessError.code!="FORBIDDEN"){if(error)*error="supervisor called an agent business method";return false;}
+    ProjectError supervisorPingError;
+    const QJsonObject supervisorPing=dispatch("ping",{}, {},supervisorIdentity,supervisorPingError);
+    if(supervisorPingError.isError()||!supervisorPing.value("pong").toBool()){if(error)*error="supervisor lifecycle ping failed";return false;}
+    ProjectError coreDispatchError;
+    dispatch("version.get",{}, {},coreIdentity,coreDispatchError);
+    if(coreDispatchError.isError()){if(error)*error="trusted fg-core dispatch failed";return false;}
     return true;
 }

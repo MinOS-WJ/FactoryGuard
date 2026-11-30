@@ -367,6 +367,14 @@ bool DataStore::userInSite(const QString& userId,const QString& siteId){
     sqlite3_bind_text(s,1,userId.toUtf8().constData(),-1,SQLITE_TRANSIENT); sqlite3_bind_text(s,2,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
     const bool ok=sqlite3_step(s)==SQLITE_ROW; sqlite3_finalize(s); return ok;
 }
+bool DataStore::hasPermission(const QString& userId,const QString& permission){
+    if(isRoot(userId))return true;
+    sqlite3_stmt* s=nullptr;
+    if(!prepare(db_,"SELECT 1 FROM user_permission up JOIN permission p ON p.id=up.permission_id WHERE up.user_id=? AND p.permission_key=?",&s,nullptr))return false;
+    sqlite3_bind_text(s,1,userId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+    sqlite3_bind_text(s,2,permission.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+    const bool has=sqlite3_step(s)==SQLITE_ROW;sqlite3_finalize(s);return has;
+}
 bool DataStore::authorize(const QString& userId,const QString& permission,const QString& siteId,ProjectError& e){
     if(isRoot(userId)) { if(!siteId.isEmpty()&&!userInSite(userId,siteId)){setErr(e,"FORBIDDEN","permission denied");return false;} return true; }
     sqlite3_stmt* s=nullptr;

@@ -1,4 +1,5 @@
 #include "data_store.h"
+#include "peer_identity.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -90,6 +91,19 @@ int main(int argc, char** argv) {
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         while (QLocalSocket* socket = server.nextPendingConnection()) {
+            PeerIdentity identity;
+            QString peerError;
+            if (!readPeerIdentity(static_cast<int>(socket->socketDescriptor()), identity, &peerError)) {
+                ProjectError error;
+                error.code = "FORBIDDEN";
+                error.message = peerError;
+                socket->write(framed(responseJson(QJsonValue(QJsonValue::Null), {}, error)));
+                socket->flush();
+                socket->waitForBytesWritten(1000);
+                socket->disconnectFromServer();
+                socket->deleteLater();
+                continue;
+            }
             auto* buffer = new QByteArray;
             QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer] {
                 buffer->append(socket->readAll());
@@ -115,10 +129,15 @@ int main(int argc, char** argv) {
                     id = request.value("id");
                     const QString method = request.value("method").toString();
                     if (method == "shutdown") {
-                        result = QJsonObject{{"stopping", true}};
-                        stopping = true;
+                        if (identity.module != "factoryguard-supervisor") {
+                            error.code = "FORBIDDEN";
+                            error.message = "shutdown is reserved for the supervisor";
+                        } else {
+                            result = QJsonObject{{"stopping", true}};
+                            stopping = true;
+                        }
                     } else {
-                        result = store.dispatch(method, request.value("params").toObject(), request.value("meta").toObject(), error);
+                        result = store.dispatch(method, request.value("params").toObject(), request.value("meta").toObject(), identity, error);
                     }
                 }
                 socket->write(framed(responseJson(id, result, error)));

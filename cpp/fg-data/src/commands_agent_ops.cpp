@@ -38,6 +38,23 @@ static bool normalizeStringArray(const QJsonValue& value,QJsonArray& output,int 
     }
     return true;
 }
+static QJsonValue redactOpsValue(const QJsonValue& value,bool detail){
+    if(value.isObject()){
+        const QJsonObject object=value.toObject();
+        QJsonObject out;
+        for(auto it=object.begin();it!=object.end();++it){
+            const QString key=it.key().toLower();
+            const bool sensitive=!detail&&(key=="hostname"||key=="host_name"||key=="path"||key=="filepath"||key=="file_path"||key=="command"||key=="commandline"||key=="command_line"||key=="cmdline"||key=="pid"||key=="ppid"||key=="executable"||key=="exe"||key=="username"||key=="user"||key=="address"||key=="deviceurl"||key=="device_url");
+            if(!sensitive)out.insert(it.key(),redactOpsValue(it.value(),detail));
+        }
+        return out;
+    }
+    if(value.isArray()){
+        QJsonArray out;for(const auto& item:value.toArray())out.append(redactOpsValue(item,detail));return out;
+    }
+    return value;
+}
+
 static QJsonArray findingFactIds(sqlite3* db,const QString& reportId,const QString& findingId){
     QJsonArray result;sqlite3_stmt* s=nullptr;
     if(sqlite3_prepare_v2(db,"SELECT fact_id FROM agent_report_v2_finding_fact WHERE report_id=? AND finding_id=? ORDER BY ordinal",-1,&s,nullptr)!=SQLITE_OK)return result;
@@ -76,7 +93,9 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         const QString site=p.value("siteId").toString(),snapshotId=p.value("snapshotId").toString();
         const QString reportType=p.value("reportType").toString("situation"),requester=p.value("requesterUserId").toString();
         if(!agentId(site)||!agentId(snapshotId,128)||reportType!="situation"){oerr(e,"BAD_REQUEST","siteId, snapshotId and fixed reportType are required");return {};}
-        if(!requester.isEmpty()&&!agentId(requester)){oerr(e,"BAD_REQUEST","invalid requesterUserId");return {};}
+        if(requester.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+        if(!agentId(requester)){oerr(e,"BAD_REQUEST","invalid requesterUserId");return {};}
+        if(!authorize(requester,"agent.view",site,e))return {};
         const QString id=newId(),ts=now();sqlite3_stmt* s=nullptr;
         if(!prepare(agentDb_,"INSERT INTO agent_run(id,schedule_id,trigger_type,status,site_id,snapshot_id,report_type,requester_user_id,started_at) VALUES(?,?,?,'RUNNING',?,?,?,?,?)",&s,nullptr)){oerr(e,"INTERNAL","agent run insert failed");return {};}
         sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("scheduleId").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("triggerType").toString("SCHEDULED").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,snapshotId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
@@ -86,9 +105,16 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
     }
     if(method=="agent.run.finish"){
         const QString runId=p.value("runId").toString(),status=p.value("status").toString("DONE"),error=p.value("error").toString();
-        if(!agentId(runId)||!QSet<QString>{"DONE","DEGRADED","FAILED"}.contains(status)||!textField(error,256,false)){oerr(e,"BAD_REQUEST","invalid run finish payload");return {};}
-        sqlite3_stmt* s=nullptr;if(!prepare(agentDb_,"UPDATE agent_run SET status=?,finished_at=?,error=? WHERE id=?",&s,nullptr)){oerr(e,"INTERNAL","agent run finish failed");return {};}
-        sqlite3_bind_text(s,1,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,error.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const QString requester=p.value("requesterUserId").toString();
+        if(requester.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+        if(!agentId(runId)||!agentId(requester)||!QSet<QString>{"DONE","DEGRADED","FAILED"}.contains(status)||!textField(error,256,false)){oerr(e,"BAD_REQUEST","invalid run finish payload");return {};}
+        sqlite3_stmt* owner=nullptr;
+        if(!prepare(agentDb_,"SELECT requester_user_id FROM agent_run WHERE id=?",&owner,nullptr)){oerr(e,"INTERNAL","agent run owner query failed");return {};}
+        sqlite3_bind_text(owner,1,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool owned=sqlite3_step(owner)==SQLITE_ROW&&text(owner,0)==requester;sqlite3_finalize(owner);
+        if(!owned){oerr(e,"FORBIDDEN","only the run requester may finish the run");return {};}
+        sqlite3_stmt* s=nullptr;if(!prepare(agentDb_,"UPDATE agent_run SET status=?,finished_at=?,error=? WHERE id=? AND requester_user_id=?",&s,nullptr)){oerr(e,"INTERNAL","agent run finish failed");return {};}
+        sqlite3_bind_text(s,1,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,error.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
         const bool updated=sqlite3_step(s)==SQLITE_DONE;sqlite3_finalize(s);
         if(!updated||sqlite3_changes(agentDb_)!=1){oerr(e,"NOT_FOUND","agent run not found");return {};}
         return QJsonObject{{"runId",runId},{"finished",true},{"status",status}};
@@ -104,7 +130,10 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
     }
     if(method=="agent.report_create"){
         const QString runId=p.value("runId").toString(),site=p.value("siteId").toString(),snapshotId=p.value("snapshotId").toString();
+        const QString requester=p.value("requesterUserId").toString();
         const QString reportType=p.value("reportType").toString(),risk=p.value("riskLevel").toString(),summary=p.value("summary").toString(),generatedBy=p.value("generatedBy").toString();
+        if(requester.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+        if(!agentId(requester)||!authorize(requester,"agent.view",site,e))return {};
         if(!agentId(runId)||!agentId(site)||!agentId(snapshotId)||reportType!="situation"||!QSet<QString>{"low","medium","high","critical"}.contains(risk)||!QSet<QString>{"llm","rules"}.contains(generatedBy)||!textField(summary,1000)){
             oerr(e,"BAD_REQUEST","invalid fixed report fields");return {};
         }
@@ -156,7 +185,7 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         sqlite3_bind_text(runScope,1,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
         if(sqlite3_step(runScope)!=SQLITE_ROW){sqlite3_finalize(runScope);oerr(e,"NOT_FOUND","agent run not found");return {};}
         const QString runSite=text(runScope,0),runSnapshot=text(runScope,1),runType=text(runScope,2),runStarted=text(runScope,3),runRequester=text(runScope,4);sqlite3_finalize(runScope);
-        if(runSite!=site||runSnapshot!=snapshotId||runType!=reportType){oerr(e,"FORBIDDEN","report does not match agent run scope");return {};}
+        if(runRequester!=requester||runSite!=site||runSnapshot!=snapshotId||runType!=reportType){oerr(e,"FORBIDDEN","report does not match agent run owner or scope");return {};}
         const QString dataStartedAt=p.value("dataStartedAt").toString(runStarted),dataEndedAt=p.value("dataEndedAt").toString(now());
         if(!textField(dataStartedAt,64)||!textField(dataEndedAt,64)){oerr(e,"BAD_REQUEST","invalid report data window");return {};}
         const QString reportId=newId(),publishedAt=now();
@@ -212,11 +241,15 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){const QString rowSite=text(s,2);if(!userInSite(uid,rowSite))continue;const QString reportId=text(s,0),findingId=text(s,1);out.append(QJsonObject{{"id",findingId},{"findingId",findingId},{"reportId",reportId},{"siteId",rowSite},{"severity",text(s,3)},{"type",text(s,4)},{"status",text(s,5)},{"title",text(s,6)},{"detail",text(s,7)},{"factIds",findingFactIds(agentDb_,reportId,findingId)},{"createdAt",text(s,8)},{"publishedAt",text(s,9)}});}sqlite3_finalize(s);return QJsonObject{{"findings",out}};
     }
     if(method=="agent.task_upsert"){
-        const QSet<QString> allowed={"taskId","runId","ownerServiceId","taskType","status","pinned","priority","idempotencyKey","siteId"};
+        const QSet<QString> allowed={"taskId","runId","requesterUserId","ownerServiceId","taskType","status","pinned","priority","idempotencyKey","siteId"};
         for(auto it=p.begin();it!=p.end();++it)if(!allowed.contains(it.key())){oerr(e,"BAD_REQUEST","unknown agent task field: "+it.key());return {};}
         const QString status=p.value("status").toString("QUEUED"),owner=p.value("ownerServiceId").toString();const int priority=p.value("priority").toInt();
+        const QString requester=p.value("requesterUserId").toString();
+        if(requester.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
         if(owner!="factoryguard-agent"){oerr(e,"FORBIDDEN","agent tasks are private to the agent service");return {};}
-        const QString runCheck=p.value("runId").toString(),siteCheck=p.value("siteId").toString();if(runCheck.isEmpty()||siteCheck.isEmpty()){oerr(e,"BAD_REQUEST","runId and siteId are required");return {};}sqlite3_stmt* rs=nullptr;if(!prepare(agentDb_,"SELECT site_id FROM agent_run WHERE id=?",&rs,nullptr)){oerr(e,"INTERNAL","agent run query failed");return {};}sqlite3_bind_text(rs,1,runCheck.toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(rs)!=SQLITE_ROW||text(rs,0)!=siteCheck){sqlite3_finalize(rs);oerr(e,"FORBIDDEN","agent task site does not match run scope");return {};}sqlite3_finalize(rs);
+        const QString runCheck=p.value("runId").toString(),siteCheck=p.value("siteId").toString();if(runCheck.isEmpty()||siteCheck.isEmpty()){oerr(e,"BAD_REQUEST","runId and siteId are required");return {};}
+        if(!authorize(requester,"agent.view",siteCheck,e))return {};
+        sqlite3_stmt* rs=nullptr;if(!prepare(agentDb_,"SELECT site_id,requester_user_id FROM agent_run WHERE id=?",&rs,nullptr)){oerr(e,"INTERNAL","agent run query failed");return {};}sqlite3_bind_text(rs,1,runCheck.toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(rs)!=SQLITE_ROW||text(rs,0)!=siteCheck||text(rs,1)!=requester){sqlite3_finalize(rs);oerr(e,"FORBIDDEN","agent task does not match run owner or scope");return {};}sqlite3_finalize(rs);
         if(!QSet<QString>{"QUEUED","RUNNING","DONE","FAILED","CANCELLED"}.contains(status)||priority<0||priority>100){oerr(e,"BAD_REQUEST","invalid agent task state or priority");return {};}
         const QString id=p.value("taskId").toString(newId()),run=p.value("runId").toString(),site=p.value("siteId").toString(),ikey=p.value("idempotencyKey").toString(id);
         sqlite3_stmt* s=nullptr;if(!prepare(agentDb_,"INSERT OR REPLACE INTO agent_task(id,agent_run_id,owner_service_id,task_type,status,pinned,priority,idempotency_key,site_id,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",&s,nullptr)){oerr(e,"INTERNAL","agent task upsert failed");return {};}
@@ -232,7 +265,19 @@ QJsonObject DataStore::methodOps(const QString& method,const QJsonObject& p,Proj
         sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("metricGroup").toString("host").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,payload.constData(),payload.size(),SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);return QJsonObject{{"recorded",true}};
     }
     if(method=="ops.metrics.query"){
-        sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT sampled_at,metric_group,payload FROM ops_metric_sample ORDER BY sampled_at DESC LIMIT ?",&s,nullptr)){oerr(e,"INTERNAL","ops metrics query failed");return {};}sqlite3_bind_int(s,1,std::clamp(p.value("limit").toInt(300),1,1000));QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){QJsonObject item=QJsonDocument::fromJson(text(s,2).toUtf8()).object();item["sampledAt"]=text(s,0);item["metricGroup"]=text(s,1);out.append(item);}sqlite3_finalize(s);return QJsonObject{{"samples",out}};
+        const QString uid=p.value("requesterUserId").toString();
+        if(uid.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+        if(!authorize(uid,"ops.server.view","",e))return {};
+        const QString siteId=p.value("siteId").toString();
+        if(!isRoot(uid)){
+            sqlite3_stmt* scope=nullptr;
+            if(!prepare(db_,"SELECT 1 FROM user_site_scope WHERE user_id=? LIMIT 1",&scope,nullptr)){oerr(e,"INTERNAL","ops scope query failed");return {};}
+            sqlite3_bind_text(scope,1,uid.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            const bool hasScope=sqlite3_step(scope)==SQLITE_ROW;sqlite3_finalize(scope);
+            if(!hasScope||(!siteId.isEmpty()&&!userInSite(uid,siteId))){oerr(e,"FORBIDDEN","permission denied");return {};}
+        }
+        const bool detail=hasPermission(uid,"ops.server.detail");
+        sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT sampled_at,metric_group,payload FROM ops_metric_sample ORDER BY sampled_at DESC LIMIT ?",&s,nullptr)){oerr(e,"INTERNAL","ops metrics query failed");return {};}sqlite3_bind_int(s,1,std::clamp(p.value("limit").toInt(300),1,1000));QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){QJsonObject item=QJsonDocument::fromJson(text(s,2).toUtf8()).object();item=redactOpsValue(item,detail).toObject();item["sampledAt"]=text(s,0);item["metricGroup"]=text(s,1);out.append(item);}sqlite3_finalize(s);return QJsonObject{{"samples",out}};
     }
     if(method=="ops.alerts.list"){
         const QString uid=p.value("requesterUserId").toString();
