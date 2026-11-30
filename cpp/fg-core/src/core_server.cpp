@@ -34,6 +34,8 @@ constexpr qsizetype kMaxLoginFailures = 5;
 constexpr qsizetype kMaxJsonBody = 1024 * 1024;
 constexpr qint64 kHlsSessionLifetimeSeconds = 15 * 60;
 constexpr qint64 kEventTimestampToleranceSeconds = 5 * 60;
+constexpr qsizetype kMaxWebSocketClients = 128;
+constexpr qint64 kMaxWebSocketBacklogBytes = 1024 * 1024;
 
 struct ByteRange {
     bool requested = false;
@@ -344,11 +346,46 @@ void CoreServer::registerM1TestFixtures() {
 }
 
 void CoreServer::acceptWebSockets() {
-    server_.addWebSocketUpgradeVerifier(this, [](const QHttpServerRequest& request) {
-        if (request.url().path() == QStringLiteral("/ws/events")) {
+    server_.addWebSocketUpgradeVerifier(this, [this](const QHttpServerRequest& request) {
+        if (request.url().path() != QStringLiteral("/ws/events")) {
+            return QHttpServerWebSocketUpgradeResponse::passToNext();
+        }
+        if (webSocketClients_.size() + pendingWebSocketAdmissions_.size()
+            >= kMaxWebSocketClients) {
+            return QHttpServerWebSocketUpgradeResponse::deny(
+                503, QByteArrayLiteral("too many WebSocket connections"));
+        }
+        if (m1TestFixtures_) {
+            pendingWebSocketAdmissions_.enqueue(WebSocketAdmission{});
             return QHttpServerWebSocketUpgradeResponse::accept();
         }
-        return QHttpServerWebSocketUpgradeResponse::passToNext();
+
+        const QByteArray origin = request.headers().value("Origin").toByteArray();
+        const QByteArray host = request.headers().value(QHttpHeaders::WellKnownHeader::Host)
+                                    .toByteArray();
+        const QUrl originUrl(QString::fromLatin1(origin));
+        if (origin.isEmpty() || host.isEmpty() || !originUrl.isValid()
+            || originUrl.host().isEmpty()
+            || QString::compare(originUrl.authority(), QString::fromLatin1(host),
+                                Qt::CaseInsensitive) != 0) {
+            return QHttpServerWebSocketUpgradeResponse::deny(403, QByteArrayLiteral("invalid origin"));
+        }
+
+        const QByteArray token = cookieValue(request, "fg_session");
+        if (token.isEmpty()) {
+            return QHttpServerWebSocketUpgradeResponse::deny(401, QByteArrayLiteral("login required"));
+        }
+        try {
+            const QJsonObject context = callData(
+                QStringLiteral("auth.validate"),
+                QJsonObject{{"token", QString::fromLatin1(token)}}).result;
+            pendingWebSocketAdmissions_.enqueue(WebSocketAdmission{token, context});
+            return QHttpServerWebSocketUpgradeResponse::accept();
+        } catch (const IpcClientError& error) {
+            const int status = error.code == QStringLiteral("UNAVAILABLE") ? 503 : 401;
+            return QHttpServerWebSocketUpgradeResponse::deny(status,
+                                                              error.message.toUtf8());
+        }
     });
 
     connect(&server_, &QAbstractHttpServer::newWebSocketConnection, this, [this] {
@@ -356,9 +393,13 @@ void CoreServer::acceptWebSockets() {
             std::unique_ptr<QWebSocket> pending = server_.nextPendingWebSocketConnection();
             QWebSocket* socket = pending.release();
             socket->setParent(this);
+            const WebSocketAdmission admission = pendingWebSocketAdmissions_.isEmpty()
+                ? WebSocketAdmission{} : pendingWebSocketAdmissions_.dequeue();
             webSocketClients_.insert(socket);
+            webSocketAdmissions_.insert(socket, admission);
             connect(socket, &QWebSocket::disconnected, socket, [this, socket] {
                 webSocketClients_.remove(socket);
+                webSocketAdmissions_.remove(socket);
                 socket->deleteLater();
             });
             connect(socket, &QWebSocket::textMessageReceived, socket, [socket](const QString& message) {
@@ -380,7 +421,8 @@ void CoreServer::acceptWebSockets() {
                 {"type", "hello"},
                 {"module", QString::fromLatin1(kModuleName)},
                 {"sessionId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                {"authzVersion", 0},
+                {"user", admission.context.value(QStringLiteral("user"))},
+                {"authzVersion", admission.context.value(QStringLiteral("authzVersion")).toInt()},
                 {"serverTime", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}
             }).toJson(QJsonDocument::Compact)));
         }
@@ -526,6 +568,16 @@ QHttpServerResponse CoreServer::logout(const QHttpServerRequest& request) {
         requireCsrf(request);
         const QJsonObject result = callData(QStringLiteral("auth.logout"),
                                             QJsonObject{{"token", QString::fromLatin1(sessionToken)}}).result;
+        for (auto it = webSocketAdmissions_.begin(); it != webSocketAdmissions_.end();) {
+            QWebSocket* socket = it.key();
+            if (it->sessionToken == sessionToken) {
+                if (socket) socket->close(QWebSocketProtocol::CloseCodeNormal,
+                                          QStringLiteral("session ended"));
+                it = webSocketAdmissions_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         QHttpServerResponse response = jsonResponse(result);
         QHttpHeaders headers = response.headers();
         const QString attributes = cookieAttributes(cookieSecure_);
@@ -665,8 +717,20 @@ QString CoreServer::authenticateEventRequest(const QHttpServerRequest& request) 
 
 void CoreServer::broadcastEvent(const QJsonObject& event) {
     const QByteArray payload = QJsonDocument(event).toJson(QJsonDocument::Compact);
-    for (QWebSocket* socket : std::as_const(webSocketClients_)) {
-        if (socket && socket->isValid()) socket->sendTextMessage(QString::fromUtf8(payload));
+    for (auto it = webSocketAdmissions_.begin(); it != webSocketAdmissions_.end();) {
+        QWebSocket* socket = it.key();
+        if (!socket || !socket->isValid()) {
+            ++it;
+            continue;
+        }
+        if (socket->bytesToWrite() > kMaxWebSocketBacklogBytes) {
+            socket->close(QWebSocketProtocol::CloseCodeGoingAway,
+                          QStringLiteral("client is too slow"));
+            it = webSocketAdmissions_.erase(it);
+            continue;
+        }
+        socket->sendTextMessage(QString::fromUtf8(payload));
+        ++it;
     }
 }
 

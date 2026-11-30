@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QObject>
+#include <QQueue>
 #include <QSet>
 #include <QString>
 #include <QTcpServer>
@@ -102,9 +103,15 @@ private:
         QString mediaSessionId;
         QDateTime expiresAt;
     };
+    struct WebSocketAdmission {
+        QByteArray sessionToken;
+        QJsonObject context;
+    };
     QHash<QString, HlsProxySession> hlsSessions_;
     QHash<QString, QVector<qint64>> loginFailures_;
     QSet<QWebSocket*> webSocketClients_;
+    QHash<QWebSocket*, WebSocketAdmission> webSocketAdmissions_;
+    QQueue<WebSocketAdmission> pendingWebSocketAdmissions_;
     QString simulatorToken_;
     bool cookieSecure_ = false;
     bool m1TestFixtures_ = false;

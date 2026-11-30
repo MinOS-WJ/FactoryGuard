@@ -292,6 +292,7 @@ private slots:
     void rangeAndHead();
     void chunkedStreamingDoesNotBlockOtherClients();
     void websocketHelloAndPing();
+    void websocketRequiresSession();
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
     void readOnlyBusinessRoutes();
@@ -496,6 +497,21 @@ void CoreSelftest::websocketHelloAndPing() {
     QCOMPARE(pong.value(QStringLiteral("type")).toString(), QStringLiteral("pong"));
     QVERIFY(!pong.value(QStringLiteral("serverTime")).toString().isEmpty());
     socket.close();
+}
+
+void CoreSelftest::websocketRequiresSession() {
+    CoreServer server;
+    server.setStaticRoot(tempDir_.path());
+    QString error;
+    QVERIFY2(server.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+
+    QWebSocket socket;
+    QSignalSpy connected(&socket, &QWebSocket::connected);
+    QSignalSpy disconnected(&socket, &QWebSocket::disconnected);
+    QSignalSpy errorOccurred(&socket, &QWebSocket::errorOccurred);
+    socket.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(server.port())));
+    QVERIFY(disconnected.wait(4000) || errorOccurred.count() > 0);
+    QCOMPARE(connected.count(), 0);
 }
 
 void CoreSelftest::ipcClientRoundTrip() {
