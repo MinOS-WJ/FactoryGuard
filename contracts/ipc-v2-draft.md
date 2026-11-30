@@ -181,6 +181,116 @@ supervisor socket 只允许本机管理客户端连接。允许方法：
 
 禁止以 `pkill -f`、按进程名模糊匹配或未确认 PID 的方式作为产品停机手段。启动必须使用独立进程组；重启不得遗留旧 socket、监听端口或子进程。
 
+### 6.1 正式 manifest
+
+正式运行时只由 `factoryguard-supervisor --manifest <path> --autostart` 启动。manifest 是非敏感 JSON，不允许包含密码、令牌、设备凭据、真实媒体路径或任意 shell 片段。
+
+```json
+{
+  "schemaVersion": "2.0",
+  "modules": [
+    {
+      "name": "fg-data",
+      "executable": "/opt/factoryguard/bin/fg-data",
+      "arguments": [],
+      "workingDirectory": "/opt/factoryguard",
+      "environment": {"FG_RUN_DIR": "/run/factoryguard"},
+      "protocol": "v1",
+      "dependsOn": [],
+      "autoStart": true,
+      "startupTimeoutMs": 10000,
+      "doctorTimeoutMs": 3000,
+      "shutdownTimeoutMs": 3000,
+      "termTimeoutMs": 3000
+    }
+  ]
+}
+```
+
+字段约束：
+
+| 字段 | 约束 |
+| --- | --- |
+| `name` | 唯一；匹配 `^[a-z][a-z0-9-]{1,31}$`；不得冒用 supervisor 名称 |
+| `executable` | 绝对路径且当前用户可执行；禁止 shell 字符串和命令行拼接 |
+| `arguments` | 字符串数组，按原样传给 `QProcess`，不经过 shell |
+| `workingDirectory` | 可省略；存在时必须是绝对目录 |
+| `environment` | 可省略；只允许字符串键值，不继承 manifest 外的隐式秘密 |
+| `protocol` | 只能是 `v1` 或 `v2`；决定 `doctor.get` 与 `shutdown` 的帧格式 |
+| `dependsOn` | 必须引用 manifest 中已存在模块，且依赖图无环 |
+| `autoStart` | 默认 `true`；固定核心模块不得关闭 |
+| `startupTimeoutMs` | 进程启动和首次 doctor 门禁的总期限，范围 `200..30000` |
+| `doctorTimeoutMs` | 单次 `doctor.get` 的期限，范围 `200..10000` |
+| `shutdownTimeoutMs` | UDS shutdown 后等待正常退出的期限，范围 `200..30000` |
+| `termTimeoutMs` | `SIGTERM` 后等待退出的期限，范围 `200..30000` |
+
+固定模块集合为 `fg-data`、`fg-ops`、`fg-device`、`fg-media`、`fg-egress`、`fg-core`。正式 manifest 必须完整包含六个子进程；测试 manifest 可以附加 fixture，但 fixture 不得使用核心保留名称。
+
+### 6.2 启动顺序与 READY 门禁
+
+启动顺序固定为：
+
+```text
+fg-data -> fg-ops -> fg-device -> fg-media -> fg-egress -> fg-core
+```
+
+每一模块启动后，supervisor 必须等待其模块 UDS 出现并在期限内调用 `doctor.get`。只有以下条件全部满足，模块状态才可从 `STARTING` 变为 `RUNNING`：
+
+1. 进程仍由该 `QProcess` 持有且 PID 未变化。
+2. `doctor.get` 的 `pid` 与进程 PID 一致。
+3. `doctor.get` 的 `status` 为 `READY`。
+4. 所有 `dependsOn` 模块已经处于 `RUNNING`。
+
+`STARTING`、`DEGRADED`、`FAILED`、超时、PID 不一致或 doctor 不可达都表示启动失败。`fg-core` 只有在其余五个业务模块 READY 后才允许启动；在纯 C++ 产品主链中，不得由 Python 或测试工具提前开放浏览器入口。
+
+模块的 `protocol` 决定帧格式：
+
+- `v1`：4 字节小端 payload 长度 + UTF-8 JSON。
+- `v2`：本文第 3 节的 8 字节头 + UTF-8 JSON。
+
+混合协议是当前迁移事实，不表示统一 v2 已完成。supervisor 必须分别编码和解析，不能把 v2 帧写给 v1 模块。
+
+### 6.3 停止顺序与协议兼容
+
+停止顺序固定为启动顺序的逆序：
+
+```text
+fg-core -> fg-egress -> fg-media -> fg-device -> fg-ops -> fg-data
+```
+
+`shutdownAll()` 必须按上述顺序停止，不得依赖 `QMap` 字母序。普通停止流程为：
+
+1. 按该模块 manifest 的 `protocol` 发送 `shutdown` 请求。
+2. 在 `shutdownTimeoutMs` 内等待进程正常退出。
+3. 向进程组发送 `SIGTERM`，在 `termTimeoutMs` 内等待。
+4. 向进程组发送 `SIGKILL`，等待并确认 PID 消失。
+5. 清理 PID 文件和 supervisor 管理的模块 socket。
+
+UDS shutdown 失败不得跳过剩下来的信号与 PID 复核步骤，但必须以错误日志记录；最终结果仍以“进程组已退出、PID 不再存在、资源已清理”为准。
+
+### 6.4 失败回滚
+
+`startAll()` 任一步失败时必须：
+
+1. 停止继续启动后续模块，尤其不得在依赖未就绪时启动 `fg-core`。
+2. 按已成功启动模块的逆序执行停止流程。
+3. 清理已创建的子进程组、PID 文件、socket 和 supervisor 监听 socket。
+4. 返回非零状态和明确失败模块；不得把整体状态报告为 `READY`。
+
+单模块重启必须只重启该模块及其依赖方允许的受影响范围；首版由 `fg-core` 调用 supervisor 进行单模块重启时，必须先确认目标模块存在、名称在允许列表内，并在重启后重新执行 READY 门禁。浏览器不能指定可执行文件、参数、PID 或信号。
+
+### 6.5 生命周期验收
+
+supervisor CTest 至少覆盖：
+
+- 固定启动与停止顺序。
+- 依赖未 READY 时 `fg-core` 不启动。
+- v1 与 v2 的 `doctor.get`/`shutdown` 帧编码。
+- READY 超时、doctor 状态非 READY、PID 不一致和启动失败逆序回收。
+- UDS shutdown 正常退出、UDS 失败后 SIGTERM、SIGTERM 失败后 SIGKILL。
+- 进程 PID/PGID、PID 文件、模块 socket、supervisor socket 和临时文件清理。
+- 重复启动/停止/重启不遗留同名 socket 或旧进程组。
+
 ## 7. 业务方法族
 
 ### 7.1 `fg-data`
