@@ -17,9 +17,24 @@ namespace {
 
 constexpr qint64 kMaxControlFrame = 1024 * 1024;
 constexpr qint64 kMaxBinaryFrame = 512LL * 1024 * 1024;
+constexpr quint8 kJsonFrame = 0x01;
+constexpr quint8 kBinaryChunkFrame = 0x02;
+constexpr quint8 kBinaryEndFrame = 0x03;
+constexpr quint8 kCancelFrame = 0x04;
+constexpr qsizetype kTransferIdSize = 16;
+
+struct TypedFrame {
+    quint8 type = 0;
+    QByteArray payload;
+};
 
 IpcClientError unavailable(const QString& message) {
     return IpcClientError(QStringLiteral("UNAVAILABLE"), message, true);
+}
+
+IpcClientError protocolError(const QString& module, const QString& message) {
+    return IpcClientError(QStringLiteral("INTERNAL"),
+                          QStringLiteral("%1 %2").arg(module, message), false);
 }
 
 QByteArray readExact(QLocalSocket& socket, qsizetype size, QDeadlineTimer& deadline,
@@ -60,37 +75,107 @@ void writeExact(QLocalSocket& socket, const QByteArray& data, QDeadlineTimer& de
     }
 }
 
-QByteArray readFrame(QLocalSocket& socket, qint64 maxSize, QDeadlineTimer& deadline,
-                     const QString& module) {
-    const QByteArray header = readExact(socket, 4, deadline, module);
-    const quint32 size = static_cast<quint8>(header[0])
-        | (static_cast<quint32>(static_cast<quint8>(header[1])) << 8)
-        | (static_cast<quint32>(static_cast<quint8>(header[2])) << 16)
-        | (static_cast<quint32>(static_cast<quint8>(header[3])) << 24);
-    if (size == 0 || static_cast<qint64>(size) > maxSize
-        || size > static_cast<quint32>(std::numeric_limits<qint32>::max())) {
-        throw IpcClientError(QStringLiteral("INTERNAL"),
-                             QStringLiteral("invalid %1 IPC frame size %2").arg(module).arg(size),
-                             false);
+quint32 littleEndianLength(const QByteArray& header, qsizetype offset) {
+    return static_cast<quint32>(static_cast<quint8>(header[offset]))
+        | (static_cast<quint32>(static_cast<quint8>(header[offset + 1])) << 8)
+        | (static_cast<quint32>(static_cast<quint8>(header[offset + 2])) << 16)
+        | (static_cast<quint32>(static_cast<quint8>(header[offset + 3])) << 24);
+}
+
+TypedFrame readFrame(QLocalSocket& socket, qint64 maxSize, QDeadlineTimer& deadline,
+                     const QString& module, IpcFrameProtocol protocol) {
+    const qsizetype headerSize = protocol == IpcFrameProtocol::V2Typed ? 8 : 4;
+    const QByteArray header = readExact(socket, headerSize, deadline, module);
+    TypedFrame frame;
+    qsizetype lengthOffset = 0;
+    if (protocol == IpcFrameProtocol::V2Typed) {
+        frame.type = static_cast<quint8>(header[0]);
+        const quint8 flags = static_cast<quint8>(header[1]);
+        const quint16 reserved = static_cast<quint8>(header[2])
+            | (static_cast<quint16>(static_cast<quint8>(header[3])) << 8);
+        if (flags != 0 || reserved != 0) {
+            throw protocolError(module, QStringLiteral("returned an invalid IPC v2 frame header"));
+        }
+        lengthOffset = 4;
+    } else {
+        frame.type = kJsonFrame;
     }
-    return readExact(socket, static_cast<qsizetype>(size), deadline, module);
+    const quint32 size = littleEndianLength(header, lengthOffset);
+    if (size > maxSize || size > static_cast<quint32>(std::numeric_limits<qint32>::max())) {
+        throw protocolError(module, QStringLiteral("returned an invalid IPC frame size"));
+    }
+    frame.payload = size == 0 ? QByteArray{} : readExact(socket, size, deadline, module);
+    return frame;
 }
 
 void writeFrame(QLocalSocket& socket, const QByteArray& payload, QDeadlineTimer& deadline,
-                const QString& module) {
+                const QString& module, IpcFrameProtocol protocol, quint8 frameType = kJsonFrame) {
     if (payload.isEmpty() || payload.size() > kMaxControlFrame) {
         throw IpcClientError(QStringLiteral("BAD_REQUEST"),
                              QStringLiteral("IPC control frame exceeds 1 MiB"), false);
     }
     const quint32 size = static_cast<quint32>(payload.size());
     QByteArray frame;
-    frame.reserve(payload.size() + 4);
+    frame.reserve(payload.size() + (protocol == IpcFrameProtocol::V2Typed ? 8 : 4));
+    if (protocol == IpcFrameProtocol::V2Typed) {
+        frame.append(static_cast<char>(frameType));
+        frame.append('\0');
+        frame.append('\0');
+        frame.append('\0');
+    }
     frame.append(static_cast<char>(size & 0xff));
     frame.append(static_cast<char>((size >> 8) & 0xff));
     frame.append(static_cast<char>((size >> 16) & 0xff));
     frame.append(static_cast<char>((size >> 24) & 0xff));
     frame.append(payload);
     writeExact(socket, frame, deadline, module);
+}
+
+QByteArray transferBytes(const QString& transferId, const QString& module) {
+    const QUuid uuid = QUuid::fromString(transferId);
+    if (uuid.isNull()) throw protocolError(module, QStringLiteral("returned an invalid transfer id"));
+    const QByteArray bytes = uuid.toRfc4122();
+    if (bytes.size() != kTransferIdSize) {
+        throw protocolError(module, QStringLiteral("returned an invalid transfer id"));
+    }
+    return bytes;
+}
+
+QByteArray readBinaryTransfer(QLocalSocket& socket, qint64 binaryLength, QDeadlineTimer& deadline,
+                              const QString& module, const QString& transferId) {
+    const QByteArray expectedTransfer = transferBytes(transferId, module);
+    QByteArray binary;
+    binary.reserve(binaryLength);
+    while (true) {
+        const TypedFrame frame = readFrame(socket, kMaxBinaryFrame, deadline, module,
+                                           IpcFrameProtocol::V2Typed);
+        if (frame.type == kBinaryChunkFrame) {
+            if (frame.payload.size() < kTransferIdSize
+                || frame.payload.left(kTransferIdSize) != expectedTransfer) {
+                throw protocolError(module, QStringLiteral("returned a mismatched binary chunk transfer id"));
+            }
+            const QByteArray chunk = frame.payload.mid(kTransferIdSize);
+            if (chunk.isEmpty() || binary.size() + chunk.size() > binaryLength) {
+                throw protocolError(module, QStringLiteral("returned an invalid binary chunk"));
+            }
+            binary.append(chunk);
+            continue;
+        }
+        if (frame.type == kBinaryEndFrame) {
+            if (frame.payload != expectedTransfer) {
+                throw protocolError(module, QStringLiteral("returned a mismatched binary end transfer id"));
+            }
+            if (binary.size() != binaryLength) {
+                throw protocolError(module, QStringLiteral("binary transfer length mismatch"));
+            }
+            return binary;
+        }
+        if (frame.type == kCancelFrame) {
+            throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                                 QStringLiteral("%1 cancelled the binary transfer").arg(module), true);
+        }
+        throw protocolError(module, QStringLiteral("returned an invalid binary frame type"));
+    }
 }
 
 } // namespace
@@ -102,25 +187,35 @@ IpcClientError::IpcClientError(QString errorCode, QString errorMessage, bool can
       retryable(canRetry),
       details(std::move(errorDetails)) {}
 
-IpcClient::IpcClient(QString module, QString socketPath, int timeoutMs)
+IpcClient::IpcClient(QString module, QString socketPath, int timeoutMs,
+                     IpcFrameProtocol protocol)
     : module_(std::move(module)),
       socketPath_(socketPath.isEmpty() ? defaultSocketPath(module_) : std::move(socketPath)),
-      timeoutMs_(timeoutMs) {}
+      timeoutMs_(timeoutMs),
+      protocol_(protocol) {}
 
 IpcReply IpcClient::call(const QString& method, const QJsonObject& params,
                          const QJsonObject& meta) const {
-    QLocalSocket socket;
     QDeadlineTimer deadline(timeoutMs_);
+    QLocalSocket socket;
     socket.connectToServer(socketPath_);
-    const qint64 connectRemaining = deadline.remainingTime();
-    if (connectRemaining <= 0
-        || !socket.waitForConnected(static_cast<int>(connectRemaining))) {
-        throw unavailable(QStringLiteral("cannot connect to %1 socket %2")
+    const qint64 remaining = deadline.remainingTime();
+    if (remaining <= 0 || !socket.waitForConnected(static_cast<int>(remaining))) {
+        throw unavailable(QStringLiteral("cannot connect to %1 socket at %2")
                               .arg(module_, socketPath_));
     }
 
-    QJsonObject requestMeta{{"trace_id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                            {"schema_version", QStringLiteral("1.0")}};
+    const QString traceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QJsonObject requestMeta;
+    if (protocol_ == IpcFrameProtocol::V2Typed) {
+        requestMeta = QJsonObject{{"schemaVersion", QStringLiteral("2.0")},
+                                  {"traceId", traceId},
+                                  {"caller", QStringLiteral("fg-core")},
+                                  {"callerPid", static_cast<qint64>(getpid())}};
+    } else {
+        requestMeta = QJsonObject{{"trace_id", traceId},
+                                  {"schema_version", QStringLiteral("1.0")}};
+    }
     for (auto it = meta.constBegin(); it != meta.constEnd(); ++it) {
         requestMeta.insert(it.key(), it.value());
     }
@@ -129,14 +224,17 @@ IpcReply IpcClient::call(const QString& method, const QJsonObject& params,
                               {"method", method},
                               {"params", params},
                               {"meta", requestMeta}};
-    writeFrame(socket, QJsonDocument(request).toJson(QJsonDocument::Compact), deadline, module_);
+    writeFrame(socket, QJsonDocument(request).toJson(QJsonDocument::Compact), deadline, module_,
+               protocol_);
 
+    const TypedFrame responseFrame = readFrame(socket, kMaxControlFrame, deadline, module_, protocol_);
+    if (responseFrame.type != kJsonFrame || responseFrame.payload.isEmpty()) {
+        throw protocolError(module_, QStringLiteral("returned a non-JSON control frame"));
+    }
     QJsonParseError parseError;
-    const QJsonDocument responseDocument = QJsonDocument::fromJson(
-        readFrame(socket, kMaxControlFrame, deadline, module_), &parseError);
+    const QJsonDocument responseDocument = QJsonDocument::fromJson(responseFrame.payload, &parseError);
     if (parseError.error != QJsonParseError::NoError || !responseDocument.isObject()) {
-        throw IpcClientError(QStringLiteral("INTERNAL"),
-                             QStringLiteral("%1 returned invalid JSON").arg(module_), false);
+        throw protocolError(module_, QStringLiteral("returned invalid JSON"));
     }
     const QJsonObject response = responseDocument.object();
     const QJsonValue errorValue = response.value(QStringLiteral("error"));
@@ -154,14 +252,20 @@ IpcReply IpcClient::call(const QString& method, const QJsonObject& params,
     const qint64 binaryLength = binaryLengthValue.isDouble()
         ? static_cast<qint64>(binaryLengthValue.toDouble()) : 0;
     if (binaryLength < 0 || binaryLength > kMaxBinaryFrame) {
-        throw IpcClientError(QStringLiteral("INTERNAL"),
-                             QStringLiteral("%1 returned invalid binary length").arg(module_), false);
+        throw protocolError(module_, QStringLiteral("returned invalid binary length"));
     }
     if (binaryLength > 0) {
-        reply.binary = readFrame(socket, binaryLength, deadline, module_);
-        if (reply.binary.size() != binaryLength) {
-            throw IpcClientError(QStringLiteral("INTERNAL"),
-                                 QStringLiteral("%1 binary frame length mismatch").arg(module_), false);
+        if (protocol_ == IpcFrameProtocol::V1Length) {
+            reply.binary = readFrame(socket, binaryLength, deadline, module_, protocol_).payload;
+            if (reply.binary.size() != binaryLength) {
+                throw protocolError(module_, QStringLiteral("binary frame length mismatch"));
+            }
+        } else {
+            const QString transferId = reply.result.value(QStringLiteral("transferId")).toString();
+            if (transferId.isEmpty()) {
+                throw protocolError(module_, QStringLiteral("returned binary data without a transfer id"));
+            }
+            reply.binary = readBinaryTransfer(socket, binaryLength, deadline, module_, transferId);
         }
     }
     return reply;
@@ -173,6 +277,10 @@ QString IpcClient::module() const {
 
 QString IpcClient::socketPath() const {
     return socketPath_;
+}
+
+IpcFrameProtocol IpcClient::protocol() const {
+    return protocol_;
 }
 
 QString IpcClient::defaultIpcDirectory() {

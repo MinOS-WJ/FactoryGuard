@@ -24,3 +24,8 @@ add_executable(fg-core-selftest tests/core_selftest.cpp)
 target_include_directories(fg-core-selftest PRIVATE include src)
 target_link_libraries(fg-core-selftest PRIVATE fg_core_runtime Qt6::Test)
 add_test(NAME fg-core-selftest COMMAND fg-core-selftest)
+
+add_executable(fg-core-ipc-client-selftest tests/ipc_client_selftest.cpp)
+target_include_directories(fg-core-ipc-client-selftest PRIVATE include src)
+target_link_libraries(fg-core-ipc-client-selftest PRIVATE fg_core_runtime Qt6::Test)
+add_test(NAME fg-core-ipc-client-selftest COMMAND fg-core-ipc-client-selftest)
