@@ -336,11 +336,21 @@ void CoreServer::registerCommonRoutes() {
                   });
     server_.route(QStringLiteral("/api/users"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return users(request); });
+    server_.route(QStringLiteral("/api/users"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return createUser(request); });
     server_.route(QStringLiteral("/api/permissions"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return permissions(request); });
     server_.route(QStringLiteral("/api/users/<arg>/permissions"), QHttpServerRequest::Method::Get,
                   [this](const QString& userId, const QHttpServerRequest& request) {
                       return userPermissions(request, userId);
+                  });
+    server_.route(QStringLiteral("/api/users/<arg>/permissions"), QHttpServerRequest::Method::Put,
+                  [this](const QString& userId, const QHttpServerRequest& request) {
+                      return setUserPermissions(request, userId);
+                  });
+    server_.route(QStringLiteral("/api/users/<arg>/scopes"), QHttpServerRequest::Method::Put,
+                  [this](const QString& userId, const QHttpServerRequest& request) {
+                      return setUserScopes(request, userId);
                   });
     server_.route(QStringLiteral("/api/audit"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return audit(request); });
@@ -1128,6 +1138,69 @@ QHttpServerResponse CoreServer::users(const QHttpServerRequest& request) {
     return dataRead(request, QStringLiteral("user.list"), {}, {}, true);
 }
 
+QHttpServerResponse CoreServer::createUser(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requireRoot(context);
+        QJsonObject body = parseJsonObject(request);
+        body.insert(QStringLiteral("requesterUserId"),
+                    context.value(QStringLiteral("user")).toObject()
+                        .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(QStringLiteral("user.create"), body).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::setUserPermissions(const QHttpServerRequest& request,
+                                                   const QString& userId) {
+    try {
+        if (userId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "user not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requireRoot(context);
+        QJsonObject params = parseJsonObject(request);
+        params.insert(QStringLiteral("userId"), userId);
+        params.insert(QStringLiteral("requesterUserId"),
+                      context.value(QStringLiteral("user")).toObject()
+                          .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(QStringLiteral("user.permission.set"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::setUserScopes(const QHttpServerRequest& request,
+                                              const QString& userId) {
+    try {
+        if (userId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "user not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requireRoot(context);
+        QJsonObject params = parseJsonObject(request);
+        params.insert(QStringLiteral("userId"), userId);
+        params.insert(QStringLiteral("requesterUserId"),
+                      context.value(QStringLiteral("user")).toObject()
+                          .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(QStringLiteral("user.scope.set"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
 QHttpServerResponse CoreServer::permissions(const QHttpServerRequest& request) {
     return dataRead(request, QStringLiteral("authz.catalog"), {}, {}, true);
 }
@@ -1378,6 +1451,26 @@ QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
                                          const QString& permission, bool rootOnly) {
     try {
         const QJsonObject context = requireSession(request);
+        if (rootOnly) requireRoot(context);
+        else if (!permission.isEmpty()) requirePermission(context, permission);
+        QJsonObject callParams = params;
+        callParams.insert(QStringLiteral("requesterUserId"),
+                          context.value(QStringLiteral("user")).toObject()
+                              .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(method, callParams).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::dataWrite(const QHttpServerRequest& request,
+                                          const QString& method, const QJsonObject& params,
+                                          const QString& permission, bool rootOnly) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
         if (rootOnly) requireRoot(context);
         else if (!permission.isEmpty()) requirePermission(context, permission);
         QJsonObject callParams = params;

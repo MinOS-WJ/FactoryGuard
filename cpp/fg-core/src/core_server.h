@@ -69,12 +69,19 @@ private:
     QHttpServerResponse evidenceDownload(const QHttpServerRequest& request,
                                          const QString& incidentId, const QString& evidenceId);
     QHttpServerResponse users(const QHttpServerRequest& request);
+    QHttpServerResponse createUser(const QHttpServerRequest& request);
+    QHttpServerResponse setUserPermissions(const QHttpServerRequest& request,
+                                           const QString& userId);
+    QHttpServerResponse setUserScopes(const QHttpServerRequest& request, const QString& userId);
     QHttpServerResponse permissions(const QHttpServerRequest& request);
     QHttpServerResponse userPermissions(const QHttpServerRequest& request, const QString& userId);
     QHttpServerResponse audit(const QHttpServerRequest& request);
     QHttpServerResponse dataRead(const QHttpServerRequest& request, const QString& method,
                                  const QJsonObject& params = {}, const QString& permission = {},
                                  bool rootOnly = false);
+    QHttpServerResponse dataWrite(const QHttpServerRequest& request, const QString& method,
+                                  const QJsonObject& params = {}, const QString& permission = {},
+                                  bool rootOnly = false);
     QHttpServerResponse staticResponse(const QHttpServerRequest& request) const;
     QHttpServerResponse rangeFixture(const QHttpServerRequest& request) const;
     void streamFixture(QHttpServerResponder& responder);

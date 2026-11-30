@@ -336,6 +336,7 @@ private slots:
     void websocketRequiresSession();
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
+    void userAdministrationRoutes();
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
     void hlsProxyFlow();
@@ -823,6 +824,116 @@ void CoreSelftest::authenticationAndSessionFlow() {
              QStringList({QStringLiteral("auth.bootstrap_status"), QStringLiteral("auth.login"),
                           QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
                           QStringLiteral("auth.logout")}));
+}
+
+void CoreSelftest::userAdministrationRoutes() {
+    const QJsonObject rootUser{{"id", QStringLiteral("user-root")},
+                               {"username", QStringLiteral("root")},
+                               {"displayName", QStringLiteral("Root")},
+                               {"isRoot", true}};
+    const QJsonObject rootContext{{"user", rootUser},
+                                  {"permissions", QJsonArray{}},
+                                  {"siteIds", QJsonArray{}},
+                                  {"authzVersion", 1}};
+    const QJsonObject operatorUser{{"id", QStringLiteral("user-op")},
+                                   {"username", QStringLiteral("operator")},
+                                   {"displayName", QStringLiteral("Operator")},
+                                   {"isRoot", false}};
+    const QJsonObject operatorContext{{"user", operatorUser},
+                                      {"permissions", QJsonArray{}},
+                                      {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+                                      {"authzVersion", 2}};
+    const auto validateRoot = IpcScriptEntry{QStringLiteral("auth.validate"), rootContext, {}, {}};
+    const auto validateOperator =
+        IpcScriptEntry{QStringLiteral("auth.validate"), operatorContext, {}, {}};
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        validateRoot,
+        {QStringLiteral("user.create"),
+         QJsonObject{{"user", QJsonObject{{"id", QStringLiteral("user-new")},
+                                          {"username", QStringLiteral("new.operator")}}}}, {}, {}},
+        validateRoot,
+        {QStringLiteral("user.permission.set"),
+         QJsonObject{{"updated", true}, {"userId", QStringLiteral("user-new")}}, {}, {}},
+        validateRoot,
+        {QStringLiteral("user.scope.set"),
+         QJsonObject{{"updated", true}, {"userId", QStringLiteral("user-new")}}, {}, {}},
+        validateOperator,
+        validateRoot,
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer usersServer;
+    usersServer.setStaticRoot(tempDir_.path());
+    usersServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(usersServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 usersPort = usersServer.port();
+    const QList<QPair<QByteArray, QByteArray>> writeHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}
+    };
+
+    const HttpResult created = request(
+        "POST", QStringLiteral("/api/users"), writeHeaders,
+        QByteArray(R"({"username":"new.operator","displayName":"New Operator","password":"StrongPassword123!","requesterUserId":"user-op"})"),
+        usersPort);
+    QCOMPARE(created.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(created.body).object().value(QStringLiteral("user")).toObject()
+                 .value(QStringLiteral("id")).toString(), QStringLiteral("user-new"));
+
+    const HttpResult permissions = request(
+        "PUT", QStringLiteral("/api/users/user-new/permissions"), writeHeaders,
+        QByteArray(R"({"permissionKeys":["incident.view"],"requesterUserId":"user-op"})"),
+        usersPort);
+    QCOMPARE(permissions.status, 200);
+    QVERIFY(QJsonDocument::fromJson(permissions.body).object()
+                .value(QStringLiteral("updated")).toBool());
+
+    const HttpResult scopes = request(
+        "PUT", QStringLiteral("/api/users/user-new/scopes"), writeHeaders,
+        QByteArray(R"({"siteIds":["site-a"],"requesterUserId":"user-op"})"), usersPort);
+    QCOMPARE(scopes.status, 200);
+    QVERIFY(QJsonDocument::fromJson(scopes.body).object()
+                .value(QStringLiteral("updated")).toBool());
+
+    const HttpResult nonRoot = request(
+        "POST", QStringLiteral("/api/users"), writeHeaders,
+        QByteArray(R"({"username":"other.user","displayName":"Other","password":"StrongPassword123!"})"),
+        usersPort);
+    QCOMPARE(nonRoot.status, 403);
+
+    const HttpResult noCsrf = request(
+        "POST", QStringLiteral("/api/users"),
+        {{"Content-Type", "application/json"}, {"Cookie", "fg_session=session-token"}},
+        QByteArray(R"({"username":"other.user","displayName":"Other","password":"StrongPassword123!"})"),
+        usersPort);
+    QCOMPARE(noCsrf.status, 403);
+
+    QVERIFY2(dataServer.wait(8000), "scripted IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("user.create"),
+                          QStringLiteral("auth.validate"), QStringLiteral("user.permission.set"),
+                          QStringLiteral("auth.validate"), QStringLiteral("user.scope.set"),
+                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate")}));
+    const QJsonObject createParams = dataServer.requests.at(1)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(createParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+    const QJsonObject permissionParams = dataServer.requests.at(3)
+                                             .value(QStringLiteral("params")).toObject();
+    QCOMPARE(permissionParams.value(QStringLiteral("userId")).toString(),
+             QStringLiteral("user-new"));
+    QCOMPARE(permissionParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+    const QJsonObject scopeParams = dataServer.requests.at(5)
+                                        .value(QStringLiteral("params")).toObject();
+    QCOMPARE(scopeParams.value(QStringLiteral("userId")).toString(), QStringLiteral("user-new"));
+    QCOMPARE(scopeParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
 }
 
 void CoreSelftest::readOnlyBusinessRoutes() {
