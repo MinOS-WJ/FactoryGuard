@@ -1,0 +1,34 @@
+#pragma once
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+
+namespace factoryguard::core {
+
+struct AgentSnapshotInput {
+    QJsonObject context;
+    QString siteId;
+    QDateTime generatedAt;
+    QJsonArray incidents;
+    QJsonArray evidence;
+    QJsonArray moduleHealth;
+    QJsonArray devices;
+    QJsonObject mediaStatus;
+    QJsonObject opsSnapshot;
+    QStringList missingSources;
+    QStringList notes;
+};
+
+struct AgentSnapshotBuildResult {
+    QJsonObject snapshot;
+    QString error;
+};
+
+AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input);
+QSet<QString> agentSnapshotFactIds(const QJsonObject& snapshot);
+
+} // namespace factoryguard::core

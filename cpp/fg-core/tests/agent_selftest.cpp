@@ -1,0 +1,196 @@
+#include "agent_report.h"
+#include "agent_snapshot.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTest>
+
+using factoryguard::core::AgentSnapshotInput;
+using factoryguard::core::agentSnapshotFactIds;
+using factoryguard::core::buildAgentSnapshot;
+using factoryguard::core::buildRuleReport;
+using factoryguard::core::validateAgentReport;
+
+namespace {
+
+AgentSnapshotInput baseInput() {
+    AgentSnapshotInput input;
+    input.context = QJsonObject{
+        {"user", QJsonObject{{"id", QStringLiteral("user-root")}}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"permissions", QJsonArray{QStringLiteral("agent.view"),
+                                   QStringLiteral("incident.view")}}
+    };
+    input.siteId = QStringLiteral("site-a");
+    input.generatedAt = QDateTime::fromString(QStringLiteral("2026-11-30T10:15:30.000Z"),
+                                               Qt::ISODateWithMs);
+    input.incidents = QJsonArray{
+        QJsonObject{{"id", QStringLiteral("incident-high")},
+                    {"incidentNo", QStringLiteral("INC-1")},
+                    {"siteId", QStringLiteral("site-a")},
+                    {"title", QStringLiteral("东门入侵")},
+                    {"severity", QStringLiteral("high")},
+                    {"status", QStringLiteral("OPEN")},
+                    {"occurredAt", QStringLiteral("2026-11-30T10:01:02.000Z")},
+                    {"channelName", QStringLiteral("东门")}},
+        QJsonObject{{"id", QStringLiteral("incident-low")},
+                    {"incidentNo", QStringLiteral("INC-2")},
+                    {"siteId", QStringLiteral("site-a")},
+                    {"title", QStringLiteral("低风险事件")},
+                    {"severity", QStringLiteral("low")},
+                    {"status", QStringLiteral("OPEN")},
+                    {"occurredAt", QStringLiteral("2026-11-30T10:02:02.000Z")},
+                    {"channelName", QStringLiteral("仓库")}},
+        QJsonObject{{"id", QStringLiteral("incident-closed")},
+                    {"incidentNo", QStringLiteral("INC-3")},
+                    {"siteId", QStringLiteral("site-a")},
+                    {"title", QStringLiteral("已处理历史险情")},
+                    {"severity", QStringLiteral("critical")},
+                    {"status", QStringLiteral("RESOLVED")},
+                    {"occurredAt", QStringLiteral("2026-11-30T09:03:02.000Z")},
+                    {"channelName", QStringLiteral("北门")}},
+        QJsonObject{{"id", QStringLiteral("incident-other-site")},
+                    {"incidentNo", QStringLiteral("INC-X")},
+                    {"siteId", QStringLiteral("site-b")},
+                    {"title", QStringLiteral("其他场所")},
+                    {"severity", QStringLiteral("critical")},
+                    {"status", QStringLiteral("OPEN")},
+                    {"occurredAt", QStringLiteral("2026-11-30T10:03:02.000Z")}}
+    };
+    input.evidence = QJsonArray{
+        QJsonObject{{"id", QStringLiteral("evidence-1")},
+                    {"incidentId", QStringLiteral("incident-high")},
+                    {"status", QStringLiteral("QUEUED")},
+                    {"createdAt", QStringLiteral("2026-11-30T10:01:03.000Z")}}
+    };
+    input.moduleHealth = QJsonArray{
+        QJsonObject{{"name", QStringLiteral("fg-data")}, {"state", QStringLiteral("READY")}},
+        QJsonObject{{"name", QStringLiteral("fg-media")}, {"state", QStringLiteral("FAILED")}}
+    };
+    input.devices = QJsonArray{
+        QJsonObject{{"id", QStringLiteral("device-1")}, {"status", QStringLiteral("ONLINE")}}
+    };
+    input.mediaStatus = QJsonObject{
+        {"sessions", QJsonArray{QJsonObject{{"id", QStringLiteral("session-1")}}}},
+        {"clips", QJsonArray{QJsonObject{{"id", QStringLiteral("clip-1")},
+                                         {"status", QStringLiteral("FAILED")}}}}
+    };
+    input.opsSnapshot = QJsonObject{
+        {"host", QJsonObject{{"cpuPercent", 12.5},
+                             {"memoryPercent", 30.0},
+                             {"diskFreeBytes", 1000000},
+                             {"diskTotalBytes", 2000000}}}
+    };
+    return input;
+}
+
+} // namespace
+
+class AgentSelftest final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void snapshotIsScopedBoundedAndRedacted();
+    void snapshotTruncatesOversizedFacts();
+    void rulesReportPassesStrictValidation();
+    void validatorRejectsUnsafeOrUngroundedOutput();
+};
+
+void AgentSelftest::snapshotIsScopedBoundedAndRedacted() {
+    AgentSnapshotInput input = baseInput();
+    const auto built = buildAgentSnapshot(input);
+    QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+    const QJsonObject snapshot = built.snapshot;
+    QCOMPARE(snapshot.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-a"));
+    const QJsonArray facts = snapshot.value(QStringLiteral("facts")).toArray();
+    QCOMPARE(facts.first().toObject().value(QStringLiteral("factId")).toString(),
+             QStringLiteral("incident:incident-high"));
+    for (const QJsonValue& value : facts) {
+        const QJsonObject fact = value.toObject();
+        QVERIFY(!fact.value(QStringLiteral("factId")).toString().contains(QStringLiteral("other-site")));
+        const QByteArray encoded = QJsonDocument(fact).toJson(QJsonDocument::Compact);
+        QVERIFY(!encoded.contains("rtsp://"));
+        QVERIFY(!encoded.contains("/var/lib/factoryguard"));
+    }
+    const QSet<QString> ids = agentSnapshotFactIds(snapshot);
+    QVERIFY(ids.contains(QStringLiteral("incident:incident-high")));
+    QVERIFY(ids.contains(QStringLiteral("ops:fg-media:2026-11-30T10:15:30.000Z")));
+    QCOMPARE(snapshot.value(QStringLiteral("coverage")).toObject()
+                 .value(QStringLiteral("complete")).toBool(), true);
+}
+
+void AgentSelftest::snapshotTruncatesOversizedFacts() {
+    AgentSnapshotInput input = baseInput();
+    input.incidents = QJsonArray{QJsonObject{
+        {"id", QStringLiteral("incident-huge")},
+        {"incidentNo", QStringLiteral("INC-HUGE")},
+        {"siteId", QStringLiteral("site-a")},
+        {"title", QString(600 * 1024, QLatin1Char('x'))},
+        {"severity", QStringLiteral("critical")},
+        {"status", QStringLiteral("OPEN")},
+        {"occurredAt", QStringLiteral("2026-11-30T10:01:02.000Z")}
+    }};
+    const auto built = buildAgentSnapshot(input);
+    QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+    const QJsonObject coverage = built.snapshot.value(QStringLiteral("coverage")).toObject();
+    QCOMPARE(coverage.value(QStringLiteral("complete")).toBool(), false);
+    QVERIFY(coverage.value(QStringLiteral("missingSources")).toArray()
+                .contains(QStringLiteral("snapshot-size-limit")));
+    QVERIFY(QJsonDocument(built.snapshot).toJson(QJsonDocument::Compact).size() <= 512 * 1024);
+}
+
+void AgentSelftest::rulesReportPassesStrictValidation() {
+    const auto builtSnapshot = buildAgentSnapshot(baseInput());
+    QVERIFY2(builtSnapshot.error.isEmpty(), qPrintable(builtSnapshot.error));
+    const auto builtReport = buildRuleReport(builtSnapshot.snapshot);
+    QVERIFY2(builtReport.error.isEmpty(), qPrintable(builtReport.error));
+    const QJsonObject report = builtReport.report;
+    QCOMPARE(report.value(QStringLiteral("generatedBy")).toString(), QStringLiteral("rules"));
+    QCOMPARE(report.value(QStringLiteral("riskLevel")).toString(), QStringLiteral("high"));
+    QCOMPARE(report.value(QStringLiteral("findings")).toArray().size(), 4);
+    QVERIFY(report.value(QStringLiteral("citations")).toArray().size() >= 3);
+    const auto validation = validateAgentReport(report, builtSnapshot.snapshot);
+    QVERIFY2(validation.valid, qPrintable(validation.code + ": " + validation.message));
+}
+
+void AgentSelftest::validatorRejectsUnsafeOrUngroundedOutput() {
+    const auto builtSnapshot = buildAgentSnapshot(baseInput());
+    QVERIFY2(builtSnapshot.error.isEmpty(), qPrintable(builtSnapshot.error));
+    const auto builtReport = buildRuleReport(builtSnapshot.snapshot);
+    QVERIFY2(builtReport.error.isEmpty(), qPrintable(builtReport.error));
+
+    QJsonObject unknownField = builtReport.report;
+    unknownField.insert(QStringLiteral("confidence"), 0.99);
+    QCOMPARE(validateAgentReport(unknownField, builtSnapshot.snapshot).valid, false);
+
+    QJsonObject badCitation = builtReport.report;
+    QJsonArray findings = badCitation.value(QStringLiteral("findings")).toArray();
+    QJsonObject first = findings.first().toObject();
+    first.insert(QStringLiteral("factIds"),
+                 QJsonArray{QStringLiteral("incident:not-in-snapshot")});
+    findings.replace(0, first);
+    badCitation.insert(QStringLiteral("findings"), findings);
+    QCOMPARE(validateAgentReport(badCitation, builtSnapshot.snapshot).valid, false);
+
+    QJsonObject unsafe = builtReport.report;
+    unsafe.insert(QStringLiteral("summary"),
+                  QStringLiteral("已通知值班人员并关闭险情，详情见 https://example.invalid"));
+    QCOMPARE(validateAgentReport(unsafe, builtSnapshot.snapshot).valid, false);
+
+    QJsonObject credential = builtReport.report;
+    credential.insert(QStringLiteral("summary"),
+                      QStringLiteral("password=not-a-real-secret"));
+    QCOMPARE(validateAgentReport(credential, builtSnapshot.snapshot).valid, false);
+
+    QJsonObject incompleteSnapshot = builtSnapshot.snapshot;
+    QJsonObject coverage = incompleteSnapshot.value(QStringLiteral("coverage")).toObject();
+    coverage.insert(QStringLiteral("complete"), false);
+    incompleteSnapshot.insert(QStringLiteral("coverage"), coverage);
+    QJsonObject normalClaim = builtReport.report;
+    normalClaim.insert(QStringLiteral("summary"), QStringLiteral("系统正常，无异常。"));
+    QCOMPARE(validateAgentReport(normalClaim, incompleteSnapshot).valid, false);
+}
+
+QTEST_GUILESS_MAIN(AgentSelftest)
+#include "agent_selftest.moc"
