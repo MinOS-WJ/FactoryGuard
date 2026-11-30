@@ -296,6 +296,7 @@ private slots:
     void authenticationAndSessionFlow();
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
+    void hlsProxyFlow();
     void cleanupTestCase();
 
 private:
@@ -373,11 +374,11 @@ void CoreSelftest::healthAndBootstrap() {
     QCOMPARE(bootstrap.status, 200);
     QVERIFY(QJsonDocument::fromJson(bootstrap.body).object().value(QStringLiteral("bootstrapRequired")).toBool());
 
-    const HttpResult unavailable = request("GET", QStringLiteral("/api/hls/demo/index.m3u8"));
-    QCOMPARE(unavailable.status, 503);
-    QCOMPARE(QJsonDocument::fromJson(unavailable.body).object()
+    const HttpResult hlsRequiresLogin = request("GET", QStringLiteral("/api/hls/demo/index.m3u8"));
+    QCOMPARE(hlsRequiresLogin.status, 401);
+    QCOMPARE(QJsonDocument::fromJson(hlsRequiresLogin.body).object()
                  .value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(),
-             QStringLiteral("UNAVAILABLE"));
+             QStringLiteral("UNAUTHORIZED"));
 }
 
 void CoreSelftest::spaAndPathSafety() {
@@ -838,6 +839,153 @@ void CoreSelftest::deviceManagementRoutes() {
     QCOMPARE(updateParams.value(QStringLiteral("deviceId")).toString(), QStringLiteral("device-existing"));
     QCOMPARE(updateParams.value(QStringLiteral("name")).toString(), QStringLiteral("Updated camera"));
     QCOMPARE(updateParams.value(QStringLiteral("channelId")).toString(), QStringLiteral("ch-1"));
+}
+
+void CoreSelftest::hlsProxyFlow() {
+    const QJsonObject userA{{"id", QStringLiteral("user-a")},
+                            {"username", QStringLiteral("operator")},
+                            {"displayName", QStringLiteral("Operator")},
+                            {"isRoot", false}};
+    const QJsonObject contextA{{"user", userA},
+                               {"permissions", QJsonArray{QStringLiteral("media.preview.view")}},
+                               {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+                               {"authzVersion", 1}};
+    const QJsonObject contextNoPermission{{"user", userA},
+                                          {"permissions", QJsonArray{}},
+                                          {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+                                          {"authzVersion", 1}};
+    const QJsonObject userB{{"id", QStringLiteral("user-b")},
+                            {"username", QStringLiteral("viewer")},
+                            {"displayName", QStringLiteral("Viewer")},
+                            {"isRoot", false}};
+    const QJsonObject contextB{{"user", userB},
+                               {"permissions", QJsonArray{QStringLiteral("media.preview.view")}},
+                               {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+                               {"authzVersion", 1}};
+    const QJsonObject channel{{"id", QStringLiteral("ch-1")},
+                              {"siteId", QStringLiteral("site-a")},
+                              {"sourceRef", QStringLiteral("simulator:ch1")},
+                              {"status", QStringLiteral("ENABLED")}};
+    const auto validateA = IpcScriptEntry{QStringLiteral("auth.validate"), contextA, {}, {}};
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        validateA,
+        {QStringLiteral("topology.channel.get"), channel, {}, {}},
+        {QStringLiteral("auth.validate"), contextNoPermission, {}, {}},
+        {QStringLiteral("topology.channel.get"), channel, {}, {}},
+        validateA,
+        validateA,
+        validateA,
+        {QStringLiteral("auth.validate"), contextB, {}, {}},
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    const QString deviceSocket = tempDir_.filePath(QStringLiteral("factoryguard-device.sock"));
+    ScriptedIpcServer deviceServer(deviceSocket, {
+        {QStringLiteral("device.media_ticket"),
+         QJsonObject{{"ticket", QStringLiteral("opaque-media-ticket")}}, {}, {}},
+    });
+    deviceServer.start();
+    QVERIFY(deviceServer.waitUntilReady());
+
+    const QByteArray playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:2\nseg_00000.ts\n";
+    const QByteArray segment = QByteArray::fromHex("4740110100ff");
+    const QString mediaSocket = tempDir_.filePath(QStringLiteral("factoryguard-media.sock"));
+    ScriptedIpcServer mediaServer(mediaSocket, {
+        {QStringLiteral("media.hls_open"),
+         QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
+                     {"channelId", QStringLiteral("ch-1")}}, {}, {}},
+        {QStringLiteral("media.hls_segment"),
+         QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
+                     {"name", QStringLiteral("index.m3u8")}}, {}, playlist},
+        {QStringLiteral("media.hls_segment"),
+         QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
+                     {"name", QStringLiteral("seg_00000.ts")}}, {}, segment},
+    });
+    mediaServer.start();
+    QVERIFY(mediaServer.waitUntilReady());
+
+    CoreServer hlsServer;
+    hlsServer.setStaticRoot(tempDir_.path());
+    hlsServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(hlsServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 hlsPort = hlsServer.port();
+    const QList<QPair<QByteArray, QByteArray>> sessionHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}
+    };
+
+    const HttpResult unauthenticated = request(
+        "GET", QStringLiteral("/api/hls/not-there/index.m3u8"), {}, {}, hlsPort);
+    QCOMPARE(unauthenticated.status, 401);
+
+    const HttpResult created = request(
+        "POST", QStringLiteral("/api/channels/ch-1/hls-session"), sessionHeaders, {}, hlsPort);
+    QCOMPARE(created.status, 200);
+    const QJsonObject createdBody = QJsonDocument::fromJson(created.body).object();
+    const QString proxySessionId = createdBody.value(QStringLiteral("sessionId")).toString();
+    QVERIFY(!proxySessionId.isEmpty());
+    QVERIFY(proxySessionId != QStringLiteral("media-internal-session"));
+    QCOMPARE(createdBody.value(QStringLiteral("playlistUrl")).toString(),
+             QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId));
+    QCOMPARE(createdBody.value(QStringLiteral("expiresInSeconds")).toInt(), 900);
+
+    const HttpResult forbidden = request(
+        "POST", QStringLiteral("/api/channels/ch-1/hls-session"), sessionHeaders, {}, hlsPort);
+    QCOMPARE(forbidden.status, 403);
+
+    const HttpResult fetchedPlaylist = request(
+        "GET", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(fetchedPlaylist.status, 200);
+    QCOMPARE(fetchedPlaylist.body, playlist);
+    QCOMPARE(fetchedPlaylist.headers.value(QHttpHeaders::WellKnownHeader::ContentType).toByteArray(),
+             QByteArray("application/vnd.apple.mpegurl"));
+
+    const HttpResult fetchedSegment = request(
+        "GET", QStringLiteral("/api/hls/%1/seg_00000.ts").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(fetchedSegment.status, 200);
+    QCOMPARE(fetchedSegment.body, segment);
+    QCOMPARE(fetchedSegment.headers.value(QHttpHeaders::WellKnownHeader::ContentType).toByteArray(),
+             QByteArray("video/mp2t"));
+
+    const HttpResult invalidSegment = request(
+        "GET", QStringLiteral("/api/hls/%1/bad.txt").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(invalidSegment.status, 400);
+
+    const HttpResult unknown = request(
+        "GET", QStringLiteral("/api/hls/not-there/index.m3u8"), sessionHeaders, {}, hlsPort);
+    QCOMPARE(unknown.status, 404);
+
+    const HttpResult crossUser = request(
+        "GET", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(crossUser.status, 404);
+
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(deviceServer.wait(6000), "scripted device IPC server did not stop");
+    QVERIFY2(mediaServer.wait(6000), "scripted media IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QVERIFY2(deviceServer.failure.isEmpty(), qPrintable(deviceServer.failure));
+    QVERIFY2(mediaServer.failure.isEmpty(), qPrintable(mediaServer.failure));
+
+    QCOMPARE(deviceServer.methods, QStringList({QStringLiteral("device.media_ticket")}));
+    QCOMPARE(mediaServer.methods,
+             QStringList({QStringLiteral("media.hls_open"),
+                          QStringLiteral("media.hls_segment"),
+                          QStringLiteral("media.hls_segment")}));
+    QCOMPARE(mediaServer.requests.at(1).value(QStringLiteral("params")).toObject()
+                 .value(QStringLiteral("sessionId")).toString(),
+             QStringLiteral("media-internal-session"));
+    QCOMPARE(mediaServer.requests.at(2).value(QStringLiteral("params")).toObject()
+                 .value(QStringLiteral("name")).toString(),
+             QStringLiteral("seg_00000.ts"));
 }
 
 void CoreSelftest::cleanupTestCase() {

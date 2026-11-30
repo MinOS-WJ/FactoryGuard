@@ -5,6 +5,7 @@
 #include <QHttpHeaders>
 #include <QHttpServer>
 #include <QHash>
+#include <QDateTime>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -51,6 +52,12 @@ private:
     QHttpServerResponse updateDevice(const QHttpServerRequest& request, const QString& deviceId);
     QHttpServerResponse incidents(const QHttpServerRequest& request);
     QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
+    QHttpServerResponse createHlsSession(const QHttpServerRequest& request, const QString& channelId);
+    QHttpServerResponse hlsPlaylist(const QHttpServerRequest& request, const QString& sessionId);
+    QHttpServerResponse hlsSegment(const QHttpServerRequest& request, const QString& sessionId,
+                                   const QString& segment);
+    QHttpServerResponse evidenceDownload(const QHttpServerRequest& request,
+                                         const QString& incidentId, const QString& evidenceId);
     QHttpServerResponse users(const QHttpServerRequest& request);
     QHttpServerResponse permissions(const QHttpServerRequest& request);
     QHttpServerResponse userPermissions(const QHttpServerRequest& request, const QString& userId);
@@ -65,6 +72,8 @@ private:
 
     IpcReply callData(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callDevice(const QString& method, const QJsonObject& params = {}) const;
+    IpcReply callMedia(const QString& method, const QJsonObject& params = {}) const;
+    void pruneHlsSessions();
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;
     void requireCsrf(const QHttpServerRequest& request) const;
     static bool hasPermission(const QJsonObject& context, const QString& permission);
@@ -81,6 +90,13 @@ private:
     std::unique_ptr<IpcClient> mediaClient_;
     std::unique_ptr<IpcClient> opsClient_;
     std::unique_ptr<IpcClient> agentClient_;
+    struct HlsProxySession {
+        QString userId;
+        QString channelId;
+        QString mediaSessionId;
+        QDateTime expiresAt;
+    };
+    QHash<QString, HlsProxySession> hlsSessions_;
     QHash<QString, QVector<qint64>> loginFailures_;
     bool cookieSecure_ = false;
     bool m1TestFixtures_ = false;

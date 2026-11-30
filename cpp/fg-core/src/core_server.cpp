@@ -30,6 +30,7 @@ namespace {
 constexpr qint64 kLoginWindowMs = 5 * 60 * 1000;
 constexpr qsizetype kMaxLoginFailures = 5;
 constexpr qsizetype kMaxJsonBody = 1024 * 1024;
+constexpr qint64 kHlsSessionLifetimeSeconds = 15 * 60;
 
 struct HttpFailure {
     QHttpServerResponse::StatusCode status;
@@ -187,6 +188,10 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QHttpServerRequest& request) { return sites(request); });
     server_.route(QStringLiteral("/api/channels"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return channels(request); });
+    server_.route(QStringLiteral("/api/channels/<arg>/hls-session"), QHttpServerRequest::Method::Post,
+                  [this](const QString& channelId, const QHttpServerRequest& request) {
+                      return createHlsSession(request, channelId);
+                  });
     server_.route(QStringLiteral("/api/devices"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return devices(request); });
     server_.route(QStringLiteral("/api/devices/discover"), QHttpServerRequest::Method::Post,
@@ -214,9 +219,14 @@ void CoreServer::registerCommonRoutes() {
     server_.route(QStringLiteral("/api/audit"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return audit(request); });
     server_.route(QStringLiteral("/api/hls/<arg>/index.m3u8"), QHttpServerRequest::Method::Get,
-                  [this](const QString&, const QHttpServerRequest&) { return unavailableMedia(); });
+                  [this](const QString& sessionId, const QHttpServerRequest& request) {
+                      return hlsPlaylist(request, sessionId);
+                  });
     server_.route(QStringLiteral("/api/hls/<arg>/<arg>"), QHttpServerRequest::Method::Get,
-                  [this](const QString&, const QString&, const QHttpServerRequest&) { return unavailableMedia(); });
+                  [this](const QString& sessionId, const QString& segment,
+                         const QHttpServerRequest& request) {
+                      return hlsSegment(request, sessionId, segment);
+                  });
     server_.route(QStringLiteral("/api/incidents/<arg>/evidence/<arg>/download"),
                   QHttpServerRequest::Method::Get,
                   [this](const QString&, const QString&, const QHttpServerRequest&) { return unavailableMedia(); });
@@ -455,6 +465,22 @@ IpcReply CoreServer::callDevice(const QString& method, const QJsonObject& params
                              QStringLiteral("fg-device IPC is not configured"), true);
     }
     return deviceClient_->call(method, params);
+}
+
+IpcReply CoreServer::callMedia(const QString& method, const QJsonObject& params) const {
+    if (!mediaClient_) {
+        throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                             QStringLiteral("fg-media IPC is not configured"), true);
+    }
+    return mediaClient_->call(method, params);
+}
+
+void CoreServer::pruneHlsSessions() {
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    for (auto it = hlsSessions_.begin(); it != hlsSessions_.end();) {
+        if (!it->expiresAt.isValid() || it->expiresAt <= now) it = hlsSessions_.erase(it);
+        else ++it;
+    }
 }
 
 QJsonObject CoreServer::requireSession(const QHttpServerRequest& request,
@@ -713,6 +739,127 @@ QHttpServerResponse CoreServer::audit(const QHttpServerRequest& request) {
     const int limit = qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded).toInt(), 1000);
     return dataRead(request, QStringLiteral("audit.query"), QJsonObject{{"limit", limit}},
                     QStringLiteral("audit.view"));
+}
+
+QHttpServerResponse CoreServer::createHlsSession(const QHttpServerRequest& request,
+                                                  const QString& channelId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        if (channelId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "channel not found"};
+        }
+
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject channel = callData(
+            QStringLiteral("topology.channel.get"),
+            QJsonObject{{"requesterUserId", requesterId}, {"channelId", channelId}}).result;
+        requirePermission(context, QStringLiteral("media.preview.view"),
+                          channel.value(QStringLiteral("siteId")).toString());
+        if (channel.value(QStringLiteral("status")).toString() == QStringLiteral("DISABLED")) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Conflict, "CONFLICT",
+                              "channel is disabled"};
+        }
+
+        const QJsonObject ticket = callDevice(
+            QStringLiteral("device.media_ticket"),
+            QJsonObject{{"channelId", channelId},
+                        {"sourceRef", channel.value(QStringLiteral("sourceRef")).toString()},
+                        {"action", QStringLiteral("preview")}}).result;
+        if (ticket.value(QStringLiteral("ticket")).toString().isEmpty()) {
+            throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                                 QStringLiteral("fg-device returned an empty media ticket"), true);
+        }
+        const QJsonObject opened = callMedia(
+            QStringLiteral("media.hls_open"),
+            QJsonObject{{"ticket", ticket.value(QStringLiteral("ticket")).toString()},
+                        {"channelId", channelId}}).result;
+        const QString mediaSessionId = opened.value(QStringLiteral("sessionId")).toString();
+        if (mediaSessionId.isEmpty()) {
+            throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                                 QStringLiteral("fg-media returned an empty session id"), true);
+        }
+
+        pruneHlsSessions();
+        const QString proxySessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        hlsSessions_.insert(proxySessionId,
+                            HlsProxySession{requesterId, channelId, mediaSessionId,
+                                            QDateTime::currentDateTimeUtc().addSecs(kHlsSessionLifetimeSeconds)});
+        return jsonResponse(QJsonObject{
+            {"sessionId", proxySessionId},
+            {"playlistUrl", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId)},
+            {"expiresInSeconds", kHlsSessionLifetimeSeconds}
+        });
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::hlsPlaylist(const QHttpServerRequest& request,
+                                             const QString& sessionId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        pruneHlsSessions();
+        const auto session = hlsSessions_.constFind(sessionId);
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        if (session == hlsSessions_.constEnd() || session->userId != requesterId) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "HLS session not found"};
+        }
+        const IpcReply reply = callMedia(
+            QStringLiteral("media.hls_segment"),
+            QJsonObject{{"sessionId", session->mediaSessionId},
+                        {"name", QStringLiteral("index.m3u8")}});
+        QHttpServerResponse response(QByteArray("application/vnd.apple.mpegurl"), reply.binary);
+        QHttpHeaders headers;
+        headers.append(QHttpHeaders::WellKnownHeader::ContentType,
+                       "application/vnd.apple.mpegurl");
+        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        response.setHeaders(std::move(headers));
+        return response;
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::hlsSegment(const QHttpServerRequest& request,
+                                            const QString& sessionId, const QString& segment) {
+    try {
+        if (!QRegularExpression(QStringLiteral("^[A-Za-z0-9_-]{1,128}\\.(?:ts|m4s)$"))
+                 .match(segment).hasMatch()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "invalid segment name"};
+        }
+        const QJsonObject context = requireSession(request);
+        pruneHlsSessions();
+        const auto session = hlsSessions_.constFind(sessionId);
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        if (session == hlsSessions_.constEnd() || session->userId != requesterId) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "HLS session not found"};
+        }
+        const IpcReply reply = callMedia(
+            QStringLiteral("media.hls_segment"),
+            QJsonObject{{"sessionId", session->mediaSessionId}, {"name", segment}});
+        QHttpServerResponse response(QByteArray("video/mp2t"), reply.binary);
+        QHttpHeaders headers;
+        headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp2t");
+        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        response.setHeaders(std::move(headers));
+        return response;
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
 }
 
 QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
