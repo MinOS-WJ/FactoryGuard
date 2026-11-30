@@ -13,6 +13,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QCryptographicHash>
+#include <QMessageAuthenticationCode>
 #include <QMimeDatabase>
 #include <QRegularExpression>
 #include <QTimer>
@@ -31,6 +33,7 @@ constexpr qint64 kLoginWindowMs = 5 * 60 * 1000;
 constexpr qsizetype kMaxLoginFailures = 5;
 constexpr qsizetype kMaxJsonBody = 1024 * 1024;
 constexpr qint64 kHlsSessionLifetimeSeconds = 15 * 60;
+constexpr qint64 kEventTimestampToleranceSeconds = 5 * 60;
 
 struct ByteRange {
     bool requested = false;
@@ -108,6 +111,29 @@ QJsonObject parseJsonObject(const QHttpServerRequest& request) {
 
 QString cookieAttributes(bool secure) {
     return QStringLiteral("; Path=/; SameSite=Lax") + (secure ? QStringLiteral("; Secure") : QString());
+}
+
+bool secureEquals(const QByteArray& left, const QByteArray& right) {
+    const QByteArray leftHash = QCryptographicHash::hash(left, QCryptographicHash::Sha256);
+    const QByteArray rightHash = QCryptographicHash::hash(right, QCryptographicHash::Sha256);
+    unsigned char difference = 0;
+    for (qsizetype i = 0; i < leftHash.size(); ++i) {
+        difference |= static_cast<unsigned char>(leftHash.at(i) ^ rightHash.at(i));
+    }
+    return difference == 0 && left.size() == right.size();
+}
+
+QString titleForEvent(const QString& eventType) {
+    static const QHash<QString, QString> titles{
+        {QStringLiteral("intrusion"), QStringLiteral("区域入侵")},
+        {QStringLiteral("line_crossing"), QStringLiteral("越界告警")},
+        {QStringLiteral("motion"), QStringLiteral("画面活动")},
+        {QStringLiteral("tamper"), QStringLiteral("视频遮挡")},
+        {QStringLiteral("fire"), QStringLiteral("火情告警")},
+        {QStringLiteral("offline"), QStringLiteral("设备离线")},
+        {QStringLiteral("manual"), QStringLiteral("人工上报")},
+    };
+    return titles.value(eventType, QStringLiteral("安全事件"));
 }
 
 void addSecurityHeaders(QHttpServerResponse& response) {
@@ -201,6 +227,10 @@ void CoreServer::setCookieSecure(bool enabled) {
     cookieSecure_ = enabled;
 }
 
+void CoreServer::setSimulatorToken(const QString& token) {
+    simulatorToken_ = token;
+}
+
 void CoreServer::enableM1TestFixtures(bool enabled) {
     if (m1TestFixtures_ == enabled) return;
     m1TestFixtures_ = enabled;
@@ -255,8 +285,14 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QString& deviceId, const QHttpServerRequest& request) {
                       return updateDevice(request, deviceId);
                   });
+    server_.route(QStringLiteral("/api/events/ingest"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return ingestEvent(request); });
     server_.route(QStringLiteral("/api/incidents"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return incidents(request); });
+    server_.route(QStringLiteral("/api/incidents/<arg>/actions"), QHttpServerRequest::Method::Post,
+                  [this](const QString& incidentId, const QHttpServerRequest& request) {
+                      return incidentAction(request, incidentId);
+                  });
     server_.route(QStringLiteral("/api/incidents/<arg>"), QHttpServerRequest::Method::Get,
                   [this](const QString& incidentId, const QHttpServerRequest& request) {
                       return incidentDetail(request, incidentId);
@@ -320,7 +356,11 @@ void CoreServer::acceptWebSockets() {
             std::unique_ptr<QWebSocket> pending = server_.nextPendingWebSocketConnection();
             QWebSocket* socket = pending.release();
             socket->setParent(this);
-            connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
+            webSocketClients_.insert(socket);
+            connect(socket, &QWebSocket::disconnected, socket, [this, socket] {
+                webSocketClients_.remove(socket);
+                socket->deleteLater();
+            });
             connect(socket, &QWebSocket::textMessageReceived, socket, [socket](const QString& message) {
                 const QJsonDocument document = QJsonDocument::fromJson(message.toUtf8());
                 if (!document.isObject() || document.object().value(QStringLiteral("type")).toString() != QStringLiteral("ping")) {
@@ -567,6 +607,69 @@ void CoreServer::requireCsrf(const QHttpServerRequest& request) const {
     }
 }
 
+QString CoreServer::authenticateEventRequest(const QHttpServerRequest& request) const {
+    const QByteArray signature = request.headers().value("X-FG-Signature").toByteArray();
+    if (!signature.isEmpty()) {
+        const QByteArray timestamp = request.headers().value("X-FG-Timestamp").toByteArray();
+        bool timestampOk = false;
+        const qint64 timestampSeconds = timestamp.toLongLong(&timestampOk);
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        if (!timestampOk || qAbs(now - timestampSeconds) > kEventTimestampToleranceSeconds) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                              "invalid webhook timestamp"};
+        }
+
+        QString secret;
+        try {
+            secret = callData(QStringLiteral("integration.secret.get"),
+                              QJsonObject{{"requesterUserId", QStringLiteral("user-root")},
+                                          {"secretType", QStringLiteral("webhook")}})
+                         .result.value(QStringLiteral("secret")).toString();
+        } catch (const IpcClientError&) {
+            secret = qEnvironmentVariable("FG_WEBHOOK_SECRET");
+        }
+        if (secret.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                              "webhook secret is not configured"};
+        }
+        QMessageAuthenticationCode code(QCryptographicHash::Sha256);
+        code.setKey(secret.toUtf8());
+        code.addData(timestamp);
+        code.addData(".");
+        code.addData(request.body());
+        if (!secureEquals(code.result().toHex(), signature)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                              "invalid webhook signature"};
+        }
+        return QStringLiteral("user-root");
+    }
+
+    const QByteArray simulator = request.headers().value("X-Simulator-Token").toByteArray();
+    if (!simulator.isEmpty()) {
+        const QByteArray configured = simulatorToken_.isEmpty()
+            ? qEnvironmentVariable("FG_SIMULATOR_TOKEN").toUtf8()
+            : simulatorToken_.toUtf8();
+        if (configured.isEmpty() || !secureEquals(simulator, configured)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                              "invalid simulator token"};
+        }
+        return QStringLiteral("user-root");
+    }
+
+    const QJsonObject context = requireSession(request);
+    requireCsrf(request);
+    requirePermission(context, QStringLiteral("incident.report"));
+    return context.value(QStringLiteral("user")).toObject()
+        .value(QStringLiteral("id")).toString();
+}
+
+void CoreServer::broadcastEvent(const QJsonObject& event) {
+    const QByteArray payload = QJsonDocument(event).toJson(QJsonDocument::Compact);
+    for (QWebSocket* socket : std::as_const(webSocketClients_)) {
+        if (socket && socket->isValid()) socket->sendTextMessage(QString::fromUtf8(payload));
+    }
+}
+
 bool CoreServer::hasPermission(const QJsonObject& context, const QString& permission) {
     if (context.value(QStringLiteral("user")).toObject()
             .value(QStringLiteral("isRoot")).toBool()) {
@@ -746,6 +849,60 @@ QHttpServerResponse CoreServer::updateDevice(const QHttpServerRequest& request,
     }
 }
 
+QHttpServerResponse CoreServer::ingestEvent(const QHttpServerRequest& request) {
+    try {
+        const QString actor = authenticateEventRequest(request);
+        const QJsonObject body = parseJsonObject(request);
+        const QString channelId = body.value(QStringLiteral("channelId")).toString().trimmed();
+        if (channelId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "channelId is required"};
+        }
+
+        const QJsonObject candidate = callDevice(QStringLiteral("event.candidate"), body).result;
+        QJsonObject eventParams = candidate;
+        eventParams.insert(QStringLiteral("requesterUserId"), actor);
+        eventParams.insert(QStringLiteral("payload"), body.value(QStringLiteral("payload")).toObject());
+        eventParams.insert(QStringLiteral("sourceType"),
+                           body.value(QStringLiteral("sourceType")).toString(QStringLiteral("simulator")));
+        const QJsonObject event = callData(QStringLiteral("event.ingest"), eventParams).result;
+        if (!event.value(QStringLiteral("isNew")).toBool()
+            && body.contains(QStringLiteral("dedupKey"))) {
+            return jsonResponse(QJsonObject{{"event", event}, {"duplicate", true}});
+        }
+
+        const QString eventType = candidate.value(QStringLiteral("eventType"))
+                                      .toString(QStringLiteral("manual"));
+        const QString title = body.contains(QStringLiteral("title"))
+            ? body.value(QStringLiteral("title")).toString()
+            : titleForEvent(eventType);
+        const QString description = body.value(QStringLiteral("description")).toString(
+            QStringLiteral("模拟事件 %1").arg(eventType));
+        const QJsonObject incident = callData(
+            QStringLiteral("incident.create"),
+            QJsonObject{{"requesterUserId", actor},
+                        {"eventId", event.value(QStringLiteral("eventId"))},
+                        {"channelId", candidate.value(QStringLiteral("channelId")).toString(channelId)},
+                        {"title", title},
+                        {"description", description},
+                        {"severity", candidate.value(QStringLiteral("severity")).toString(QStringLiteral("high"))},
+                        {"occurredAt", candidate.value(QStringLiteral("effectiveEventTime"))},
+                        {"idempotencyKey", candidate.value(QStringLiteral("dedupKey"))}})
+                                    .result;
+
+        broadcastEvent(QJsonObject{{"type", QStringLiteral("incident.created")},
+                                   {"payload", QJsonObject{{"incidentId", incident.value(QStringLiteral("id"))},
+                                                           {"status", incident.value(QStringLiteral("status"))},
+                                                           {"severity", incident.value(QStringLiteral("severity"))},
+                                                           {"occurredAt", incident.value(QStringLiteral("occurredAt"))}}}});
+        return jsonResponse(QJsonObject{{"event", event}, {"incident", incident}});
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
 QHttpServerResponse CoreServer::incidents(const QHttpServerRequest& request) {
     const QUrlQuery query(request.url());
     const QJsonObject params{
@@ -765,6 +922,34 @@ QHttpServerResponse CoreServer::incidentDetail(const QHttpServerRequest& request
     }
     return dataRead(request, QStringLiteral("incident.detail"),
                     QJsonObject{{"incidentId", incidentId}}, QStringLiteral("incident.view"));
+}
+
+QHttpServerResponse CoreServer::incidentAction(const QHttpServerRequest& request,
+                                                 const QString& incidentId) {
+    try {
+        if (incidentId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "incident not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        const QJsonObject body = parseJsonObject(request);
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        QJsonObject params = body;
+        params.insert(QStringLiteral("requesterUserId"), requesterId);
+        params.insert(QStringLiteral("incidentId"), incidentId);
+        const QJsonObject result = callData(QStringLiteral("incident.transition"), params).result;
+        broadcastEvent(QJsonObject{{"type", QStringLiteral("incident.updated")},
+                                   {"payload", QJsonObject{{"incidentId", incidentId},
+                                                           {"status", result.value(QStringLiteral("status"))},
+                                                           {"version", result.value(QStringLiteral("version"))}}}});
+        return jsonResponse(result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
 }
 
 QHttpServerResponse CoreServer::users(const QHttpServerRequest& request) {

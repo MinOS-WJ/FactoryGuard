@@ -298,6 +298,10 @@ private slots:
     void deviceManagementRoutes();
     void hlsProxyFlow();
     void evidenceProxyFlow();
+    void eventIngestFlow();
+    void duplicateEventAndInvalidSimulatorToken();
+    void sessionEventIngestFlow();
+    void incidentActionFlow();
     void cleanupTestCase();
 
 private:
@@ -1119,6 +1123,296 @@ void CoreSelftest::evidenceProxyFlow() {
     QCOMPARE(mediaServer.requests.at(0).value(QStringLiteral("params")).toObject()
                  .value(QStringLiteral("ticket")).toString(),
              QStringLiteral("opaque-evidence-ticket"));
+}
+
+void CoreSelftest::eventIngestFlow() {
+    const QJsonObject candidate{
+        {"eventId", QStringLiteral("candidate-1")},
+        {"channelId", QStringLiteral("ch-1")},
+        {"eventType", QStringLiteral("intrusion")},
+        {"severity", QStringLiteral("high")},
+        {"sourceType", QStringLiteral("rtsp")},
+        {"sourceId", QStringLiteral("fg-device-simulator")},
+        {"sourceOccurredAt", QStringLiteral("2026-11-30T08:00:00.000Z")},
+        {"effectiveEventTime", QStringLiteral("2026-11-30T08:00:00.000Z")},
+        {"rawCode", QStringLiteral("SIM-INTRUSION")},
+        {"dedupKey", QStringLiteral("device:ch-1:intrusion:1")}
+    };
+    const QJsonObject ingested{
+        {"eventId", QStringLiteral("event-1")},
+        {"effectiveEventTime", QStringLiteral("2026-11-30T08:00:00.000Z")},
+        {"isNew", true},
+        {"dedupKey", QStringLiteral("device:ch-1:intrusion:1")},
+        {"siteId", QStringLiteral("site-a")}
+    };
+    const QJsonObject incident{
+        {"id", QStringLiteral("incident-1")},
+        {"incidentNo", QStringLiteral("INC-20261130-000001")},
+        {"status", QStringLiteral("OPEN")},
+        {"severity", QStringLiteral("high")},
+        {"title", QStringLiteral("区域入侵")},
+        {"siteId", QStringLiteral("site-a")},
+        {"channelId", QStringLiteral("ch-1")},
+        {"occurredAt", QStringLiteral("2026-11-30T08:00:00.000Z")}
+    };
+
+    const QString deviceSocket = tempDir_.filePath(QStringLiteral("factoryguard-device.sock"));
+    ScriptedIpcServer deviceServer(deviceSocket, {
+        {QStringLiteral("event.candidate"), candidate, {}, {}}
+    });
+    deviceServer.start();
+    QVERIFY(deviceServer.waitUntilReady());
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        {QStringLiteral("event.ingest"), ingested, {}, {}},
+        {QStringLiteral("incident.create"), incident, {}, {}}
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer eventServer;
+    eventServer.setStaticRoot(tempDir_.path());
+    eventServer.setIpcDirectory(tempDir_.path());
+    eventServer.setSimulatorToken(QStringLiteral("simulator-secret"));
+    QString error;
+    QVERIFY2(eventServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 eventPort = eventServer.port();
+
+    const QByteArray requestBody = QByteArray(
+        R"({"channelId":"ch-1","eventType":"intrusion","severity":"high",)"
+        R"("dedupKey":"device:ch-1:intrusion:1","sourceType":"simulator",)"
+        R"("payload":{"object":"person","confidence":0.97}})");
+    const HttpResult response = request(
+        "POST", QStringLiteral("/api/events/ingest"),
+        {{"Content-Type", "application/json"}, {"X-Simulator-Token", "simulator-secret"}},
+        requestBody, eventPort);
+    QCOMPARE(response.status, 200);
+    const QJsonObject body = QJsonDocument::fromJson(response.body).object();
+    QCOMPARE(body.value(QStringLiteral("event")).toObject()
+                 .value(QStringLiteral("eventId")).toString(), QStringLiteral("event-1"));
+    QCOMPARE(body.value(QStringLiteral("incident")).toObject()
+                 .value(QStringLiteral("id")).toString(), QStringLiteral("incident-1"));
+    QVERIFY(!body.contains(QStringLiteral("duplicate")));
+
+    QVERIFY2(deviceServer.wait(6000), "scripted device IPC server did not stop");
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(deviceServer.failure.isEmpty(), qPrintable(deviceServer.failure));
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(deviceServer.methods, QStringList({QStringLiteral("event.candidate")}));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("event.ingest"), QStringLiteral("incident.create")}));
+
+    const QJsonObject eventParams = dataServer.requests.at(0)
+                                        .value(QStringLiteral("params")).toObject();
+    QCOMPARE(eventParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+    QCOMPARE(eventParams.value(QStringLiteral("sourceType")).toString(),
+             QStringLiteral("simulator"));
+    QCOMPARE(eventParams.value(QStringLiteral("payload")).toObject()
+                 .value(QStringLiteral("confidence")).toDouble(), 0.97);
+
+    const QJsonObject incidentParams = dataServer.requests.at(1)
+                                           .value(QStringLiteral("params")).toObject();
+    QCOMPARE(incidentParams.value(QStringLiteral("eventId")).toString(), QStringLiteral("event-1"));
+    QCOMPARE(incidentParams.value(QStringLiteral("title")).toString(), QStringLiteral("区域入侵"));
+    QCOMPARE(incidentParams.value(QStringLiteral("idempotencyKey")).toString(),
+             QStringLiteral("device:ch-1:intrusion:1"));
+}
+
+void CoreSelftest::duplicateEventAndInvalidSimulatorToken() {
+    const QJsonObject candidate{
+        {"eventId", QStringLiteral("candidate-duplicate")},
+        {"channelId", QStringLiteral("ch-1")},
+        {"eventType", QStringLiteral("motion")},
+        {"severity", QStringLiteral("warning")},
+        {"sourceType", QStringLiteral("rtsp")},
+        {"effectiveEventTime", QStringLiteral("2026-11-30T08:10:00.000Z")},
+        {"dedupKey", QStringLiteral("device:ch-1:motion:1")}
+    };
+    const QJsonObject duplicate{
+        {"eventId", QStringLiteral("event-original")},
+        {"effectiveEventTime", QStringLiteral("2026-11-30T08:00:00.000Z")},
+        {"isNew", false},
+        {"dedupKey", QStringLiteral("device:ch-1:motion:1")}
+    };
+
+    const QString deviceSocket = tempDir_.filePath(QStringLiteral("factoryguard-device.sock"));
+    ScriptedIpcServer deviceServer(deviceSocket, {
+        {QStringLiteral("event.candidate"), candidate, {}, {}}
+    });
+    deviceServer.start();
+    QVERIFY(deviceServer.waitUntilReady());
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        {QStringLiteral("event.ingest"), duplicate, {}, {}}
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer eventServer;
+    eventServer.setStaticRoot(tempDir_.path());
+    eventServer.setIpcDirectory(tempDir_.path());
+    eventServer.setSimulatorToken(QStringLiteral("simulator-secret"));
+    QString error;
+    QVERIFY2(eventServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 eventPort = eventServer.port();
+
+    const HttpResult duplicateResponse = request(
+        "POST", QStringLiteral("/api/events/ingest"),
+        {{"Content-Type", "application/json"}, {"X-Simulator-Token", "simulator-secret"}},
+        QByteArray(R"({"channelId":"ch-1","eventType":"motion","dedupKey":"device:ch-1:motion:1"})"),
+        eventPort);
+    QCOMPARE(duplicateResponse.status, 200);
+    const QJsonObject duplicateBody = QJsonDocument::fromJson(duplicateResponse.body).object();
+    QVERIFY(duplicateBody.value(QStringLiteral("duplicate")).toBool());
+    QCOMPARE(duplicateBody.value(QStringLiteral("event")).toObject()
+                 .value(QStringLiteral("eventId")).toString(), QStringLiteral("event-original"));
+
+    QVERIFY2(deviceServer.wait(6000), "scripted device IPC server did not stop");
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(deviceServer.failure.isEmpty(), qPrintable(deviceServer.failure));
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods, QStringList({QStringLiteral("event.ingest")}));
+
+    const HttpResult invalidToken = request(
+        "POST", QStringLiteral("/api/events/ingest"),
+        {{"Content-Type", "application/json"}, {"X-Simulator-Token", "wrong-secret"}},
+        QByteArray(R"({"channelId":"ch-1"})"), eventPort);
+    QCOMPARE(invalidToken.status, 401);
+    QCOMPARE(QJsonDocument::fromJson(invalidToken.body).object()
+                 .value(QStringLiteral("error")).toObject()
+                 .value(QStringLiteral("code")).toString(), QStringLiteral("UNAUTHORIZED"));
+}
+
+void CoreSelftest::sessionEventIngestFlow() {
+    const QJsonObject user{{"id", QStringLiteral("user-root")},
+                           {"username", QStringLiteral("root")},
+                           {"displayName", QStringLiteral("Root")},
+                           {"isRoot", true}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{}},
+                              {"siteIds", QJsonArray{}},
+                              {"authzVersion", 1}};
+    const QJsonObject candidate{
+        {"channelId", QStringLiteral("ch-1")},
+        {"eventType", QStringLiteral("manual")},
+        {"severity", QStringLiteral("high")},
+        {"effectiveEventTime", QStringLiteral("2026-11-30T09:00:00.000Z")},
+        {"dedupKey", QStringLiteral("manual:ch-1:1")}
+    };
+    const QJsonObject event{{"eventId", QStringLiteral("event-manual")},
+                            {"isNew", true},
+                            {"dedupKey", QStringLiteral("manual:ch-1:1")}};
+    const QJsonObject incident{{"id", QStringLiteral("incident-manual")},
+                               {"status", QStringLiteral("OPEN")},
+                               {"severity", QStringLiteral("high")},
+                               {"occurredAt", QStringLiteral("2026-11-30T09:00:00.000Z")}};
+
+    const QString deviceSocket = tempDir_.filePath(QStringLiteral("factoryguard-device.sock"));
+    ScriptedIpcServer deviceServer(deviceSocket, {
+        {QStringLiteral("event.candidate"), candidate, {}, {}}
+    });
+    deviceServer.start();
+    QVERIFY(deviceServer.waitUntilReady());
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        {QStringLiteral("auth.validate"), context, {}, {}},
+        {QStringLiteral("event.ingest"), event, {}, {}},
+        {QStringLiteral("incident.create"), incident, {}, {}}
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer eventServer;
+    eventServer.setStaticRoot(tempDir_.path());
+    eventServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(eventServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 eventPort = eventServer.port();
+
+    const HttpResult response = request(
+        "POST", QStringLiteral("/api/events/ingest"),
+        {{"Content-Type", "application/json"},
+         {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"}},
+        QByteArray(R"({"channelId":"ch-1","eventType":"manual","dedupKey":"manual:ch-1:1",)"
+                   R"("title":"人工复核","description":"操作员上报"})"),
+        eventPort);
+    QCOMPARE(response.status, 200);
+    const QJsonObject body = QJsonDocument::fromJson(response.body).object();
+    QCOMPARE(body.value(QStringLiteral("incident")).toObject()
+                 .value(QStringLiteral("id")).toString(), QStringLiteral("incident-manual"));
+
+    QVERIFY2(deviceServer.wait(6000), "scripted device IPC server did not stop");
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(deviceServer.failure.isEmpty(), qPrintable(deviceServer.failure));
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("event.ingest"),
+                          QStringLiteral("incident.create")}));
+    const QJsonObject incidentParams = dataServer.requests.at(2)
+                                           .value(QStringLiteral("params")).toObject();
+    QCOMPARE(incidentParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+    QCOMPARE(incidentParams.value(QStringLiteral("title")).toString(), QStringLiteral("人工复核"));
+    QCOMPARE(incidentParams.value(QStringLiteral("description")).toString(),
+             QStringLiteral("操作员上报"));
+}
+
+void CoreSelftest::incidentActionFlow() {
+    const QJsonObject user{{"id", QStringLiteral("user-root")},
+                           {"username", QStringLiteral("root")},
+                           {"displayName", QStringLiteral("Root")},
+                           {"isRoot", true}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{}},
+                              {"siteIds", QJsonArray{}},
+                              {"authzVersion", 1}};
+    const QJsonObject transition{{"id", QStringLiteral("incident-1")},
+                                 {"status", QStringLiteral("ACKNOWLEDGED")},
+                                 {"version", 2}};
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        {QStringLiteral("auth.validate"), context, {}, {}},
+        {QStringLiteral("incident.transition"), transition, {}, {}}
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer actionServer;
+    actionServer.setStaticRoot(tempDir_.path());
+    actionServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(actionServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 actionPort = actionServer.port();
+
+    const HttpResult response = request(
+        "POST", QStringLiteral("/api/incidents/incident-1/actions"),
+        {{"Content-Type", "application/json"},
+         {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"}},
+        QByteArray(R"({"action":"acknowledge","expectedVersion":1,"note":"received"})"),
+        actionPort);
+    QCOMPARE(response.status, 200);
+    const QJsonObject body = QJsonDocument::fromJson(response.body).object();
+    QCOMPARE(body.value(QStringLiteral("status")).toString(), QStringLiteral("ACKNOWLEDGED"));
+    QCOMPARE(body.value(QStringLiteral("version")).toInt(), 2);
+
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("incident.transition")}));
+    const QJsonObject params = dataServer.requests.at(1)
+                                   .value(QStringLiteral("params")).toObject();
+    QCOMPARE(params.value(QStringLiteral("requesterUserId")).toString(), QStringLiteral("user-root"));
+    QCOMPARE(params.value(QStringLiteral("incidentId")).toString(), QStringLiteral("incident-1"));
+    QCOMPARE(params.value(QStringLiteral("action")).toString(), QStringLiteral("acknowledge"));
+    QCOMPARE(params.value(QStringLiteral("expectedVersion")).toInt(), 1);
+    QCOMPARE(params.value(QStringLiteral("note")).toString(), QStringLiteral("received"));
 }
 
 void CoreSelftest::cleanupTestCase() {

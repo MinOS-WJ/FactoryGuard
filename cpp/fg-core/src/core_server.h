@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTcpServer>
 #include <QVector>
@@ -16,6 +17,7 @@
 
 class QHttpServerRequest;
 class QHttpServerResponder;
+class QWebSocket;
 
 namespace factoryguard::core {
 
@@ -29,6 +31,7 @@ public:
     void setStaticRoot(const QString& path);
     void setIpcDirectory(const QString& path);
     void setCookieSecure(bool enabled);
+    void setSimulatorToken(const QString& token);
     void enableM1TestFixtures(bool enabled);
     bool listen(const QHostAddress& address, quint16 port, QString* errorMessage);
     quint16 port() const;
@@ -50,8 +53,10 @@ private:
     QHttpServerResponse discoverDevices(const QHttpServerRequest& request);
     QHttpServerResponse importDevices(const QHttpServerRequest& request);
     QHttpServerResponse updateDevice(const QHttpServerRequest& request, const QString& deviceId);
+    QHttpServerResponse ingestEvent(const QHttpServerRequest& request);
     QHttpServerResponse incidents(const QHttpServerRequest& request);
     QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
+    QHttpServerResponse incidentAction(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse createHlsSession(const QHttpServerRequest& request, const QString& channelId);
     QHttpServerResponse hlsPlaylist(const QHttpServerRequest& request, const QString& sessionId);
     QHttpServerResponse hlsSegment(const QHttpServerRequest& request, const QString& sessionId,
@@ -75,6 +80,8 @@ private:
     void pruneHlsSessions();
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;
     void requireCsrf(const QHttpServerRequest& request) const;
+    QString authenticateEventRequest(const QHttpServerRequest& request) const;
+    void broadcastEvent(const QJsonObject& event);
     static bool hasPermission(const QJsonObject& context, const QString& permission);
     static void requirePermission(const QJsonObject& context, const QString& permission,
                                   const QString& siteId = {});
@@ -97,6 +104,8 @@ private:
     };
     QHash<QString, HlsProxySession> hlsSessions_;
     QHash<QString, QVector<qint64>> loginFailures_;
+    QSet<QWebSocket*> webSocketClients_;
+    QString simulatorToken_;
     bool cookieSecure_ = false;
     bool m1TestFixtures_ = false;
 };
