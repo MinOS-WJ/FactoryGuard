@@ -25,7 +25,7 @@ ERROR_SEM_TIMEOUT = 121
 
 kernel32: Any
 if IS_WINDOWS:
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
     kernel32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
     kernel32.CreateFileW.restype = ctypes.c_void_p
     kernel32.ReadFile.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
@@ -83,7 +83,7 @@ class PipeClient:
                 handle = kernel32.CreateFileW(str(self.endpoint), GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
                 if handle != INVALID_HANDLE_VALUE:
                     return handle
-                err = ctypes.get_last_error()
+                err = getattr(ctypes, "get_last_error")()
                 if err not in (ERROR_PIPE_BUSY, ERROR_FILE_NOT_FOUND) or time.monotonic() >= deadline:
                     raise IpcError("UNAVAILABLE", f"cannot connect to {self.module} pipe ({err})", True)
                 time.sleep(0.05)

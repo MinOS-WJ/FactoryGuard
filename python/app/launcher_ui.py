@@ -22,8 +22,8 @@ JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 if os.name == "nt":
     import ctypes
 
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
+    _user32 = getattr(ctypes, "WinDLL")("user32", use_last_error=True)
     _kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
     _kernel32.CreateMutexW.restype = ctypes.c_void_p
     _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
@@ -70,7 +70,7 @@ def acquire_launcher_instance() -> bool:
     handle = _kernel32.CreateMutexW(None, 0, "Local\\FactoryGuard30Launcher")
     if not handle:
         return True
-    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+    if getattr(ctypes, "get_last_error")() == 183:  # ERROR_ALREADY_EXISTS
         _kernel32.CloseHandle(handle)
         _user32.MessageBoxW(
             0,

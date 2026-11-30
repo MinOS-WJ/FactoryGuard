@@ -22,7 +22,7 @@ JobObjectExtendedLimitInformation = 9
 if IS_WINDOWS:
     import ctypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
     kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
     kernel32.CreateJobObjectW.restype = ctypes.c_void_p
     kernel32.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
@@ -58,15 +58,15 @@ if IS_WINDOWS:
         def __init__(self) -> None:
             self.handle = kernel32.CreateJobObjectW(None, None)
             if not self.handle:
-                raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
+                raise OSError(getattr(ctypes, "get_last_error")(), "CreateJobObjectW failed")
             info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             if not kernel32.SetInformationJobObject(self.handle, JobObjectExtendedLimitInformation, ctypes.byref(info), ctypes.sizeof(info)):
-                raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
+                raise OSError(getattr(ctypes, "get_last_error")(), "SetInformationJobObject failed")
 
         def assign(self, process: subprocess.Popen[Any]) -> None:
             if not kernel32.AssignProcessToJobObject(self.handle, ctypes.c_void_p(process._handle)):  # type: ignore[attr-defined]
-                raise OSError(ctypes.get_last_error(), f"AssignProcessToJobObject failed for pid {process.pid}")
+                raise OSError(getattr(ctypes, "get_last_error")(), f"AssignProcessToJobObject failed for pid {process.pid}")
 
         def close(self) -> None:
             if self.handle:

@@ -26,7 +26,7 @@ IS_WINDOWS = sys.platform == "win32"
 
 kernel32: Any
 if IS_WINDOWS:
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
     kernel32.CreateNamedPipeW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
     kernel32.CreateNamedPipeW.restype = ctypes.c_void_p
     kernel32.ConnectNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
@@ -107,12 +107,12 @@ def _serve_windows(handler: Callable[[dict[str, Any]], dict[str, Any]], handler_
             None,
         )
         if handle == INVALID_HANDLE_VALUE:
-            print(f"agent chat pipe unavailable: {ctypes.get_last_error()}", flush=True)
+            print(f"agent chat pipe unavailable: {getattr(ctypes, 'get_last_error')()}", flush=True)
             time.sleep(1)
             continue
         try:
             connected = kernel32.ConnectNamedPipe(handle, None)
-            if not connected and ctypes.get_last_error() != 535:
+            if not connected and getattr(ctypes, "get_last_error")() != 535:
                 continue
             request = _read_frame(handle)
             _write_frame(handle, _respond(handler, request, handler_lock))
