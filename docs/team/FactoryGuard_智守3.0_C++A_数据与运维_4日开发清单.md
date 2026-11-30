@@ -1,10 +1,10 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜C++ A（fg-data / fg-ops）
 
-> 文档版本：V1.3  
-> 编写日期：2026-11-28  
-> 执行周期：2026-11-28 至 2026-12-01（D1～D4）  
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`  
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2  
+> 文档版本：V1.3
+> 编写日期：2026-11-28
+> 执行周期：2026-11-28 至 2026-12-01（D1～D4）
+> 工作目录：`C:\Users\13871\Desktop\FG3.0`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
 > 角色定位：C++ 数据和运维小头，负责唯一 SQLite 模块和当前运维快照模块
 
 ## 1. 四天结果定义
@@ -20,14 +20,14 @@ fg-ops：当前指标快照和阈值判断
   └── 不打开数据库，不写媒体文件
 ```
 
-D2 12:00 前必须提供可登录、可读取频道、可创建险情的数据接口。  
+D2 12:00 前必须提供可登录、可读取频道、可创建险情的数据接口。
 D4 结束前 `fg-data` 和 `fg-ops` 都必须能独立编译、独立启动、独立重启，并支撑 4 路模拟频道连续运行 2 小时。
 
 ## 2. 优先级和冻结范围
 
 ### P0 必须完成
 
-- `fg-data` 独立 CMake 子项目，拥有独立 Named Pipe、公开接口、测试和 `doctor`。
+- `fg-data` 独立 CMake 子项目，拥有独立 Unix Domain Socket、公开接口、测试和 `doctor`。
 - `factoryguard.db` 与 `agent_scheduler.db` 两套 schema、迁移、事务和 WAL。
 - 唯一应用 root、权限点目录、用户权限、场所范围和会话。
 - 登录、当前用户、频道查询、险情创建/查询/状态转换、证据状态、审计。
@@ -59,7 +59,7 @@ Qt：C:\Qt\6.8.3\mingw_64，Qt 6.8.3
 标准：C++20
 ```
 
-建议两个模块均只依赖 Qt Core/Concurrent 和 Windows SDK；不创建共享 C++ 基础库。
+建议两个模块均只依赖 Qt Core/Concurrent 和 Linux 系统开发库；不创建共享 C++ 基础库。
 
 ```powershell
 $env:CMAKE_PREFIX_PATH='C:\Qt\6.8.3\mingw_64'
@@ -89,9 +89,9 @@ cpp/fg-data/
 
 ### 3.3 密码和外部服务密钥
 
-- 密码哈希优先使用 Argon2id；若四天内无法接入可用 Argon2id 库，演示版允许使用 Windows CNG PBKDF2-HMAC-SHA256 作为临时兼容层，但必须在代码和报告中标记 `TODO: production hash review`。
+- 密码哈希优先使用 Argon2id；若四天内无法接入可用 Argon2id 库，演示版允许使用 OpenSSL PBKDF2-HMAC-SHA256 作为临时兼容层，但必须在代码和报告中标记 `TODO: production hash review`。
 - 当前 SQLite 不使用数据库密钥，数据库路径由 `fg-data` 配置读取。
-- Windows DPAPI 通过 Windows CNG/CryptoAPI 调用；不要把密钥写进日志或 `doctor`。
+- AES-256-GCM 通过 OpenSSL 调用；不要把密钥写进日志或 `doctor`。
 - `fg-data` 只负责配置和密钥的加密存储及单次取用，不执行 LLM、Webhook、SMTP 或短信网络请求；这些请求全部由 Python 发起。
 
 ### 3.4 目录所有权
@@ -106,14 +106,14 @@ cpp/fg-data/
 
 ## 4. 固定接口基线
 
-### 4.1 Named Pipe 和消息
+### 4.1 Unix Domain Socket 和消息
 
-- `fg-data`：`\\.\pipe\factoryguard-data`
-- `fg-ops`：`\\.\pipe\factoryguard-ops`
+- `fg-data`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock`
+- `fg-ops`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock`
 - 控制帧：4 字节 little-endian 长度 + UTF-8 JSON。
 - 每模块实现：`ping`、`version.get`、`doctor.get`、`shutdown`。
 
-`doctor.get` 返回模块名、版本、PID、状态、启动时间、检查项、依赖、最近错误和能力列表。  
+`doctor.get` 返回模块名、版本、PID、状态、启动时间、检查项、依赖、最近错误和能力列表。
 状态：`STARTING / READY / DEGRADED / FAILED / STOPPING`。
 
 ### 4.2 `fg-data` 最小命令集
@@ -135,7 +135,7 @@ cpp/fg-data/
 | 消息 | `outbox.claim`、`outbox.complete` |
 | 审计 | `audit.append`、`audit.query` |
 
-`fg-data` 至少提供 Agent Tool：`incident.list`、`incident.detail`、`evidence.status`。  
+`fg-data` 至少提供 Agent Tool：`incident.list`、`incident.detail`、`evidence.status`。
 `evidence.lookup` 返回短期 `evidence_ticket`，不能把文件路径直接返回给 Python。
 
 ### 4.3 `fg-ops` 最小命令集
@@ -173,7 +173,7 @@ agent_finding, agent_report, agent_report_citation,
 assistant_conversation, assistant_message, assistant_citation
 ```
 
-两个文件都由 `fg-data` 管理，独立备份、独立完整性检查，不做跨文件事务。  
+两个文件都由 `fg-data` 管理，独立备份、独立完整性检查，不做跨文件事务。
 跨文件关系只做逻辑引用，写入前校验，不建立跨数据库外键。
 
 ### 5.3 必做约束
@@ -194,7 +194,7 @@ assistant_conversation, assistant_message, assistant_citation
 
 - [ ] 建立 `cpp/fg-data/CMakeLists.txt`、`include/`、`src/`、`tests/`。
 - [ ] 建立 `cpp/fg-ops/CMakeLists.txt`、`include/`、`src/`、`tests/`。
-- [ ] 两个模块各自实现 Named Pipe、JSON 消息帧、`ping/version.get/doctor.get/shutdown`。
+- [ ] 两个模块各自实现 Unix Domain Socket、JSON 消息帧、`ping/version.get/doctor.get/shutdown`。
 - [ ] 初始化两个 SQLite 文件，完成 schema 版本表和最小迁移。
 - [ ] 建立唯一 root 部分唯一索引和 root 删除/停用保护。
 - [ ] 建立权限点目录种子数据和 is_management 字段。
@@ -230,7 +230,7 @@ ctest --test-dir build/fg-ops --output-on-failure
 - [ ] 写 `incident_action` 和 `audit_log`；实现幂等结果。
 - [ ] 实现 `evidence.status/update` 和 `recording.segment.complete`。
 - [ ] 实现 `outbox.claim/complete`。
-- [ ] 实现 `provider.config.get/set`、`provider.secret.get`、`integration.secret.get`，密钥使用 DPAPI 加密保存，禁止日志泄露。
+- [ ] 实现 `provider.config.get/set`、`provider.secret.get`、`integration.secret.get`，密钥使用 AES-256-GCM 加密保存，禁止日志泄露。
 - [ ] Python 在 12:00 前完成登录和 `/api/me` 真接口联调。
 
 D2 验收：

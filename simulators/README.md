@@ -10,9 +10,9 @@ MediaMTX 是独立便携可执行程序，不是 Python 库。FFmpeg CLI 只用�
 
 ## 图形化使用
 
-双击 `testbuild\rtsp-simulator\rtsp-simulator.exe` 打开控制窗口：
+在 Linux 开发环境中运行 `python3 simulators/rtsp_cli.py` 打开控制窗口：
 
 - 选择通道数。
 - 点击“启动推流”后访问 `rtsp://127.0.0.1:8554/ch1` 至 `/ch4`。
 - 点击“停止推流”或关闭窗口会回收 MediaMTX 与 FFmpeg。
-- 主程序启动器已经运行时，推流工具会自动以 `--headless` 启动；不要重复打开独立工具，否则会提示 `8554` 端口占用。
+- 主程序已经运行时，推流运行时以 `--headless` 启动；不要重复启动独立工具，否则会提示 `8554` 端口占用。

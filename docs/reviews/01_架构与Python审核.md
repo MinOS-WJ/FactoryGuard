@@ -14,14 +14,14 @@
 
 1. Python 是否承载全部应用层网络：浏览器、HLS、LLM、Webhook、SMTP、短信。
 2. Python 是否直接打开 SQLite、读取媒体文件、链接 FFmpeg 或接摄像头协议。
-3. Python 与 C++ 是否只通过 Named Pipe；是否存在另一种业务网络 IPC。
+3. Python 与 C++ 是否只通过 Unix Domain Socket；是否存在另一种业务网络 IPC。
 4. LLM Provider 配置和密钥是否由 `fg-data` 加密保存；Python 是否只在请求期间临时取用且不记录。
 5. Webhook HMAC、WebSocket 鉴权、CSRF、SSRF 白名单、超时和重试。
 6. Agent 是否只有 6 个只读业务工具，是否存在业务写工具或确认后执行路径。
 7. Agent 任务写入是否受 `agent_owner`、Schema、范围、状态机和幂等校验。
 8. 风险报告是否按查看者权限二次脱敏。
 9. 唯一 root、逐用户逐条授权、无角色模板是否被破坏。
-10. Job Object、launcher 手动启动、不自动拉起、不热更新。
+10. Linux 进程组、launcher 手动启动、不自动拉起、不热更新。
 
 ## 必须执行的检查
 

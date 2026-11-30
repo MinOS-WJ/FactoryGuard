@@ -4,6 +4,7 @@
 
 - `architecture/FactoryGuard_智守3.0开发目标与实施计划.md`
 - `architecture/FactoryGuard_智守3.0_数据流与业务设计.md`
+- `architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md`
 - `team/FactoryGuard_智守3.0_队长_Python与Agent_4日开发清单.md`
 - `team/FactoryGuard_智守3.0_C++A_数据与运维_4日开发清单.md`
 - `team/FactoryGuard_智守3.0_C++B_设备与媒体_4日开发清单.md`

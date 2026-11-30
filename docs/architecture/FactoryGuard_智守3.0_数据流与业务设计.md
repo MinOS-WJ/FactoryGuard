@@ -1,12 +1,12 @@
 # FactoryGuard 智守 3.0 数据流与业务设计
 
-> 文档版本：V2.5  
-> 修订日期：2026-11-28  
-> 修订说明：全部应用层网络改由 Python 承载；C++ 收敛为 4 个模块；数据库加密和软件 RAID 完全移出 3.0 应用范围。  
-> 编制日期：2026-11-26  
-> 产品基线：FactoryGuard 智守 3.0  
-> 参考基线：3.0 开发目标与实施计划、2.0 SSDD/SDD/DBDD/DRD/SRS、2.0 源码与全周期文档  
-> 文档状态：开发设计基线  
+> 文档版本：V2.5
+> 修订日期：2026-11-28
+> 修订说明：全部应用层网络改由 Python 承载；C++ 收敛为 4 个模块；数据库加密和软件 RAID 完全移出 3.0 应用范围。
+> 编制日期：2026-11-26
+> 产品基线：FactoryGuard 智守 3.0
+> 参考基线：3.0 开发目标与实施计划、2.0 SSDD/SDD/DBDD/DRD/SRS、2.0 源码与全周期文档
+> 文档状态：开发设计基线
 > 图形格式：Mermaid，直接嵌入 Markdown
 
 ## 1. 文档目的
@@ -52,7 +52,7 @@
 - **C++ 模块层由多个完全独立模块组成**。每个模块独立进程、独立本机 IPC、独立 CMake 工程和独立公开接口，不存在单一后端核心进程。
 - **SQLite 由 `fg-data` 模块独占管理**。Python Gateway 不打开数据库文件、不持有数据库连接、不执行 SQL、不读取录像或证据文件。
 - **Python Gateway 只负责浏览器侧页面、HTTP/WebSocket、认证会话和高层业务调度**。业务决策可以留在 Python，但所有业务数据读取和持久化必须通过 IPC 命令完成；Python 仅可读取自身发布包内的前端静态资源，不能访问数据目录。
-- **Python 与 C++ 只通过本机 IPC 通信**。Windows 使用 Named Pipe，Ubuntu 使用受权限保护的 Unix Domain Socket。
+- **Python 与 C++ 只通过本机 IPC 通信**。Linux 使用 Unix Domain Socket，Ubuntu 使用受权限保护的 Unix Domain Socket。
 - **媒体字节由 C++ 通过 IPC 流提供**。Python 只做浏览器侧 HTTP/WebSocket 转发，不解析、不转封装、不切片、不读取媒体文件。
 - **SQLite 不保存视频、缩略图或大文件二进制**，只保存路径、大小、编码、校验值、状态和时间范围。
 - **大模型不直接访问数据库、文件系统或设备凭据**。授权事实由 C++ 模块层 查询后经 IPC 提供给 Python，再由 Python 构造受控问询。
@@ -120,7 +120,7 @@
 以下作为设计基线，最终以现场联调和测试报告为准：
 
 - 测试至少覆盖 4 个模拟频道并连续运行 2 小时；实际频道数量、磁盘容量和录像配额可配置。
-- 首版仅支持 Windows 10/11 x64，所有进程位于同一台服务器。
+- 首版仅支持 Ubuntu 26.04.1 LTS x64，所有进程位于同一台服务器。
 - 浏览器只访问 Python 业务服务的 HTTPS/WSS。Python 与 C++ 的 IPC 不使用网络端口；`fg-device` 和 `fg-media` 可按协议要求开放受控的设备控制或媒体接收端口，这些端口不承载业务 API。
 - Python 业务服务与每个 C++ 模块使用独立本机 IPC 通信。
 - SQLite 数据库文件必须放在本地磁盘，不放在 SMB/NFS 共享目录，并且只由 `fg-data` 打开；录像和证据可以放本地盘或 NAS，但只由 `fg-media` 访问。
@@ -141,7 +141,7 @@
 | Qt | `C:\Qt\6.8.3\mingw_64` | 可选 Qt Core/Network，不作为业务架构依赖 |
 | FFmpeg 开发包 | `vendor/downloads/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip` | 固定 GPL shared 9.0，SHA256 `9761E7E5099D3E33503D2075C9EDA8DC6A7C297C6044E6F61D59952381C1BC49`，解压到 `cpp/fg-media/ffmpeg/` |
 | FFmpeg 目标库 | `libavformat/libavcodec/libavutil/libswscale/libswresample` | C++ 直接链接，不使用 CLI 子进程 |
-| 目标平台 | Windows 10/11 x64 | 首版不做 Linux 兼容 |
+| 目标平台 | Ubuntu 26.04.1 LTS x64 | 首版不做 Linux 兼容 |
 
 当前 `factoryguard` 环境缺少 `fastapi`、`uvicorn`、`pydantic`、`httpx`、`websockets`、`pywin32`、`aiosmtplib`、`ruff` 和 `mypy`；这些需要按 3.0 的 `requirements` 单独安装和锁定。
 
@@ -151,10 +151,10 @@
 
 | 模块 | 职责 | 数据库权限 | 独立本机 IPC |
 | --- | --- | --- | --- |
-| `fg-device` | GB/T 28181、ONVIF、RTSP 设备发现/配置、事件和控制信令 | 无 | `\\.\pipe\factoryguard-device` |
-| `fg-media` | RTSP 媒体接入、libav*、录像、HLS、MP4 证据、缩略图和文件校验 | 无 | `\\.\pipe\factoryguard-media` |
-| `fg-data` | 唯一 SQLite 模块，管理 `factoryguard.db`、`agent_scheduler.db`、迁移、事务、备份和查询 | 唯一所有者 | `\\.\pipe\factoryguard-data` |
-| `fg-ops` | 主机指标、模块健康、SQLite 健康摘要、媒体健康和阈值判断 | 无；SQLite/媒体健康来自对应模块 `doctor`，由 Python 汇总输入 | `\\.\pipe\factoryguard-ops` |
+| `fg-device` | GB/T 28181、ONVIF、RTSP 设备发现/配置、事件和控制信令 | 无 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock` |
+| `fg-media` | RTSP 媒体接入、libav*、录像、HLS、MP4 证据、缩略图和文件校验 | 无 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock` |
+| `fg-data` | 唯一 SQLite 模块，管理 `factoryguard.db`、`agent_scheduler.db`、迁移、事务、备份和查询 | 唯一所有者 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock` |
+| `fg-ops` | 主机指标、模块健康、SQLite 健康摘要、媒体健康和阈值判断 | 无；SQLite/媒体健康来自对应模块 `doctor`，由 Python 汇总输入 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock` |
 
 跨模块流程由 Python 业务层编排。例如 `fg-device` 生成加密的 `media_stream_ticket`，Python 只转发票据，`fg-media` 解密后建立媒体会话；两个模块不直接调用。Python、浏览器和 Agent 不接触 RTSP 地址、设备账号或密码。
 
@@ -189,7 +189,7 @@ cpp/
 └── CMakeLists.txt       # 可选统一编排，不是独立编译前置
 ```
 
-不提供共享编译接口库。各模块只共享文字规范：Named Pipe 命名、长度前缀、错误码、版本握手、`doctor` 字段和审计字段。
+不提供共享编译接口库。各模块只共享文字规范：Unix Domain Socket 命名、长度前缀、错误码、版本握手、`doctor` 字段和审计字段。
 
 FFmpeg 压缩包解压后要求 `cpp/fg-media/ffmpeg/include`、`lib`、`bin`、`LICENSE` 直接存在。`fg-media` 使用 `FFMPEG_ROOT` 和 imported targets 链接 libav 库并复制运行 DLL。
 
@@ -198,9 +198,9 @@ FFmpeg 压缩包解压后要求 `cpp/fg-media/ffmpeg/include`、`lib`、`bin`、
 #### Python 进程与 Agent 边界
 
 - launcher 只启动 Python 业务层。
-- Python 业务层是由 launcher 手动启动的 Windows 常驻进程。
+- Python 业务层是由 launcher 手动启动的 Linux 常驻进程。
 - Python 业务层按需启停 C++ 模块，读取 doctor、维护版本和健康握手；首版不做热更新。
-- Windows 使用 Job Object、Linux 使用 POSIX 进程组回收 Agent 和 C++ 子进程；Python 异常退出时统一终止子进程，避免端口和 Named Pipe 残留。
+- Linux 使用独立会话和进程组回收 Agent 和 C++ 子进程；Python 异常退出时统一终止子进程，避免端口和 Unix Domain Socket 残留。
 - Python 业务层负责页面、会话、高层编排、IPC 调度和全部应用层网络：LLM、Webhook、SMTP/短信、浏览器 HTTP/WebSocket 和 HLS 代理。
 - Python 不打开 SQLite 文件，不读取媒体文件、不链接 FFmpeg、不直接接摄像头协议；LLM API Key 等持久化密钥仍由 `fg-data` 加密保存，Python 仅在单次网络请求期间临时取用。
 - 分工原则：Python 承载低带宽但调度复杂的应用层网络；C++ 承载重但边界清晰的设备面、媒体、文件和数据库 IO。
@@ -217,7 +217,7 @@ FFmpeg 压缩包解压后要求 `cpp/fg-media/ffmpeg/include`、`lib`、`bin`、
 | 浏览器 HTTPS、WSS、HLS 代理 | Python | 应用层网络、会话、权限和限流 |
 | LLM HTTP、Webhook、SMTP、短信 | Python | 全部应用层出站和入站网络 |
 | GB/T 28181、ONVIF、RTSP/RTP 摄像头网络 | `fg-device` / `fg-media` | 设备面 IO，Python 不接触摄像头 |
-| Python 与 C++ IPC | Named Pipe | 不占用网络端口 |
+| Python 与 C++ IPC | Unix Domain Socket | 不占用网络端口 |
 | SQLite、录像、证据、主机指标 | C++ | 重但边界清晰的本地 IO |
 
 Python 擅长处理低带宽但调度复杂的网络流程；C++ 处理数据量大、生命周期确定、适合本地资源管理的 IO。
@@ -430,7 +430,7 @@ flowchart TB
 | BR-012 | 大模型不接收设备密码、原始视频帧、完整数据库表或未授权场所数据。 |
 | BR-013 | 场所、区域、设备删除采用停用或软删除，历史险情依靠名称快照保持可读。 |
 | BR-014 | Python Gateway 不直接访问 SQLite、媒体文件、FFmpeg 或设备协议；所有数据与 IO 请求通过 IPC 调用 C++ 模块层。 |
-| BR-015 | Python 与 C++ 的通信只使用本机 Named Pipe；只有 `fg-device` 和 `fg-media` 可按协议要求开放设备控制或媒体接收端口，且必须做网卡绑定、端口范围、防火墙和审计。 |
+| BR-015 | Python 与 C++ 的通信只使用本机 Unix Domain Socket；只有 `fg-device` 和 `fg-media` 可按协议要求开放设备控制或媒体接收端口，且必须做网卡绑定、端口范围、防火墙和审计。 |
 | BR-016 | 外部 Webhook、邮件、短信和 LLM 请求全部由 Python 网络层执行；C++ 只负责设备面、媒体、文件和数据库 IO。 |
 | BR-017 | 系统不设角色模板、身份预设或默认业务权限；非 root 账号默认无权限，由唯一应用 root 逐项授权。 |
 | BR-018 | 只有唯一应用 root 可以给非 root 账号授予或撤销权限点和数据范围；一般管理员不能授权，任何非 root 账号不能自行提权。 |
@@ -474,7 +474,7 @@ flowchart TB
 | 运维当前状态 | CPU、内存、磁盘、网络、模块和媒体健康快照 | `fg-ops` 采集与阈值判断 | `fg-ops` 进程内存 | Python 编排持久化 |
 | 运维历史 | 指标样本、聚合、告警规则和告警状态 | Python 编排 | `fg-data` / `factoryguard.db` | C++ 批量写入和查询 |
 | 审计 | 登录、播放、下载、权限、配置、告警和 Agent 运行 | C++ 记录 | `fg-data` / `factoryguard.db` 追加表 | 关键审计长期保留 |
-| LLM Provider | 模式、地址、模型、超时和密钥引用 | root 或授权账号配置；Python 网络调用 | `fg-data` / Windows DPAPI / Linux AES-256-GCM 加密配置 | 密钥仅由 Python 单次请求临时取用，不持久化、不记录 |
+| LLM Provider | 模式、地址、模型、超时和密钥引用 | root 或授权账号配置；Python 网络调用 | `fg-data` / AES-256-GCM / Linux AES-256-GCM 加密配置 | 密钥仅由 Python 单次请求临时取用，不持久化、不记录 |
 | 权限配置 | 权限点目录、用户权限、数据范围、授权审计 | 只有 root 操作；`fg-data` 持久化 | `fg-data` / `factoryguard.db` | 权限点由系统目录定义 |
 | 前端页面 | Vue 静态资源、REST/WebSocket | Python Gateway | Python 进程内存/静态目录 | 不接触业务数据库 |
 
@@ -489,7 +489,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  L["Windows Launcher"]
+  L["Ubuntu Launcher"]
   U["浏览器用户<br/>root / 一般管理员 / 普通用户"]
   PY["Python 业务服务<br/>页面 / REST / WebSocket / 应用网络 / 编排"]
   AG["Python Agent<br/>独立进程 / LLM / 只读分析"]
@@ -500,7 +500,7 @@ flowchart LR
   DB[("factoryguard.db")]
   AGS[("agent_scheduler.db")]
   FILES[("录像盘 / 证据目录")]
-  SECRET[("Windows DPAPI / Linux AES-256-GCM 加密配置")]
+  SECRET[("AES-256-GCM / Linux AES-256-GCM 加密配置")]
   CAM["模拟摄像头 / 模拟 NVR / 编码器"]
   EXT["外部服务<br/>Webhook / SMTP / LLM"]
 
@@ -527,7 +527,7 @@ flowchart LR
 
 边界说明：
 
-- 首版 Windows only，每个 C++ 模块使用独立本机 IPC；没有单一后端核心进程。
+- 首版 Ubuntu Linux only，每个 C++ 模块使用独立本机 IPC；没有单一后端核心进程。
 - Python 业务层是全部应用层网络的唯一承载者、唯一浏览器入口、模块管理者和跨模块编排者。
 - Python Agent 是业务层下的独立进程；通过 Python 网络客户端调用 LLM，只读 C++ 信息，不控制 C++ 模块。
 - `fg-data` 是唯一 SQLite 模块，其他 C++ 模块和 Python 均不访问数据库。
@@ -563,7 +563,7 @@ flowchart LR
   DB[("factoryguard.db")]
   ADB[("agent_scheduler.db")]
   FILES[("录像盘 / 证据目录")]
-  SECRET[("Windows DPAPI / Linux AES-256-GCM 加密配置")]
+  SECRET[("AES-256-GCM / Linux AES-256-GCM 加密配置")]
   EXT["外部服务 / LLM"]
 
   PAGE --> FLOW
@@ -1463,7 +1463,7 @@ Agent 首版只调用以下白名单 **只读工具**，不能生成 SQL、访�
 | `provider_mode` | `responses` 或 `chat_completions` |
 | `base_url` | OpenAI 兼容 API 地址，必须经过允许列表校验 |
 | `model` | 支持 tool/function calling 的模型名称 |
-| `api_key_ref` | 指向 `fg-data` 管理的 DPAPI 加密密钥引用，不保存明文 |
+| `api_key_ref` | 指向 `fg-data` 管理的 AES-256-GCM 加密密钥引用，不保存明文 |
 | `timeout_seconds` | 请求超时，默认 30～60 秒 |
 | `max_output_tokens` | 单次回答上限 |
 | `temperature` | 可选，按模型能力设置 |
@@ -1475,7 +1475,7 @@ Agent 首版只调用以下白名单 **只读工具**，不能生成 SQL、访�
 配置要求：
 
 - 配置由 `fg-data` 加密持久化，HTTP 调用由 Python 网络层执行。
-- API Key 使用 Windows DPAPI 加密并受 ACL 保护；Python 仅在单次请求期间临时取用，日志、IPC 事件和前端接口只返回掩码或引用。
+- API Key 使用 AES-256-GCM 加密并受 ACL 保护；Python 仅在单次请求期间临时取用，日志、IPC 事件和前端接口只返回掩码或引用。
 - 支持 Responses API 和 Chat Completions 两种请求/响应适配。
 - 保存后由 Python 执行连通性测试，测试结果交由 `fg-data` 写审计。
 - Python 网络层只允许配置允许列表中的域名，拒绝任意 URL 和 SSRF 风险。
@@ -1525,7 +1525,7 @@ Python 不开启数据库事务。每个需要多表原子写入的业务动作�
 | `agent.tool_schema` | 读取只读工具清单和 JSON Schema | 返回给 Python Agent |
 | `agent.tool_query` | 只读当前态势、险情、设备、录像、证据和运维事实 | 返回事实包与引用 |
 | `provider.config.get / set` | 读取/保存 LLM Provider 非敏感配置 | 写审计；密钥单独管理 |
-| `provider.secret.get` | 单次返回 DPAPI 解密的 API Key | 不写日志、不缓存、不返回浏览器 |
+| `provider.secret.get` | 单次返回 AES-256-GCM 解密的 API Key | 不写日志、不缓存、不返回浏览器 |
 | `integration.secret.get` | 单次返回 Webhook/SMTP/短信密钥 | Python 只用于当前网络请求 |
 | `agent.report_create` | `agent_run`、`agent_finding`、`agent_report`、`agent_report_citation`、审计 | IPC 推送报告事件 |
 | `agent.task_upsert` | 写 Agent 自身任务、置顶、优先级和运行状态 | Schema、字段白名单、状态机、范围和幂等校验 |
@@ -1577,7 +1577,7 @@ Python 定期读取 `PENDING/FAILED` 到期任务，`fg-data` 在事务内条件
 
 | 失败点 | 业务影响 | 恢复策略 |
 | --- | --- | --- |
-| Python Gateway 崩溃 | 浏览器短暂不可用 | Job Object 清理子进程；人工重启 Python，重新拉起模块并按游标恢复事件 |
+| Python Gateway 崩溃 | 浏览器短暂不可用 | Linux 进程组 清理子进程；人工重启 Python，重新拉起模块并按游标恢复事件 |
 | 单个 C++ 模块崩溃 | 对应设备、媒体或运维能力中断 | Python 模块管理器独立重启该模块；`fg-data` 崩溃时额外检查 SQLite 完整性 |
 | IPC 连接断开 | 页面操作暂时失败 | 自动重连，命令带幂等键重放 |
 | IPC 消息过大 | 命令失败 | 限制控制消息大小，媒体走独立流通道 |
@@ -1963,7 +1963,7 @@ erDiagram
 | 分组 | 表 | 说明 |
 | --- | --- | --- |
 | 账户权限 | `app_user`、`permission`、`user_permission`、`user_site_scope`、`auth_session` | 用户、应用 root 管理员标记、逐用户权限和场所范围 |
-| 配置与密钥 | `provider_config`、`integration_secret` | Python 网络所需的 LLM/Webhook/SMTP/短信配置和 DPAPI 密钥引用 |
+| 配置与密钥 | `provider_config`、`integration_secret` | Python 网络所需的 LLM/Webhook/SMTP/短信配置和 AES-256-GCM 密钥引用 |
 | 场所拓扑 | `site`、`area`、`device`、`channel`、`stream`、`device_status` | 四级拓扑和频道码流 |
 | 录像 | `recording_policy`、`recording_segment`、`storage_volume` | 策略、分段索引和存储卷 |
 | 事件 | `raw_event`、`standard_event`、`event_rule`、`event_rule_version` | 原始事件、标准事件和规则版本 |
@@ -2042,7 +2042,7 @@ SQLite 使用逻辑类型映射：
 
 - `ops_metric_sample` 使用 JSON 文本批量保存 5 秒粒度的指标组，避免每个指标一行造成行数爆炸。
 - `agent_task`、`agent_run`、`agent_tool_call`、`agent_finding` 和 `agent_report` 记录 Agent 控制面和自动巡检轨迹；全部位于独立 `agent_scheduler.db`。
-- LLM Provider 配置中非敏感部分由 `fg-data` 保存，密钥由 `fg-data` 使用 Windows DPAPI 加密保存；Python 只在网络请求期间临时取用。
+- LLM Provider 配置中非敏感部分由 `fg-data` 保存，密钥由 `fg-data` 使用 AES-256-GCM 加密保存；Python 只在网络请求期间临时取用。
 - Agent 报告默认按场所和权限可见，不接受 Agent 直接发布的业务动作。
 - `ops_metric_rollup_1m` 保存 1 分钟均值/最大值/最小值，默认保留 30 天。
 - `ops_metric_rollup_1h` 保存小时级趋势，默认保留 365 天。
@@ -2111,7 +2111,7 @@ SQLite 使用逻辑类型映射：
 
 传输方式：
 
-- Windows only：每个 C++ 模块使用独立本机 IPC，ACL 仅允许运行账户和授权服务账户。
+- Ubuntu Linux only：每个 C++ 模块使用独立本机 IPC，ACL 仅允许运行账户和授权服务账户。
 - Python 与 C++ 的 IPC 不占用 TCP/UDP 端口。`fg-device` 可按协议需要监听 SIP、ONVIF HTTP 或 WS-Discovery 端口；`fg-media` 可按协议打开 RTSP/RTP 媒体接收端口。
 - 控制消息使用 UTF-8 JSON，加 4 字节长度前缀；首版采用 JSON-RPC 2.0 风格。
 - HLS/MP4 使用独立媒体会话 ID 和二进制分片帧，不把大文件塞入 JSON。
@@ -2121,10 +2121,10 @@ SQLite 使用逻辑类型映射：
 
 | 模块 | 独立本机 IPC | 主要命令 |
 | --- | --- | --- |
-| `fg-device` | `\\.\pipe\factoryguard-device` | 设备、事件、控制和媒体会话 |
-| `fg-media` | `\\.\pipe\factoryguard-media` | HLS、录像、切片、证据和 libav* |
-| `fg-data` | `\\.\pipe\factoryguard-data` | 认证、权限、拓扑、险情、审计、Agent 调度、运维历史、网络配置和密钥 |
-| `fg-ops` | `\\.\pipe\factoryguard-ops` | 当前指标、阈值判断和健康快照 |
+| `fg-device` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock` | 设备、事件、控制和媒体会话 |
+| `fg-media` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock` | HLS、录像、切片、证据和 libav* |
+| `fg-data` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock` | 认证、权限、拓扑、险情、审计、Agent 调度、运维历史、网络配置和密钥 |
+| `fg-ops` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock` | 当前指标、阈值判断和健康快照 |
 
 主要命令：
 
@@ -2152,7 +2152,7 @@ SQLite 使用逻辑类型映射：
 | `agent.schedule.command / agent.schedule_due` | Python | 创建、修改、停用和读取到期巡检计划 |
 | `agent.context.install / agent.context.revoke` | Python | 各 Tool 提供模块安装或撤销本模块短期 Agent 上下文令牌 |
 | `provider.config.get / set` | Python | 读取/保存 LLM Provider 非敏感配置，密钥单独管理 |
-| `provider.secret.get` | Python Agent | 单次取用 DPAPI 解密后的 API Key |
+| `provider.secret.get` | Python Agent | 单次取用 AES-256-GCM 解密后的 API Key |
 | `integration.secret.get` | Python | 单次取用 Webhook/SMTP/短信密钥 |
 | `ops.ingest_health` | Python | 把各模块 `doctor` 快照送入 `fg-ops` |
 | `ops.status` | Python | 读取 `fg-ops` 当前状态和告警摘要 |
@@ -2230,7 +2230,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 
 `permission.is_management` 只用于生成“一般管理员”展示标签，不产生任何隐式权限。判断规则为：非 root 账号至少拥有一条 `is_management=true` 的权限时显示该标签；具体能做什么仍严格按逐条 `user_permission` 判断。
 
-应用 root 是数据库中的应用账号，不等同于 Windows 内置 Administrator；Windows 服务账户和 ACL 由部署运维单独管理。
+应用 root 是数据库中的应用账号，不等同于 Linux 系统 root；Linux 系统账户和 socket 权限 由部署运维单独管理。
 
 应用 root 界面不出现“角色选择”“身份预设”或“权限模板”。界面按模块展示树形复选框：
 
@@ -2383,7 +2383,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 
 ### 13.7 数据保护
 
-- 设备凭据只保存在 `fg-device` 的 Windows DPAPI / Linux AES-256-GCM 加密配置或受控凭据存储中，不写入业务数据库明文。
+- 设备凭据只保存在 `fg-device` 的 AES-256-GCM / Linux AES-256-GCM 加密配置或受控凭据存储中，不写入业务数据库明文。
 - `fg-device` 为实时媒体生成 `media_stream_ticket`，`fg-data` 为回放和证据生成 `recording_ticket`/`evidence_ticket`；两类票据都使用 `fg-media` 公钥加密并绑定频道、对象、会话和有效期。Python 只转发票据，不能解密设备地址、文件路径或凭据。
 - SQLite 文件放在本地磁盘，由 `fg-data` 管理数据库文件和备份。
 - 数据库加密和软件 RAID 不属于 3.0 应用范围；3.0 不提供相关配置、监控、API、`doctor` 字段或验收项。
@@ -2409,7 +2409,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 - Agent 运行、工具调用、上下文令牌安装/撤销、报告和任务置顶全部写审计。
 - 各模块只接受本模块签发的 `agent_context_token`，不存在跨模块通用令牌或共享签名密钥。
 - Agent 写自身任务/置顶/优先级时只能通过 `agent.task_upsert`，由 `fg-data` 执行 JSON Schema、字段白名单、状态转换、场所范围和幂等校验；不能借此写业务表。
-- API Key 由 `fg-data` 使用 DPAPI 加密保存；Python 仅在单次请求期间临时取用，浏览器、IPC 事件和日志只能看到脱敏引用。
+- API Key 由 `fg-data` 使用 AES-256-GCM 加密保存；Python 仅在单次请求期间临时取用，浏览器、IPC 事件和日志只能看到脱敏引用。
 - Agent 失败时保留运行记录和已完成事实，不阻断险情、设备或录像主流程。
 
 ## 14. 非功能与验收设计
@@ -2444,7 +2444,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 - 单个频道断流不影响其他频道和业务页面。
 - 证据生成失败不影响险情受理、指派和处置。
 - 通知失败不影响险情主状态。
-- Python Gateway 崩溃后由 Job Object 清理 Agent 和 C++ 子进程；人工重启后恢复事件游标，不自动拉起。
+- Python Gateway 崩溃后由 Linux 进程组 清理 Agent 和 C++ 子进程；人工重启后恢复事件游标，不自动拉起。
 - 单个 C++ 模块崩溃后由 Python 业务服务独立重启；若 `fg-data` 崩溃，重启时执行 SQLite 完整性检查。
 - libav 解码/编码会话失败只影响对应录制/切片任务。
 - SQLite WAL 损坏时可以从最近在线备份恢复。
@@ -2492,7 +2492,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 | AC-11 | 越权访问其他场所 | Python 前置校验和 `fg-data` 查询层均拒绝并审计 |
 | AC-12 | 数据库模块边界 | 只有 `fg-data` 打开 SQLite，其他模块无 SQLite 依赖 |
 | AC-13 | Python 越界检查 | Python 不能打开 SQLite、录像文件、证据文件或启动 FFmpeg |
-| AC-14 | C++ 网络端口边界 | 除 `fg-device` 设备协议端口和 `fg-media` 媒体接收端口外，无其他业务监听端口；IPC 仍只走 Named Pipe |
+| AC-14 | C++ 网络端口边界 | 除 `fg-device` 设备协议端口和 `fg-media` 媒体接收端口外，无其他业务监听端口；IPC 仍只走 Unix Domain Socket |
 | AC-15 | 任一 C++ 模块独立重启 | 其他模块和 Python 业务服务不崩溃，数据可恢复 |
 | AC-16 | 全栈两小时稳定性 | launcher、Python、Agent、4 个 C++ 模块和 4 路模拟源连续运行 2 小时无阻断故障 |
 | AC-17 | root 唯一性 | 数据库约束拒绝创建第二个 `is_root=1` 账号，root 不可删除或停用 |
@@ -2577,7 +2577,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 - Python 提供 6 个只读 Tool 调用编排、LLM 网络适配、报告持久化调用和规则降级。
 - 实现 `LIVE_SITUATION`、`INCIDENT_BRIEF` 和 `RISK_FINDING`。
 - 实现 Agent 自身任务、置顶、优先级和运行状态的严格校验写入。
-- 实现 LLM 配置、连通性测试、DPAPI 密钥保护、引用、置信度和规则降级。
+- 实现 LLM 配置、连通性测试、AES-256-GCM 密钥保护、引用、置信度和规则降级。
 - 完成 Agent 服务主体、场所范围、运行审计和失败告警。
 - 不实现业务写工具、自动处置、复杂日报、多智能体或知识库检索。
 
@@ -2585,7 +2585,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 
 | 决策 | 状态 | 当前方案 |
 | --- | --- | --- |
-| 目标平台 | 已确定 | 首版 Windows 10/11 x64 |
+| 目标平台 | 已确定 | 首版 Ubuntu 26.04.1 LTS x64 |
 | 后端形态 | 已确定 | Python 业务服务 + 4 个完全独立 C++ 模块 + 独立 Python Agent |
 | C++ 子项目边界 | 已确定 | 每个模块独立进程、独立 IPC、独立 CMake、独立公开接口，不依赖其他模块源码 |
 | 数据库模块 | 已确定 | 只有 `fg-data` 访问 SQLite，管理 `factoryguard.db` 和独立 `agent_scheduler.db` |
@@ -2609,7 +2609,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 | Agent 首版范围 | 已确定 | 当前态势摘要、简单风险发现、文字建议和受限问询 |
 | Agent 任务写入 | 已确定 | 只允许写自身任务/置顶/优先级/运行状态，必须通过 Schema、字段白名单、状态机、范围和幂等校验 |
 | Agent 写操作 | 已确定 | 不存在业务写工具、动作单或确认后执行路径 |
-| LLM 配置 | 已确定 | 服务器配置 OpenAI Responses 或 Chat Completions 兼容 API；Python 发起 HTTP，密钥由 `fg-data` 使用 DPAPI 保存 |
+| LLM 配置 | 已确定 | 服务器配置 OpenAI Responses 或 Chat Completions 兼容 API；Python 发起 HTTP，密钥由 `fg-data` 使用 AES-256-GCM 保存 |
 | Python 环境 | 已检查 | Python 3.13.16；缺少 FastAPI/Uvicorn/Pydantic/httpx/websockets/pywin32/aiosmtplib/ruff/mypy；PyInstaller 6.22.3 已安装 |
 | 打包 | 已确定 | 后期 PyInstaller 单目录 + NSIS 安装包 |
 | 前端部署 | 已确定 | 首版由 FastAPI 托管 Vue 静态资源，不增加反向代理 |
@@ -2621,7 +2621,7 @@ IPC 事件带单调递增 `event_cursor`，Python 断线重连后从最后游标
 3.0 的最终架构确定为：
 
 ```text
-Windows Launcher
+Ubuntu Launcher
   → Python 业务服务（由 launcher 手动启动的常驻进程）
       ├── Python Agent（独立进程，只读业务数据）
       ├── fg-device
@@ -2639,7 +2639,7 @@ Windows Launcher
 - Agent 仅允许写自身任务状态，不存在业务动作执行路径。
 - 系统只有一个应用 root；其他账号按逐条权限工作，不存在角色模板。
 - `fg-media` 直接链接 FFmpeg libav*，生成 HLS 预览和 MP4 证据。
-- 首版仅支持 Windows；launcher 手动启动，不开机自启；Python 崩溃由人工重启。
+- 首版仅支持 Ubuntu Linux；launcher 手动启动，不开机自启；Python 崩溃由人工重启。
 - 首版不提供模块热更新；最终后期采用 PyInstaller 单目录和 NSIS 安装包。
 - 全栈功能覆盖以 4 路模拟源连续运行 2 小时为最低稳定性验收。
 

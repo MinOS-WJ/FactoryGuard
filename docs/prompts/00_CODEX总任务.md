@@ -39,7 +39,7 @@ launcher
 3. C++ 只负责摄像头设备面网络、媒体、文件、SQLite、主机指标。
 4. Python 不直接打开 SQLite、媒体文件、FFmpeg 或摄像头协议。
 5. 只有 `fg-data` 打开 SQLite；其他 C++ 模块和 Python 不持有数据库连接。
-6. Python 与 C++ 只通过独立 Windows Named Pipe 通信。
+6. Python 与 C++ 只通过独立 Unix Domain Socket 通信。
 7. C++ 模块之间不直接调用，不共享源码或编译接口库。
 8. Agent 只读业务数据，只可写自身任务、置顶、优先级、运行状态和报告。
 9. 系统唯一 root 逐用户、逐条授权，无角色模板。

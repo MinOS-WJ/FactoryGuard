@@ -1,10 +1,10 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜C++ B（fg-device / fg-media）
 
-> 文档版本：V1.2  
-> 编写日期：2026-11-28  
-> 执行周期：2026-11-28 至 2026-12-01（D1～D4）  
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`  
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2  
+> 文档版本：V1.2
+> 编写日期：2026-11-28
+> 执行周期：2026-11-28 至 2026-12-01（D1～D4）
+> 工作目录：`C:\Users\13871\Desktop\FG3.0`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
 > 角色定位：C++ 设备和媒体小头，负责协议接入、libav、录像、HLS、MP4 证据和外部模拟器
 
 ## 1. 四天结果定义
@@ -17,14 +17,14 @@ fg-media：RTSP/RTP 接收、libav 解码、录像、HLS、MP4 证据
 simulators：外部 Python 模拟设备、媒体源、事件和控制信令
 ```
 
-D2 18:00 前 1 路 RTSP 模拟源必须通过 `fg-media` 转成 HLS 并在浏览器播放。  
+D2 18:00 前 1 路 RTSP 模拟源必须通过 `fg-media` 转成 HLS 并在浏览器播放。
 D4 12:00 前必须支持 4 路模拟源、1 次事件切片和 2 小时稳定性测试。
 
 ## 2. 优先级和冻结范围
 
 ### P0 必须完成
 
-- `fg-device`、`fg-media` 两个独立 CMake 子项目，各自有独立 Named Pipe、公开接口、测试和 `doctor`。
+- `fg-device`、`fg-media` 两个独立 CMake 子项目，各自有独立 Unix Domain Socket、公开接口、测试和 `doctor`。
 - `fg-device` 生成短期 `media_stream_ticket`，不把 RTSP 地址或设备凭据交给 Python。
 - `fg-media` 直接链接 FFmpeg `libav*`，不得用 FFmpeg CLI 作为主业务路径。
 - RTSP 模拟源接入、HLS 预览、录像分段、MP4 证据切片、SHA-256 校验。
@@ -59,7 +59,7 @@ Qt：C:\Qt\6.8.3\mingw_64，Qt 6.8.3
 标准：C++20
 ```
 
-建议使用 Qt Core/Network 做 JSON、Named Pipe、TCP/UDP/HTTP 开发，但不与其他 C++ 模块共享接口库。
+建议使用 Qt Core/Network 做 JSON、Unix Domain Socket、TCP/UDP/HTTP 开发，但不与其他 C++ 模块共享接口库。
 
 注意：C++ B 只处理摄像头设备面和媒体网络的低层 IO；LLM、Webhook、SMTP、短信和浏览器业务网络全部由 Python 承载。
 
@@ -86,8 +86,8 @@ cpp/fg-media/ffmpeg/
   LICENSE
 ```
 
-`fg-media` 直接链接：`avformat`、`avcodec`、`avutil`、`swscale`、`swresample`。  
-CMake 使用 `FFMPEG_ROOT` 和 imported targets，运行目录必须能找到 FFmpeg DLL。  
+`fg-media` 直接链接：`avformat`、`avcodec`、`avutil`、`swscale`、`swresample`。
+CMake 使用 `FFMPEG_ROOT` 和 imported targets，运行目录必须能找到 FFmpeg DLL。
 FFmpeg CLI 只允许用于测试素材生成、模拟源和人工排障，不能成为业务媒体路径。
 
 ### 3.3 外部模拟器环境
@@ -117,10 +117,10 @@ FFmpeg CLI 只允许用于测试素材生成、模拟源和人工排障，不能
 
 ## 4. 固定接口基线
 
-### 4.1 Named Pipe
+### 4.1 Unix Domain Socket
 
-- `fg-device`：`\\.\pipe\factoryguard-device`
-- `fg-media`：`\\.\pipe\factoryguard-media`
+- `fg-device`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock`
+- `fg-media`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock`
 - 4 字节 little-endian 长度 + UTF-8 JSON 控制帧。
 - 媒体/HLS 使用独立会话 ID 和二进制分片帧。
 
@@ -131,7 +131,7 @@ FFmpeg CLI 只允许用于测试素材生成、模拟源和人工排障，不能
 - `doctor.get`
 - `shutdown`
 
-`doctor.get` 至少返回模块名、版本、PID、状态、启动时间、检查项、依赖、最近错误和能力列表。  
+`doctor.get` 至少返回模块名、版本、PID、状态、启动时间、检查项、依赖、最近错误和能力列表。
 媒体模块额外返回：活动会话数、重连次数、磁盘可写状态、FFmpeg 加载版本、最近解码错误。
 
 ### 4.3 `fg-device` 最小命令
@@ -177,7 +177,7 @@ FFmpeg CLI 只允许用于测试素材生成、模拟源和人工排障，不能
 - [ ] 解压固定 FFmpeg 包到 `cpp/fg-media/ffmpeg/`，验证 include/lib/bin/LICENSE 存在。
 - [ ] 编写最小 C++ 程序直接调用 `avformat_open_input`、`avformat_find_stream_info` 等测试，证明 libav 链接成功。
 - [ ] 建立 `cpp/fg-device/`、`cpp/fg-media/` 独立 CMake 工程。
-- [ ] 两模块实现 Named Pipe、JSON 帧、`ping/version.get/doctor.get/shutdown`。
+- [ ] 两模块实现 Unix Domain Socket、JSON 帧、`ping/version.get/doctor.get/shutdown`。
 - [ ] `fg-media` 支持从本地 MP4 生成 2 秒 HLS 分片，输出 m3u8 和分片。
 - [ ] 建立 `simulators/rtsp_source.py`、`simulators/gb28181_sim.py`、`simulators/onvif_sim.py`、`simulators/event_control_sim.py` 骨架。
 - [ ] 生成 10～30 秒测试视频和 4 路测试素材。
@@ -197,7 +197,7 @@ D1 验收：
 - [ ] `fg-media` 实现 `media.hls_open`，从 RTSP 拉流并生成 HLS。
 - [ ] 实现 HLS 首片可用时间和端到端延迟测量。
 - [ ] 实现断流检测、重连、会话关闭和错误回传。
-- [ ] Python 通过 Named Pipe 获取播放列表/分片字节，浏览器可播放。
+- [ ] Python 通过 Unix Domain Socket 获取播放列表/分片字节，浏览器可播放。
 - [ ] 录制基础：RTSP 输入持续写入录像分段，完成 60 秒分段冒烟。
 - [ ] 12:00 前完成本地文件 HLS 测试，18:00 前完成模拟 RTSP HLS 测试。
 

@@ -1,10 +1,10 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜队长（Python / Agent / 应用网络）
 
-> 文档版本：V1.2  
-> 编写日期：2026-11-28  
-> 执行周期：2026-11-28 至 2026-12-01（D1～D4）  
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`  
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2  
+> 文档版本：V1.2
+> 编写日期：2026-11-28
+> 执行周期：2026-11-28 至 2026-12-01（D1～D4）
+> 工作目录：`C:\Users\13871\Desktop\FG3.0`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
 > 角色定位：Python 大头、应用层网络、接口冻结、跨模块集成和 Agent
 
 ## 1. 四天结果定义
@@ -23,17 +23,17 @@ launcher 启动
   → root 逐项调整用户权限
 ```
 
-D2 12:00 前必须跑通最小链路：登录、频道、HLS、`/health`。  
+D2 12:00 前必须跑通最小链路：登录、频道、HLS、`/health`。
 D4 结束前必须完成 4 路模拟源连续 2 小时稳定性测试和完整演示。
 
 ## 2. 优先级和冻结范围
 
 ### P0 必须完成
 
-- launcher 手动启动 Python，开通 Job Object 清理子进程。
+- launcher 手动启动 Python，开通 Linux 进程组 清理子进程。
 - 模块管理器按清单启动 Agent 和 4 个 C++ 模块，读取 `doctor`，支持单模块重启。
 - FastAPI 提供登录、当前用户、频道、HLS、险情、证据下载、Agent 摘要、运维状态 API。
-- Python 与 C++ 全部走 Named Pipe，不直接访问 SQLite、媒体文件和 FFmpeg。
+- Python 与 C++ 全部走 Unix Domain Socket，不直接访问 SQLite、媒体文件和 FFmpeg。
 - `fg-data` 是唯一数据库模块；Python 不引入 SQLite、SQLAlchemy 或 Alembic。
 - Agent 只调用 6 个只读 C++ Tool API，自身任务/置顶可写但严格校验。
 - Python 是全部应用层网络的唯一执行者：浏览器 HTTP/WebSocket、HLS 代理、LLM、Webhook、SMTP 和短信。
@@ -63,7 +63,7 @@ D4 结束前必须完成 4 路模拟源连续 2 小时稳定性测试和完整�
 版本：Python 3.13.16
 ```
 
-当前环境已安装：pytest、PyInstaller、numpy、onnxruntime、scipy、scikit-learn、PySide6。  
+当前环境已安装：pytest、PyInstaller、numpy、onnxruntime、scipy、scikit-learn、PySide6。
 当前缺少：fastapi、uvicorn、pydantic、httpx、websockets、aiosmtplib、ruff、mypy、pywin32、pytest-asyncio。
 
 建议安装：
@@ -96,7 +96,7 @@ Qt：C:\Qt\6.8.3\mingw_64，Qt 6.8.3
 标准：C++20
 ```
 
-建议使用 Qt Core/Network 加快 JSON、Named Pipe 和 HTTP 开发，但不创建共享封装库。  
+建议使用 Qt Core/Network 加快 JSON、Unix Domain Socket 和 HTTP 开发，但不创建共享封装库。
 环境变量：
 
 ```powershell
@@ -117,14 +117,14 @@ $env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Nin
 
 ## 4. 固定接口基线（D1 10:00 冻结）
 
-### 4.1 Named Pipe
+### 4.1 Unix Domain Socket
 
-| 模块 | Named Pipe |
+| 模块 | Unix Domain Socket |
 | --- | --- |
-| `fg-device` | `\\.\pipe\factoryguard-device` |
-| `fg-media` | `\\.\pipe\factoryguard-media` |
-| `fg-data` | `\\.\pipe\factoryguard-data` |
-| `fg-ops` | `\\.\pipe\factoryguard-ops` |
+| `fg-device` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock` |
+| `fg-media` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock` |
+| `fg-data` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock` |
+| `fg-ops` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock` |
 
 ### 4.2 消息帧
 
@@ -185,7 +185,7 @@ $env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Nin
 }
 ```
 
-状态枚举：`STARTING / READY / DEGRADED / FAILED / STOPPING`。  
+状态枚举：`STARTING / READY / DEGRADED / FAILED / STOPPING`。
 错误码：`BAD_REQUEST / UNAUTHORIZED / FORBIDDEN / NOT_FOUND / CONFLICT / TIMEOUT / UNAVAILABLE / INTERNAL`。
 
 ## 5. 四日工作清单
@@ -197,9 +197,9 @@ $env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Nin
 - [ ] 09:00-10:00 与 C++ A/B、前端完成接口冻结会议。
 - [ ] 建立 `contracts/ipc-v1.md`、`contracts/http-api-v1.md`、`contracts/error-codes.md`。
 - [ ] 建立 `python/launcher.py`：手动启动 Python，不注册开机自启。
-- [ ] Python 创建 Windows Job Object，纳入 Agent 和全部 C++ 子进程。
+- [ ] Python 创建 Linux process groups，纳入 Agent 和全部 C++ 子进程。
 - [ ] 建立 `python/app/main.py`、配置、日志、异常中间件和 `/health`。
-- [ ] 实现 Python Named Pipe 客户端：长度前缀、超时、重连、请求 ID。
+- [ ] 实现 Python Unix Domain Socket 客户端：长度前缀、超时、重连、请求 ID。
 - [ ] 建立模块管理器：启动、停止、重启、doctor 轮询、状态缓存。
 - [ ] 建立 `python/app/network/`：httpx 客户端、重试/超时封装、Webhook HMAC 校验、通知渠道接口。
 - [ ] 建立 LLM Provider 接口：Responses 和 Chat Completions 两种适配器，先用本地 mock 端点测试。
@@ -210,7 +210,7 @@ D1 验收：
 
 - `python -m pytest` 基础 IPC 测试通过。
 - Python 网络客户端可以对 mock HTTP 服务完成请求、超时、重试和 HMAC 验签测试。
-- Python 崩溃或被终止后 Job Object 清理测试通过。
+- Python 崩溃或被终止后 Linux 进程组 清理测试通过。
 
 ### D2：登录、频道和 HLS 第一闭环
 
@@ -275,7 +275,7 @@ D3 验收：
 
 D4 通过条件：
 
-- 无进程崩溃、无数据库损坏、无不可恢复的 Named Pipe 断链。
+- 无进程崩溃、无数据库损坏、无不可恢复的 Unix Domain Socket 断链。
 - 4 路模拟频道连续运行 2 小时。
 - 险情、证据、权限、Agent、运维页面至少各完成一次真实操作。
 - launcher 退出后子进程全部清理；再次人工启动可恢复。

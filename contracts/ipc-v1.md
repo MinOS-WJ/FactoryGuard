@@ -4,12 +4,12 @@ Status: frozen for the four-day mainchain.
 
 ## Transport
 
-- Local IPC only; no TCP/UDP control channel. Windows uses named pipes. Ubuntu/Linux uses Unix Domain Sockets protected by the runtime directory permissions.
-- `fg-device`: Windows `\\.\pipe\factoryguard-device`; Linux `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock`
-- `fg-media`: Windows `\\.\pipe\factoryguard-media`; Linux `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock`
-- `fg-data`: Windows `\\.\pipe\factoryguard-data`; Linux `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock`
-- `fg-ops`: Windows `\\.\pipe\factoryguard-ops`; Linux `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock`
-- Python Agent chat control: Windows `\\.\pipe\factoryguard-agent`; Linux `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-agent.sock`
+- Local IPC only; no TCP/UDP control channel. C++ services and Python communicate only through Unix Domain Sockets protected by the runtime directory permissions.
+- `fg-device`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock`
+- `fg-media`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock`
+- `fg-data`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock`
+- `fg-ops`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock`
+- Python Agent chat control: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-agent.sock`
 - Control frame: 4-byte little-endian unsigned length, then UTF-8 JSON. Maximum JSON frame is 1 MiB.
 - The Python Gateway to independent Python Agent chat channel uses the same local frame contract; it never exposes business write tools.
 - A method that returns media bytes writes the normal JSON response first, whose result contains `binaryLength`, then writes a second 4-byte length and the raw bytes. Media bytes never appear in JSON.
@@ -73,4 +73,4 @@ Status: `STARTING`, `READY`, `DEGRADED`, `FAILED`, `STOPPING`.
 
 ## Media ticket
 
-`media_stream_ticket` is DPAPI-protected opaque data issued by `fg-device`. It binds channel, logical source reference, action, nonce and expiry. Python may pass a logical `sourceRef` stored by `fg-data`; it never receives an actual RTSP URL or device credential. `fg-device` resolves that reference to the camera-side URL internally. `evidence_ticket` is issued by `fg-data` and binds evidence id, relative object key, action and expiry. Only `fg-media` decrypts either ticket.
+`media_stream_ticket` is AES-256-GCM-protected opaque data issued by `fg-device`. It binds channel, logical source reference, action, nonce and expiry. Python may pass a logical `sourceRef` stored by `fg-data`; it never receives an actual RTSP URL or device credential. `fg-device` resolves that reference to the camera-side URL internally. `evidence_ticket` is issued by `fg-data` and binds evidence id, relative object key, action and expiry. Only `fg-media` decrypts either ticket.

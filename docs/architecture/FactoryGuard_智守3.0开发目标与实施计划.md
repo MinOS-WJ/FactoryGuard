@@ -1,10 +1,10 @@
 # FactoryGuard 智守 3.0 开发目标与实施计划
 
-> 文档版本：V3.6  
-> 修订日期：2026-11-28  
-> 修订说明：应用层网络全部由 Python 承载；C++ 收敛为 4 个 IO 模块；数据库加密和软件 RAID 完全移出 3.0 应用范围。  
-> 项目周期：2026-11-24 至 2026-12-15  
-> 产品形态：Windows 上的 Python 业务服务 + 4 个独立 C++ 模块 + Python Agent  
+> 文档版本：V3.6
+> 修订日期：2026-11-28
+> 修订说明：应用层网络全部由 Python 承载；C++ 收敛为 4 个 IO 模块；数据库加密和软件 RAID 完全移出 3.0 应用范围。
+> 项目周期：2026-11-24 至 2026-12-15
+> 产品形态：Ubuntu Linux 上的 Python 业务服务 + 4 个独立 C++ 模块 + Python Agent
 > 文档状态：开发实施基线
 
 ## 1. 项目定位
@@ -13,13 +13,13 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 
 系统由三部分组成：
 
-1. **Python 业务层**：由 launcher 手动启动的 Windows 常驻进程，承载全部应用层网络，包括浏览器 HTTP/WebSocket、HLS 代理、LLM HTTP、Webhook、SMTP/短信和模块编排。
+1. **Python 业务层**：由 launcher 手动启动的 Linux 常驻进程，承载全部应用层网络，包括浏览器 HTTP/WebSocket、HLS 代理、LLM HTTP、Webhook、SMTP/短信和模块编排。
 2. **独立 C++ 模块层**：负责重但相对确定的设备面与本地 IO，包括摄像头协议、媒体、文件、SQLite 和主机指标；不存在单一后端核心进程。
 3. **Python Agent**：独立于业务主流程的窄范围智能分析模块，由业务层调度；通过 Python 网络层调用 LLM，只读取 C++ 模块提供的只读事实，生成安全态势摘要、风险提示和文字建议。
 
 产品定位：
 
-> 支持 GB/T 28181、ONVIF、RTSP 和通用事件接入的 Windows 化 NVR、险情事务平台与自动安全态势系统。摄像头协议首版通过外部独立模拟器完成验收，真实设备兼容性只做补充冒烟。
+> 支持 GB/T 28181、ONVIF、RTSP 和通用事件接入的 Linux NVR、险情事务平台与自动安全态势系统。摄像头协议首版通过外部独立模拟器完成验收，真实设备兼容性只做补充冒烟。
 
 三条业务主线：
 
@@ -29,7 +29,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 
 ## 2. 已确定的核心架构决策
 
-1. 首版只支持 Windows 10/11 x64。
+1. 首版只支持 Ubuntu 26.04.1 LTS x64。
 2. 不存在单一后端核心进程。C++ 由多个独立模块组成，每个模块独立进程、独立 IPC、独立 CMake 工程和独立编译产物。
 3. Python 业务层由 launcher 手动启动，不设置开机自启，不自动拉起；Python 崩溃后由人工重启。
 4. Python 业务层负责全部应用层网络和复杂调度，不直接访问 SQLite、媒体文件、FFmpeg 或摄像头设备协议。
@@ -68,7 +68,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 | Agent 任务、运行、工具调用、报告与引用 | `fg-data` | `agent_scheduler.db` | 独立数据库文件，不与业务主库混表 |
 | 录像、HLS、MP4 证据和缩略图 | `fg-media` | 媒体目录 | 文件本体不进入数据库 |
 | 运维当前快照 | `fg-ops` | 进程内环形缓冲 | Python 编排后交 `fg-data` 持久化 |
-| LLM Provider 配置与密钥 | `fg-data` | Windows DPAPI / Linux AES-256-GCM 加密配置 | Python 调用网络时经 IPC 临时取用密钥，不持久化、不记录明文 |
+| LLM Provider 配置与密钥 | `fg-data` | AES-256-GCM / Linux AES-256-GCM 加密配置 | Python 调用网络时经 IPC 临时取用密钥，不持久化、不记录明文 |
 
 ### 2.3 权限关键澄清
 
@@ -89,7 +89,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 | 浏览器 HTTPS、WSS、HLS 代理 | Python | 调度复杂但带宽压力小 |
 | LLM HTTP、Webhook、SMTP、短信 | Python | 全部应用层出站和入站网络 |
 | GB/T 28181、ONVIF、RTSP/RTP 摄像头网络 | `fg-device` / `fg-media` | 属于设备面 IO，Python 不直接接触摄像头 |
-| Python 与 C++ IPC | Named Pipe | 不占用网络端口，不承载业务 HTTP |
+| Python 与 C++ IPC | Unix Domain Socket | 不占用网络端口，不承载业务 HTTP |
 | SQLite、录像、证据、主机指标 | C++ | 重但边界清晰的本地 IO |
 
 - Python 负责应用层网络的重试、超时、退避、熔断和会话调度。
@@ -100,7 +100,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 
 ### 3.1 产品目标
 
-- Windows 服务器上以常驻进程方式运行 Python 业务层。
+- Ubuntu Linux 服务器上以常驻进程方式运行 Python 业务层。
 - 提供 Web 页面、REST、WebSocket、HLS 页面入口和 MP4 下载入口。
 - C++ 模块独立构建、启动、停止和重启；首版不提供热更新。
 - `fg-media` 直接链接 libav*，完成接入、录像、HLS、MP4 证据和缩略图。
@@ -138,13 +138,13 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 
 ```mermaid
 flowchart LR
-  L["Windows Launcher"]
+  L["Ubuntu Launcher"]
   PY["Python 业务服务<br/>应用网络 / Web / 编排 / 模块管理"]
   AG["Python Agent<br/>独立进程 / LLM / 定时巡检"]
-  P1["Named Pipe: device"]
-  P2["Named Pipe: media"]
-  P3["Named Pipe: data"]
-  P4["Named Pipe: ops"]
+  P1["Unix Domain Socket: device"]
+  P2["Unix Domain Socket: media"]
+  P3["Unix Domain Socket: data"]
+  P4["Unix Domain Socket: ops"]
   DEV["fg-device<br/>GB28181 / ONVIF / 设备控制"]
   MED["fg-media<br/>RTSP/RTP / libav* / HLS / MP4"]
   DATA["fg-data<br/>唯一 SQLite 模块"]
@@ -153,7 +153,7 @@ flowchart LR
   MDB[("factoryguard.db")]
   ADB[("agent_scheduler.db")]
   FILES[("录像 / 证据 / HLS")]
-  SECRET[("Windows DPAPI / Linux AES-256-GCM 加密配置")]
+  SECRET[("AES-256-GCM / Linux AES-256-GCM 加密配置")]
   EXT["LLM / Webhook / SMTP / 短信"]
   WEB["浏览器"]
 
@@ -208,20 +208,20 @@ flowchart LR
 - 可单独执行 `cmake -S cpp/<module> -B build/<module> -G Ninja`；
 - 不通过相对路径包含其他模块源码；
 - 不链接其他模块内部 target；
-- 拥有自己的进程入口、Named Pipe、协议版本、日志目录和 `doctor`；
+- 拥有自己的进程入口、Unix Domain Socket、协议版本、日志目录和 `doctor`；
 - 可单独启动、停止、重启和替换二进制；
 - 不依赖顶层 CMake 才能编译。
 
-统一规范不通过共享代码实现，只通过文档和契约测试约束：Named Pipe 命名、4 字节长度前缀、JSON-RPC 风格消息、错误码、版本握手、`doctor` 字段和审计关联字段。
+统一规范不通过共享代码实现，只通过文档和契约测试约束：Unix Domain Socket 命名、4 字节长度前缀、JSON-RPC 风格消息、错误码、版本握手、`doctor` 字段和审计关联字段。
 
 ## 5. C++ 模块划分
 
 | 模块 | 主要职责 | 数据库权限 | 独立 IPC |
 | --- | --- | --- | --- |
-| `fg-device` | GB/T 28181 SIP、ONVIF、RTSP 设备发现/配置、事件和控制信令 | 无 | `\\.\pipe\factoryguard-device` |
-| `fg-media` | RTSP 媒体接入、libav*、录像、HLS、MP4 证据、缩略图和文件校验 | 无 | `\\.\pipe\factoryguard-media` |
-| `fg-data` | 唯一 SQLite 模块，管理 `factoryguard.db`、`agent_scheduler.db`、迁移、事务、备份和查询 | 唯一数据库所有者 | `\\.\pipe\factoryguard-data` |
-| `fg-ops` | CPU、内存、磁盘、网络、数据库健康、媒体健康、模块健康与阈值判断 | 无，快照交 Python 编排 | `\\.\pipe\factoryguard-ops` |
+| `fg-device` | GB/T 28181 SIP、ONVIF、RTSP 设备发现/配置、事件和控制信令 | 无 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock` |
+| `fg-media` | RTSP 媒体接入、libav*、录像、HLS、MP4 证据、缩略图和文件校验 | 无 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock` |
+| `fg-data` | 唯一 SQLite 模块，管理 `factoryguard.db`、`agent_scheduler.db`、迁移、事务、备份和查询 | 唯一数据库所有者 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock` |
+| `fg-ops` | CPU、内存、磁盘、网络、数据库健康、媒体健康、模块健康与阈值判断 | 无，快照交 Python 编排 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock` |
 
 首版不再设置独立 Agent 存储模块。Agent 调度数据库仍然存在且保持独立文件，但由 `fg-data` 独占管理，避免出现第二个数据库模块。
 
@@ -233,7 +233,7 @@ flowchart LR
 
 - launcher 只启动 Python 业务层，不注册开机自启。
 - Python 业务层以常驻进程运行；崩溃后人工重启，不做自动拉起。
-- Windows 使用 Job Object、Ubuntu 使用 POSIX 进程组回收 Agent 和 C++ 子进程；Python 异常退出时不留下孤儿进程、重复实例或端口占用。
+- Linux 使用独立会话和进程组回收 Agent 和 C++ 子进程；Python 异常退出时不留下孤儿进程、重复实例或端口占用。
 - 启动时加载配置、日志和模块清单。
 - 按需启动、停止和独立重启 C++ 模块。
 - 读取每个模块的 `doctor`，把规范化健康快照交给 `fg-ops`。
@@ -343,7 +343,7 @@ cpp/fg-media/ffmpeg/
 
 ### 8.1 唯一 root 与逐用户授权
 
-- 系统只有一个应用 root 管理员，首次部署创建，不能新增第二个。应用 root 是应用账号，不等同于 Windows 内置 Administrator。
+- 系统只有一个应用 root 管理员，首次部署创建，不能新增第二个。应用 root 是应用账号，不等同于 Linux 系统 root。
 - root 不可删除、不可停用、不可被其他账号降权。
 - 只有 root 可以创建账号、重置密码、授予/撤销权限和修改场所范围。
 - root 隐式拥有全部应用权限，并可调整应用部署级设置。
@@ -384,7 +384,7 @@ cpp/fg-media/ffmpeg/
 - 模块启动后执行版本、能力和健康握手。
 - 模块停止前执行 drain，停止接收新任务并完成或回滚当前事务。
 - 模块崩溃只影响自身，由 Python 业务层独立重启。
-- Python 异常退出时通过 Job Object 清理全部子进程；下次由人工重新启动完整进程树。
+- Python 异常退出时通过 Linux 进程组 清理全部子进程；下次由人工重新启动完整进程树。
 - 首版不提供热更新；替换二进制必须停止模块、替换文件并重新启动。
 
 ## 10. 技术栈与构建
@@ -477,7 +477,7 @@ cpp/fg-media/ffmpeg/
 ### 阶段一：2026-11-25 至 2026-11-30
 
 - 冻结 4 个 C++ 模块边界、IPC 消息头和 `doctor` 规范。
-- 建立 Python Windows 常驻进程骨架和模块管理器。
+- 建立 Python Linux 常驻进程骨架和模块管理器。
 - 建立 `fg-device`、`fg-media`、`fg-data`、`fg-ops` 独立 CMake 骨架。
 - 完成 SQLite schema、唯一 root、逐用户权限和模块健康握手。
 - 完成 RTSP 模拟接入和 HLS 最小链路。
@@ -566,7 +566,7 @@ cpp/fg-media/ffmpeg/
 
 ## 16. 已确定的开发决策
 
-1. 首版 Windows only。
+1. 首版 Ubuntu Linux only。
 2. 不存在单一后端核心进程。
 3. 只保留一个 C++ 数据库模块 `fg-data`，`factoryguard.db` 与 `agent_scheduler.db` 都由它管理。
 4. 每个 C++ 模块完全独立，独立进程、独立 IPC、独立 CMake、独立公开接口，不共享编译接口库。

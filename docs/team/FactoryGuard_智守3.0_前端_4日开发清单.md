@@ -1,10 +1,10 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜前端成员
 
-> 文档版本：V1.1  
-> 编写日期：2026-11-28  
-> 执行周期：2026-11-28 至 2026-12-01（D1～D4）  
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`  
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2  
+> 文档版本：V1.1
+> 编写日期：2026-11-28
+> 执行周期：2026-11-28 至 2026-12-01（D1～D4）
+> 工作目录：`C:\Users\13871\Desktop\FG3.0`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
 > 角色定位：Web 控制台、HLS 播放器、权限配置、运维页、Agent 页和端到端联调
 
 ## 1. 四天结果定义
@@ -18,7 +18,7 @@ D3：险情/证据 + 权限勾选 + Agent + 告警页面
 D4：联调、修复、静态构建、两小时观察和演示
 ```
 
-前端只调用 Python API，不直接访问 C++ 模块、Named Pipe、SQLite、媒体文件或设备地址。
+前端只调用 Python API，不直接访问 C++ 模块、Unix Domain Socket、SQLite、媒体文件或设备地址。
 
 ## 2. 优先级和冻结范围
 
@@ -57,7 +57,7 @@ D4：联调、修复、静态构建、两小时观察和演示
 优先方案：
 
 1. 安装 Node.js 24 LTS 官方安装包，包含 npm。
-2. 重新打开 PowerShell 和 Codex。
+2. 重新打开 Bash 和 Codex。
 3. 验证：
 
 ```powershell
@@ -65,7 +65,7 @@ node --version
 npm --version
 ```
 
-建议版本：Node.js 24 LTS、npm 11+。  
+建议版本：Node.js 24 LTS、npm 11+。
 如果团队已统一使用 pnpm，也可使用 pnpm，但不得同时混用两套锁文件。
 
 ### 3.2 前端技术栈
@@ -286,7 +286,7 @@ npm run build
 
 ## 10. 四天纪律
 
-- 前端只访问 Python API，不直接访问 C++、Named Pipe、SQLite、媒体路径或设备地址。
+- 前端只访问 Python API，不直接访问 C++、Unix Domain Socket、SQLite、媒体路径或设备地址。
 - 页面按钮隐藏不等于授权；收到 403 必须正确处理。
 - 不使用角色名判断权限，只使用 `/api/me` 返回的权限点。
 - 不在 D3 后新增页面；优先保证已有主链稳定。

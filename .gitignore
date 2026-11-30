@@ -1,5 +1,4 @@
 # Independent test bundle
-/testbuild/
 /testbuild-linux/
 
 # Build outputs
@@ -58,8 +57,6 @@ config/launcher.json
 # Vendored/downloaded binaries
 vendor/downloads/*
 !vendor/downloads/README.md
-cpp/fg-media/ffmpeg/*
-!cpp/fg-media/ffmpeg/README.md
 simulators/media/*
 !simulators/media/README.md
 
@@ -68,8 +65,6 @@ simulators/media/*
 
 # OS / IDE
 .DS_Store
-Thumbs.db
 desktop.ini
-.vs/
 .vscode/
 .idea/

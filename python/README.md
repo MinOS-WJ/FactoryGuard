@@ -7,8 +7,8 @@ python/
   launcher.py
   app/
     main.py          Gateway、认证、HLS、险情、权限、Agent API
-    ipc/client.py    Windows Named Pipe 客户端与二进制媒体帧
-    services/manager.py  子进程、Job Object、doctor、独立重启
+    ipc/client.py    Unix Domain Socket 客户端与二进制媒体帧
+    services/manager.py  子进程、Linux 进程组、doctor、独立重启
     network/security.py  HMAC 与 LLM 适配
     network/notify.py    Webhook / SMTP
     agent/runner.py      独立只读 Agent 进程
