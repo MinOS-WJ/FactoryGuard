@@ -129,6 +129,8 @@ pkg-config --modversion libavformat libavcodec libavutil libswscale libswresampl
 ldd cpp/fg-media/build/fg-media | rg 'libav(format|codec|util)|libsw(scale|resample)'
 ```
 
+说明：`pkg-config` 已解析五个 libav 模块；当前二进制 `ldd` 未出现 `libswscale`，是因为当前代码未直接引用其符号，Ubuntu 链接器默认 `--as-needed` 将其省略。后续代码实际使用 swscale 后应重新确认 `ldd` 结果。
+
 ## 8. 测试目录
 
 ```text

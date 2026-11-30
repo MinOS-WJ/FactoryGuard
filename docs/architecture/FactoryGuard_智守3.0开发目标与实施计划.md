@@ -292,6 +292,8 @@ root 或被授予 `agent.provider.manage` 的账号配置 `provider_mode`、`bas
 - `libswscale`
 - `libswresample`
 
+> 说明：五个模块均通过 `pkg-config` 声明为构建依赖；当前二进制因 `--as-needed` 且尚未直接引用 `libswscale` 符号，`ldd` 可能不显示 `libswscale.so`。审核应区分“开发包解析成功”和“当前 DT_NEEDED 实际包含”。
+
 依赖通过 Ubuntu `libav*-dev` 包和 `pkg-config` 解析，不下载预编译 FFmpeg 包，不维护私有头文件/库目录。`fg-media/CMakeLists.txt` 使用：
 
 ```cmake

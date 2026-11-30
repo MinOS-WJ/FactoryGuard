@@ -86,6 +86,8 @@ sudo apt install -y build-essential cmake ninja-build pkg-config \
 ```
 
 `fg-media` 直接链接：`libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
+
+五个模块均通过 `pkg-config` 声明。当前二进制若未直接调用 swscale 符号，Linux 链接器的 `--as-needed` 可能省略 `libswscale.so`；这不代表开发包未解析，审核时以 `pkg-config` 和 `ldd` 两类证据分开记录。
 CMake 使用 `find_package(PkgConfig REQUIRED)` 和以下声明从 Ubuntu 系统目录解析共享库：
 
 ```cmake

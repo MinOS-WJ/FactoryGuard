@@ -6,6 +6,7 @@
 
 - 当前 Ubuntu 26.04.1 验证版本：FFmpeg `7:8.0.1-3ubuntu2`。
 - 系统库版本：libavformat `62.3.100`、libavcodec `62.11.100`、libavutil `60.8.100`、libswscale `9.1.100`、libswresample `6.1.100`。
+- 当前 CMake/`pkg-config` 声明五个开发模块。`ldd` 当前显示 libavformat、libavcodec、libavutil、libswresample；`libswscale` 因当前代码尚未引用其符号，被 Linux 链接器 `--as-needed` 省略，不表示开发包未解析。
 - 来源：Ubuntu 官方 `ffmpeg` 源包及 `libav*-dev` 系统开发包；上游为 https://ffmpeg.org。
 - `fg-media` 通过 `pkg-config` 直接链接系统 shared libav，不下载或提交 Windows FFmpeg 包。
 - Ubuntu 包的版权与构建说明记录：默认包包含 GPL 组件，结果二进制为 GPL v2+；链接 Apache-2.0 外部库的 libavcodec/libavfilter 变体为 GPL v3+。此条是技术性发行提示，不替代法务确认。
