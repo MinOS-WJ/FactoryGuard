@@ -124,20 +124,93 @@ QJsonObject DataStore::methodUsers(const QString& method,const QJsonObject& p,Pr
             out.append(QJsonObject{{"id",uid},{"username",text(s,1)},{"displayName",text(s,2)},{"status",text(s,3)},{"isRoot",integer(s,4)==1},{"authzVersion",integer(s,5)},{"permissions",perms},{"siteIds",sites}});
         }sqlite3_finalize(s);return QJsonObject{{"users",out}};
     }
+    if(method=="user.create"){
+        const QString username=p.value("username").toString().trimmed();
+        const QString displayName=p.value("displayName").toString().trimmed();
+        const QString password=p.value("password").toString();
+        static const QRegularExpression usernamePattern("^[A-Za-z0-9._-]{3,32}$");
+        if(!usernamePattern.match(username).hasMatch()){
+            err(e,"BAD_REQUEST","username must be 3-32 characters using letters, numbers, dot, underscore or hyphen");return {};
+        }
+        if(displayName.isEmpty()||displayName.size()>64){
+            err(e,"BAD_REQUEST","displayName is required and must be at most 64 characters");return {};
+        }
+        if(password.size()<12||password.size()>128){
+            err(e,"BAD_REQUEST","password must be 12-128 characters");return {};
+        }
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"SELECT 1 FROM app_user WHERE username=?",&s,nullptr)){
+            err(e,"INTERNAL","user lookup failed");return {};
+        }
+        sqlite3_bind_text(s,1,username.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool duplicate=sqlite3_step(s)==SQLITE_ROW;sqlite3_finalize(s);
+        if(duplicate){err(e,"CONFLICT","username already exists");return {};}
+        const QString hash=fgPasswordHash(password);
+        if(hash.isEmpty()){err(e,"INTERNAL","password hash failed");return {};}
+        const QString id=newId(),ts=now();
+        if(!prepare(db_,"INSERT INTO app_user(id,username,display_name,password_hash,status,is_root,authz_version,must_change_password,created_at,updated_at) VALUES(?,?,?,?,'ACTIVE',0,1,1,?,?)",&s,nullptr)){
+            err(e,"INTERNAL","user create failed");return {};
+        }
+        sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,2,username.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,3,displayName.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,4,hash.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,5,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,6,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const int rc=sqlite3_step(s);sqlite3_finalize(s);
+        if(rc!=SQLITE_DONE){
+            if(rc==SQLITE_CONSTRAINT){err(e,"CONFLICT","username already exists");}
+            else {err(e,"INTERNAL","user create failed");}
+            return {};
+        }
+        audit(requester,"USER_CREATE","USER",id,"SUCCESS",username);
+        return QJsonObject{{"user",QJsonObject{{"id",id},{"username",username},{"displayName",displayName},
+            {"status","ACTIVE"},{"isRoot",false},{"authzVersion",1},{"permissions",QJsonArray{}},{"siteIds",QJsonArray{}}}}};
+    }
     if(method=="user.permission.set"){
-        const QString target=p.value("userId").toString(); const QJsonArray keys=p.value("permissionKeys").toArray();
+        const QString target=p.value("userId").toString();
+        if(!p.value("permissionKeys").isArray()){err(e,"BAD_REQUEST","permissionKeys must be an array");return {};}
+        const QJsonArray keys=p.value("permissionKeys").toArray();
         if(target.isEmpty()){err(e,"BAD_REQUEST","userId is required");return {};}
-        if(isRoot(target)){err(e,"CONFLICT","root permissions are implicit and cannot be changed");return {};}
+        sqlite3_stmt* lookup=nullptr;
+        if(!prepare(db_,"SELECT is_root FROM app_user WHERE id=?", &lookup,nullptr)){err(e,"INTERNAL","user lookup failed");return {};}
+        sqlite3_bind_text(lookup,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(lookup)!=SQLITE_ROW){sqlite3_finalize(lookup);err(e,"NOT_FOUND","user not found");return {};}
+        const bool targetIsRoot=sqlite3_column_int(lookup,0)==1;sqlite3_finalize(lookup);
+        if(targetIsRoot){err(e,"CONFLICT","root permissions are implicit and cannot be changed");return {};}
+        QSet<QString> normalizedKeys;
+        for(const auto& value:keys){
+            if(!value.isString()){err(e,"BAD_REQUEST","permissionKeys must contain strings");return {};}
+            const QString key=value.toString();
+            if(key.isEmpty()){err(e,"BAD_REQUEST","permissionKeys cannot contain empty values");return {};}
+            sqlite3_stmt* permission=nullptr;
+            if(!prepare(db_,"SELECT root_only FROM permission WHERE permission_key=?",&permission,nullptr)){
+                err(e,"INTERNAL","permission lookup failed");return {};
+            }
+            sqlite3_bind_text(permission,1,key.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(permission)!=SQLITE_ROW){
+                sqlite3_finalize(permission);err(e,"BAD_REQUEST","unknown permission key: "+key);return {};
+            }
+            const bool rootOnly=sqlite3_column_int(permission,0)==1;sqlite3_finalize(permission);
+            if(rootOnly){err(e,"BAD_REQUEST","root-only permission cannot be granted: "+key);return {};}
+            normalizedKeys.insert(key);
+        }
         if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){err(e,"INTERNAL","transaction failed");return {};}
         sqlite3_stmt* s=nullptr;
         if(!prepare(db_,"DELETE FROM user_permission WHERE user_id=?",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","permission update failed");return {};}
         sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
-        for(const auto& v:keys){
-            const QString key=v.toString(); if(key.isEmpty())continue;
-            if(sqlite3_prepare_v2(db_,"INSERT INTO user_permission(user_id,permission_id,granted_by,granted_at) SELECT ?,p.id,?,? FROM permission p WHERE p.permission_key=? AND p.root_only=0",-1,&s,nullptr)!=SQLITE_OK){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","permission update failed");return {};}
-            sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
-            sqlite3_bind_text(s,3,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,key.toUtf8().constData(),-1,SQLITE_TRANSIENT);
-            sqlite3_step(s);sqlite3_finalize(s);
+        for(const QString& key:normalizedKeys){
+            if(!prepare(db_,"INSERT INTO user_permission(user_id,permission_id,granted_by,granted_at) SELECT ?,id,?,? FROM permission WHERE permission_key=? AND root_only=0",&s,nullptr)){
+                exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","permission update failed");return {};
+            }
+            sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(s,2,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(s,3,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(s,4,key.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            const int rc=sqlite3_step(s);sqlite3_finalize(s);
+            if(rc!=SQLITE_DONE||sqlite3_changes(db_)!=1){
+                exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","permission update failed");return {};
+            }
         }
         if(sqlite3_prepare_v2(db_,"UPDATE app_user SET authz_version=authz_version+1,updated_at=? WHERE id=?",-1,&s,nullptr)!=SQLITE_OK){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","authz version update failed");return {};}
         sqlite3_bind_text(s,1,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
@@ -146,14 +219,43 @@ QJsonObject DataStore::methodUsers(const QString& method,const QJsonObject& p,Pr
         return QJsonObject{{"updated",true},{"userId",target}};
     }
     if(method=="user.scope.set"){
-        const QString target=p.value("userId").toString(); const QJsonArray sites=p.value("siteIds").toArray();
-        if(target.isEmpty()||isRoot(target)){err(e,"BAD_REQUEST","non-root userId is required");return {};}
-        exec(db_,"BEGIN IMMEDIATE;",nullptr);sqlite3_stmt* s=nullptr;
+        const QString target=p.value("userId").toString();
+        if(!p.value("siteIds").isArray()){err(e,"BAD_REQUEST","siteIds must be an array");return {};}
+        const QJsonArray sites=p.value("siteIds").toArray();
+        if(target.isEmpty()){err(e,"BAD_REQUEST","userId is required");return {};}
+        sqlite3_stmt* lookup=nullptr;
+        if(!prepare(db_,"SELECT is_root FROM app_user WHERE id=?", &lookup,nullptr)){err(e,"INTERNAL","user lookup failed");return {};}
+        sqlite3_bind_text(lookup,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(lookup)!=SQLITE_ROW){sqlite3_finalize(lookup);err(e,"NOT_FOUND","user not found");return {};}
+        const bool targetIsRoot=sqlite3_column_int(lookup,0)==1;sqlite3_finalize(lookup);
+        if(targetIsRoot){err(e,"CONFLICT","root scope is implicit and cannot be changed");return {};}
+        QSet<QString> normalizedSites;
+        for(const auto& value:sites){
+            if(!value.isString()){err(e,"BAD_REQUEST","siteIds must contain strings");return {};}
+            const QString siteId=value.toString();
+            if(siteId.isEmpty()){err(e,"BAD_REQUEST","siteIds cannot contain empty values");return {};}
+            sqlite3_stmt* site=nullptr;
+            if(!prepare(db_,"SELECT 1 FROM site WHERE id=? AND status='ACTIVE'",&site,nullptr)){
+                err(e,"INTERNAL","site lookup failed");return {};
+            }
+            sqlite3_bind_text(site,1,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            const bool found=sqlite3_step(site)==SQLITE_ROW;sqlite3_finalize(site);
+            if(!found){err(e,"BAD_REQUEST","unknown or inactive siteId: "+siteId);return {};}
+            normalizedSites.insert(siteId);
+        }
+        if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){err(e,"INTERNAL","transaction failed");return {};}
+        sqlite3_stmt* s=nullptr;
         if(!prepare(db_,"DELETE FROM user_site_scope WHERE user_id=?",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","scope update failed");return {};}
         sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
-        for(const auto& v:sites){if(!prepare(db_,"INSERT OR IGNORE INTO user_site_scope(user_id,site_id,granted_by,granted_at) VALUES(?,?,?,?)",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","scope update failed");return {};}
-            sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,v.toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);
-            sqlite3_bind_text(s,3,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);}
+        for(const QString& siteId:normalizedSites){
+            if(!prepare(db_,"INSERT INTO user_site_scope(user_id,site_id,granted_by,granted_at) VALUES(?,?,?,?)",&s,nullptr)){
+                exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","scope update failed");return {};
+            }
+            sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(s,3,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            const int rc=sqlite3_step(s);sqlite3_finalize(s);
+            if(rc!=SQLITE_DONE){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","scope update failed");return {};}
+        }
         if(!prepare(db_,"UPDATE app_user SET authz_version=authz_version+1,updated_at=? WHERE id=?",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","scope update failed");return {};}
         sqlite3_bind_text(s,1,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
         if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","commit failed");return {};}

@@ -222,7 +222,27 @@ QJsonObject DataStore::methodOps(const QString& method,const QJsonObject& p,Proj
     if(method=="ops.metrics.query"){
         sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT sampled_at,metric_group,payload FROM ops_metric_sample ORDER BY sampled_at DESC LIMIT ?",&s,nullptr)){oerr(e,"INTERNAL","ops metrics query failed");return {};}sqlite3_bind_int(s,1,std::clamp(p.value("limit").toInt(300),1,1000));QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){QJsonObject item=QJsonDocument::fromJson(text(s,2).toUtf8()).object();item["sampledAt"]=text(s,0);item["metricGroup"]=text(s,1);out.append(item);}sqlite3_finalize(s);return QJsonObject{{"samples",out}};
     }
-    if(method=="ops.alert.ack"){const QString id=p.value("alertId").toString(),uid=p.value("requesterUserId").toString();if(!authorize(uid,"ops.alert.ack","",e))return {};sqlite3_stmt* s=nullptr;if(!prepare(db_,"UPDATE ops_alert SET status='ACKNOWLEDGED',acknowledged_at=?,acknowledged_by=? WHERE id=?",&s,nullptr)){oerr(e,"INTERNAL","alert update failed");return {};}sqlite3_bind_text(s,1,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,uid.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);audit(uid,"OPS_ALERT_ACK","OPS_ALERT",id,"SUCCESS");return QJsonObject{{"acknowledged",true}};}
+    if(method=="ops.alert.ack"){
+        const QString id=p.value("alertId").toString(),uid=p.value("requesterUserId").toString();
+        if(!agentId(id)){oerr(e,"BAD_REQUEST","invalid alertId");return {};}
+        if(!authorize(uid,"ops.alert.ack","",e))return {};
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"SELECT status FROM ops_alert WHERE id=?",&s,nullptr)){oerr(e,"INTERNAL","alert lookup failed");return {};}
+        sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);oerr(e,"NOT_FOUND","alert not found");return {};}
+        const QString current=text(s,0);sqlite3_finalize(s);
+        if(current=="ACKNOWLEDGED"){oerr(e,"CONFLICT","alert is already acknowledged");return {};}
+        if(!prepare(db_,"UPDATE ops_alert SET status='ACKNOWLEDGED',acknowledged_at=?,acknowledged_by=? WHERE id=? AND status<>'ACKNOWLEDGED'",&s,nullptr)){oerr(e,"INTERNAL","alert update failed");return {};}
+        sqlite3_bind_text(s,1,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,2,uid.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,3,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_DONE||sqlite3_changes(db_)!=1){
+            sqlite3_finalize(s);oerr(e,"NOT_FOUND","alert not found or no longer acknowledgeable");return {};
+        }
+        sqlite3_finalize(s);
+        audit(uid,"OPS_ALERT_ACK","OPS_ALERT",id,"SUCCESS");
+        return QJsonObject{{"acknowledged",true},{"alertId",id},{"status","ACKNOWLEDGED"}};
+    }
     if(method=="ops.alert_rule.command"){
         const QString uid=p.value("requesterUserId").toString();if(!authorize(uid,"ops.alert.manage","",e))return {};
         sqlite3_stmt* s=nullptr;if(!prepare(db_,"INSERT OR REPLACE INTO ops_alert_rule(id,metric_key,comparator,threshold,duration_seconds,severity,enabled) VALUES(?,?,?,?,?,?,?)",&s,nullptr)){oerr(e,"INTERNAL","alert rule update failed");return {};}sqlite3_bind_text(s,1,p.value("id").toString(newId()).toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("metricKey").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("comparator").toString(">=").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_double(s,4,p.value("threshold").toDouble());sqlite3_bind_int(s,5,p.value("durationSeconds").toInt(30));sqlite3_bind_text(s,6,p.value("severity").toString("warning").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_int(s,7,p.value("enabled").toBool(true)?1:0);sqlite3_step(s);sqlite3_finalize(s);return QJsonObject{{"saved",true}};

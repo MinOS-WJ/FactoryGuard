@@ -69,6 +69,87 @@ bool DataStore::selftest(QString* error){
     ProjectError validateError;
     const QJsonObject context=methodAuthValidate(QJsonObject{{"token",token}},validateError);
     if(validateError.isError()||!context.value("user").toObject().value("isRoot").toBool()){if(error)*error=validateError.message;return false;}
+    ProjectError userCreateError;
+    const QJsonObject userCreated=methodUsers("user.create",QJsonObject{
+        {"requesterUserId","user-root"},{"username","selftest-operator"},{"displayName","Selftest operator"},
+        {"password","StrongOperatorPassword1!"}
+    },userCreateError);
+    const QString operatorId=userCreated.value("user").toObject().value("id").toString();
+    if(userCreateError.isError()||operatorId.isEmpty()){if(error)*error="user create failed: "+userCreateError.message;return false;}
+    ProjectError duplicateUserError;
+    methodUsers("user.create",QJsonObject{
+        {"requesterUserId","user-root"},{"username","selftest-operator"},{"displayName","Duplicate"},
+        {"password","StrongOperatorPassword2!"}
+    },duplicateUserError);
+    if(duplicateUserError.code!="CONFLICT"){if(error)*error="duplicate username was accepted";return false;}
+    ProjectError invalidUserError;
+    methodUsers("user.create",QJsonObject{
+        {"requesterUserId","user-root"},{"username","bad user"},{"displayName","Invalid"},
+        {"password","StrongOperatorPassword1!"}
+    },invalidUserError);
+    if(invalidUserError.code!="BAD_REQUEST"){if(error)*error="invalid username was accepted";return false;}
+    ProjectError nonRootManageError;
+    methodUsers("user.list",QJsonObject{{"requesterUserId",operatorId}},nonRootManageError);
+    if(nonRootManageError.code!="FORBIDDEN"){if(error)*error="non-root user management was accepted";return false;}
+    ProjectError unknownPermissionError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},{"permissionKeys",QJsonArray{"incident.view","unknown.permission"}}
+    },unknownPermissionError);
+    if(unknownPermissionError.code!="BAD_REQUEST"){if(error)*error="unknown permission was accepted";return false;}
+    ProjectError rootOnlyPermissionError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},{"permissionKeys",QJsonArray{"system.user.manage"}}
+    },rootOnlyPermissionError);
+    if(rootOnlyPermissionError.code!="BAD_REQUEST"){if(error)*error="root-only permission was granted";return false;}
+    ProjectError permissionError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},{"permissionKeys",QJsonArray{"incident.view","ops.server.view"}}
+    },permissionError);
+    if(permissionError.isError()){if(error)*error="permission grant failed: "+permissionError.message;return false;}
+    ProjectError invalidScopeError;
+    methodUsers("user.scope.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},{"siteIds",QJsonArray{"site-demo","missing-site"}}
+    },invalidScopeError);
+    if(invalidScopeError.code!="BAD_REQUEST"){if(error)*error="unknown site scope was accepted";return false;}
+    ProjectError scopeError;
+    methodUsers("user.scope.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},{"siteIds",QJsonArray{"site-demo"}}
+    },scopeError);
+    if(scopeError.isError()){if(error)*error="site scope failed: "+scopeError.message;return false;}
+    ProjectError authorizationError;
+    if(!authorize(operatorId,"incident.view","site-demo",authorizationError)){
+        if(error)*error="granted permission did not authorize the selected site";return false;
+    }
+    ProjectError userListError;
+    const QJsonObject users=methodUsers("user.list",QJsonObject{{"requesterUserId","user-root"}},userListError);
+    bool operatorProjected=false;
+    for(const auto& value:users.value("users").toArray()){
+        const QJsonObject user=value.toObject();
+        if(user.value("id").toString()==operatorId){
+            operatorProjected=user.value("permissions").toArray().contains("incident.view")&&
+                user.value("siteIds").toArray().contains("site-demo")&&user.value("authzVersion").toInt()==3;
+        }
+    }
+    if(userListError.isError()||!operatorProjected){if(error)*error="user authorization projection failed";return false;}
+    sqlite3_stmt* alertInsert=nullptr;
+    if(!prepare(db_,"INSERT INTO ops_alert(id,site_id,alert_key,severity,status,message,started_at) VALUES('alert-selftest','site-demo','cpu_high','warning','OPEN','CPU high',?)",&alertInsert,nullptr)){
+        if(error)*error="alert selftest setup failed";return false;
+    }
+    const QString alertTs=now();
+    sqlite3_bind_text(alertInsert,1,alertTs.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+    const bool alertInserted=sqlite3_step(alertInsert)==SQLITE_DONE;sqlite3_finalize(alertInsert);
+    if(!alertInserted){if(error)*error="alert selftest insert failed";return false;}
+    ProjectError alertAckError;
+    const QJsonObject acknowledged=methodOps("ops.alert.ack",QJsonObject{{"requesterUserId","user-root"},{"alertId","alert-selftest"}},alertAckError);
+    if(alertAckError.isError()||acknowledged.value("status").toString()!="ACKNOWLEDGED"){
+        if(error)*error="alert acknowledgement failed: "+alertAckError.message;return false;
+    }
+    ProjectError duplicateAckError;
+    methodOps("ops.alert.ack",QJsonObject{{"requesterUserId","user-root"},{"alertId","alert-selftest"}},duplicateAckError);
+    if(duplicateAckError.code!="CONFLICT"){if(error)*error="duplicate alert acknowledgement was accepted";return false;}
+    ProjectError missingAckError;
+    methodOps("ops.alert.ack",QJsonObject{{"requesterUserId","user-root"},{"alertId","alert-missing"}},missingAckError);
+    if(missingAckError.code!="NOT_FOUND"){if(error)*error="missing alert acknowledgement was accepted";return false;}
     ProjectError runError;
     const QJsonObject run=methodAgent("agent.run.begin",QJsonObject{{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},{"requesterUserId","user-root"}},runError);
     if(runError.isError()||run.value("runId").toString().isEmpty()){if(error)*error="agent run begin failed: "+runError.message;return false;}
