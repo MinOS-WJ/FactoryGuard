@@ -47,7 +47,7 @@ The code-owned catalog is seeded into `fg-data`. Root implicitly owns all permis
 | system | deployment.config.manage | yes | yes |
 | system | backup.restore | yes | yes |
 
-Dependency rules enforced by Python and C++:
+Dependency rules enforced by the C++ product runtime (`fg-core` and `fg-data`):
 
 - `ops.server.detail` and `ops.media.view` require `ops.server.view` as the entry permission.
 - Evidence download requires `evidence.view` and `evidence.export` plus site scope.

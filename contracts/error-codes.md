@@ -15,6 +15,6 @@
 Rules:
 
 - Authorization failures do not reveal whether an object exists.
-- C++ returns stable codes; Python maps them to HTTP and unified UI messages.
+- The C++ product runtime returns stable IPC codes; `fg-core` maps them to the HTTP status and error envelope defined by `http-api-v2-draft.md`.
 - Retryable errors may be retried only with the same idempotency key.
 - Logs include trace/request ids but never credentials, tokens, full media paths or secret values.

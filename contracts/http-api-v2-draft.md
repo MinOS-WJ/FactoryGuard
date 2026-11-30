@@ -4,7 +4,7 @@
 - 契约版本：`http/v2`
 - 冻结日期：2026-11-30
 - 提供者：`fg-core`
-- 当前事实：`fg-core` 已实现主要浏览器路由和 UDS 代理；用户写入、运维聚合、系统完整性和固定快照 Agent 路由属于本文冻结的下一增量。逐项状态见 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`。
+- 当前事实：`fg-core` 已实现主要浏览器路由和 UDS 代理；用户写入、场所范围写入、运维聚合和七模块 health 已接入；系统完整性、备份和固定快照 Agent 路由仍待实现。逐项状态见 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`。
 
 本文冻结 v2 目标，并记录当前迁移中的实现边界。浏览器只访问 `fg-core`，不直接访问任何 C++ 模块、Unix Domain Socket、SQLite、媒体目录或摄像头地址。未实现的条目不得因本文件存在而被视为已通过验收。
 

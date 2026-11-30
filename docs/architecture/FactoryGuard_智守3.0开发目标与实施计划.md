@@ -28,8 +28,8 @@ factoryguard-supervisor
 ```
 
 - 七个独立 C++ 工程均已建立并可独立构建；`fg-core` 已代理登录、频道、设备、HLS、事件/险情和证据主链。
-- 业务模块当前使用 v1 兼容帧与 `fg-core` 通信；supervisor 和 `fg-egress` 管理面使用 typed v2 帧。统一 v2 不是当前已完成事实。
-- `fg-data` 已提供固定 Agent 报告持久化；`fg-core` 固定快照报告、运维/系统路由、用户写权限和正式七模块生命周期仍在收口。
+- 七个产品进程已统一使用 8 字节 typed v2 帧；v1 仅保留为显式兼容测试。
+- `fg-core` 已接入用户写权限、场所范围、运维查询/告警确认/模块重启和七模块聚合 health；`fg-data` 已提供固定 Agent 报告持久化。固定快照 Agent、系统完整性/备份、正式七模块 manifest 和生命周期回收仍在收口。
 - Python Gateway/launcher 只保留为历史回归路径和开发工具，不属于纯 C++ 产品进程树。
 - 当前状态、已验证项和未完成项以 `FactoryGuard_智守3.0_纯C++实现状态.md` 为单一事实来源。
 
@@ -251,8 +251,8 @@ done
 
 ## 13. 下一步
 
-1. 完成用户写权限、运维/系统 API 和固定快照 Agent 的 C++ 主链。
-2. 完成正式七模块 manifest、依赖 ready 门禁、启动/停止顺序和 v1 兼容 shutdown。
+1. 完成 `fg-core` 管理 UDS、固定快照 Agent、validator 和 Agent HTTP 主链。
+2. 完成正式七模块 manifest、纯 C++ 启动/停止脚本、依赖 ready 门禁和 typed v2 shutdown。
 3. 启动 supervisor + 六模块，跑四路模拟 RTSP、HLS、事件、险情、MP4、权限、WS、Agent 和回收的短时全流程。
 4. 将实际命令和结果写入验收报告；两小时稳定性、真实摄像头和 Ubuntu 22.04/24.04 回归保持未执行。
 5. 人工审核通过后，才讨论删除历史 Python 回归路径和正式发行。

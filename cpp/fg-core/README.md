@@ -22,8 +22,10 @@ still incomplete. The authoritative status table is
 - HLS and evidence use the existing fg-media/fg-data Unix sockets. The current
   implementation buffers each proxied object before returning it; strict
   streaming/backpressure remains a target, not a completed claim.
-- User write routes, aggregated ops/system routes, fixed-snapshot Agent routes
-  and the formal seven-process supervisor lifecycle are still being closed.
+- User write routes, site-scope writes, ops routes and aggregated seven-process
+  health are implemented. Fixed-snapshot Agent routes, system integrity/backup
+  routes, the `fg-core` lifecycle UDS and the formal seven-process manifest are
+  still being closed.
 
 ## Build and test
 
