@@ -2,6 +2,7 @@
 
 #include "fg_core.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -9,7 +10,9 @@
 #include <QHostAddress>
 #include <QHttpServerRequest>
 #include <QHttpServerResponder>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonParseError>
 #include <QMimeDatabase>
 #include <QRegularExpression>
 #include <QTimer>
@@ -23,6 +26,17 @@
 namespace factoryguard::core {
 namespace {
 
+constexpr qint64 kLoginWindowMs = 5 * 60 * 1000;
+constexpr qsizetype kMaxLoginFailures = 5;
+constexpr qsizetype kMaxJsonBody = 1024 * 1024;
+
+struct HttpFailure {
+    QHttpServerResponse::StatusCode status;
+    QByteArray code;
+    QByteArray message;
+    bool retryable = false;
+};
+
 QHttpServerResponse jsonResponse(const QJsonObject& object,
                                  QHttpServerResponse::StatusCode status = QHttpServerResponse::StatusCode::Ok) {
     QHttpHeaders headers;
@@ -34,10 +48,66 @@ QHttpServerResponse jsonResponse(const QJsonObject& object,
 }
 
 QHttpServerResponse errorResponse(QHttpServerResponse::StatusCode status, const QByteArray& code,
-                                  const QByteArray& message) {
+                                  const QByteArray& message, bool retryable = false) {
     return jsonResponse(QJsonObject{{"error", QJsonObject{{"code", QString::fromLatin1(code)},
-                                                          {"message", QString::fromLatin1(message)}}}},
+                                                          {"message", QString::fromLatin1(message)},
+                                                          {"retryable", retryable}}}},
                         status);
+}
+
+QHttpServerResponse ipcErrorResponse(const IpcClientError& error) {
+    QHttpServerResponse::StatusCode status = QHttpServerResponse::StatusCode::InternalServerError;
+    if (error.code == QStringLiteral("BAD_REQUEST")) status = QHttpServerResponse::StatusCode::BadRequest;
+    else if (error.code == QStringLiteral("UNAUTHORIZED")) status = QHttpServerResponse::StatusCode::Unauthorized;
+    else if (error.code == QStringLiteral("FORBIDDEN")) status = QHttpServerResponse::StatusCode::Forbidden;
+    else if (error.code == QStringLiteral("NOT_FOUND")) status = QHttpServerResponse::StatusCode::NotFound;
+    else if (error.code == QStringLiteral("CONFLICT")) status = QHttpServerResponse::StatusCode::Conflict;
+    else if (error.code == QStringLiteral("RATE_LIMITED")) status = QHttpServerResponse::StatusCode::TooManyRequests;
+    else if (error.code == QStringLiteral("TIMEOUT")) status = QHttpServerResponse::StatusCode::GatewayTimeout;
+    else if (error.code == QStringLiteral("UNAVAILABLE")) status = QHttpServerResponse::StatusCode::ServiceUnavailable;
+    return errorResponse(status, error.code.toLatin1(), error.message.toUtf8(), error.retryable);
+}
+
+QHttpServerResponse httpFailureResponse(const HttpFailure& failure) {
+    return errorResponse(failure.status, failure.code, failure.message, failure.retryable);
+}
+
+QByteArray cookieValue(const QHttpServerRequest& request, const QByteArray& name) {
+    const QByteArray cookies = request.headers().value(QHttpHeaders::WellKnownHeader::Cookie).toByteArray();
+    for (const QByteArray& item : cookies.split(';')) {
+        const QByteArray trimmed = item.trimmed();
+        const qsizetype equals = trimmed.indexOf('=');
+        if (equals <= 0) continue;
+        if (trimmed.left(equals).trimmed() == name) return trimmed.mid(equals + 1).trimmed();
+    }
+    return {};
+}
+
+QJsonObject parseJsonObject(const QHttpServerRequest& request) {
+    if (request.body().size() > kMaxJsonBody) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::PayloadTooLarge, "BAD_REQUEST",
+                          "request body exceeds 1 MiB"};
+    }
+    if (request.body().trimmed().isEmpty()) return {};
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(request.body(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST", "invalid JSON"};
+    }
+    return document.object();
+}
+
+QString cookieAttributes(bool secure) {
+    return QStringLiteral("; Path=/; SameSite=Lax") + (secure ? QStringLiteral("; Secure") : QString());
+}
+
+void addSecurityHeaders(QHttpServerResponse& response) {
+    QHttpHeaders headers = response.headers();
+    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::XContentTypeOptions, "nosniff");
+    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::XFrameOptions, "DENY");
+    headers.replaceOrAppend(QByteArray("Referrer-Policy"), "no-referrer");
+    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    response.setHeaders(std::move(headers));
 }
 
 bool hasTraversal(const QString& path) {
@@ -53,9 +123,27 @@ CoreServer::CoreServer(QObject* parent)
     acceptWebSockets();
 }
 
+CoreServer::~CoreServer() = default;
+
 void CoreServer::setStaticRoot(const QString& path) {
     const QFileInfo info(path);
     staticRoot_ = info.canonicalFilePath();
+}
+
+void CoreServer::setIpcDirectory(const QString& path) {
+    ipcDirectory_ = QFileInfo(path).absoluteFilePath();
+    const auto socketPath = [this](const QString& module) {
+        return QDir(ipcDirectory_).filePath(QStringLiteral("factoryguard-%1.sock").arg(module));
+    };
+    dataClient_ = std::make_unique<IpcClient>(QStringLiteral("data"), socketPath(QStringLiteral("data")), 15'000);
+    deviceClient_ = std::make_unique<IpcClient>(QStringLiteral("device"), socketPath(QStringLiteral("device")), 10'000);
+    mediaClient_ = std::make_unique<IpcClient>(QStringLiteral("media"), socketPath(QStringLiteral("media")), 90'000);
+    opsClient_ = std::make_unique<IpcClient>(QStringLiteral("ops"), socketPath(QStringLiteral("ops")), 10'000);
+    agentClient_ = std::make_unique<IpcClient>(QStringLiteral("agent"), socketPath(QStringLiteral("agent")), 60'000);
+}
+
+void CoreServer::setCookieSecure(bool enabled) {
+    cookieSecure_ = enabled;
 }
 
 void CoreServer::enableM1TestFixtures(bool enabled) {
@@ -86,6 +174,14 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QHttpServerRequest&) { return health(); });
     server_.route(QStringLiteral("/api/bootstrap/status"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest&) { return bootstrapStatus(); });
+    server_.route(QStringLiteral("/api/bootstrap/root"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return bootstrapRoot(request); });
+    server_.route(QStringLiteral("/api/auth/login"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return login(request); });
+    server_.route(QStringLiteral("/api/auth/logout"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return logout(request); });
+    server_.route(QStringLiteral("/api/me"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return me(request); });
     server_.route(QStringLiteral("/api/hls/<arg>/index.m3u8"), QHttpServerRequest::Method::Get,
                   [this](const QString&, const QHttpServerRequest&) { return unavailableMedia(); });
     server_.route(QStringLiteral("/api/hls/<arg>/<arg>"), QHttpServerRequest::Method::Get,
@@ -149,22 +245,227 @@ void CoreServer::acceptWebSockets() {
 }
 
 QHttpServerResponse CoreServer::health() const {
+    if (m1TestFixtures_ || !dataClient_) {
+        return jsonResponse(QJsonObject{
+            {"status", "READY"},
+            {"module", QString::fromLatin1(kModuleName)},
+            {"version", QString::fromLatin1(kVersion)},
+            {"schemaVersion", QString::fromLatin1(kSchemaVersion)},
+            {"implementation", "M1"},
+            {"features", QJsonObject{{"http", true}, {"websocket", true}, {"mediaProxy", "unavailable"}}}
+        });
+    }
+
+    QJsonArray modules;
+    QString status = QStringLiteral("READY");
+    QJsonValue dataError = QJsonValue(QJsonValue::Null);
+    try {
+        const QJsonObject doctor = callData(QStringLiteral("doctor.get")).result;
+        modules.append(QJsonObject{{"name", QStringLiteral("fg-data")},
+                                   {"status", doctor.value(QStringLiteral("status")).toString(QStringLiteral("READY"))},
+                                   {"running", true}});
+    } catch (const IpcClientError& error) {
+        status = QStringLiteral("DEGRADED");
+        dataError = QJsonObject{{"code", error.code}, {"message", error.message}};
+        modules.append(QJsonObject{{"name", QStringLiteral("fg-data")}, {"status", QStringLiteral("UNAVAILABLE")},
+                                   {"running", false}});
+    }
     return jsonResponse(QJsonObject{
-        {"status", "READY"},
+        {"status", status},
         {"module", QString::fromLatin1(kModuleName)},
         {"version", QString::fromLatin1(kVersion)},
         {"schemaVersion", QString::fromLatin1(kSchemaVersion)},
-        {"implementation", "M1"},
-        {"features", QJsonObject{{"http", true}, {"websocket", true}, {"mediaProxy", "unavailable"}}}
+        {"pid", static_cast<qint64>(QCoreApplication::applicationPid())},
+        {"timestamp", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+        {"modules", modules},
+        {"dataError", dataError}
     });
 }
 
 QHttpServerResponse CoreServer::bootstrapStatus() const {
-    return jsonResponse(QJsonObject{
-        {"bootstrapRequired", true},
-        {"rootExists", false},
-        {"source", "fg-data-not-connected"}
-    });
+    if (m1TestFixtures_) {
+        return jsonResponse(QJsonObject{
+            {"bootstrapRequired", true},
+            {"rootExists", false},
+            {"source", "m1-selftest-fixture"}
+        });
+    }
+    try {
+        return jsonResponse(callData(QStringLiteral("auth.bootstrap_status")).result);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::bootstrapRoot(const QHttpServerRequest& request) {
+    try {
+        if (request.headers().value("X-FactoryGuard-Setup").toByteArray() != "1") {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
+                              "setup confirmation header is required"};
+        }
+        const QJsonObject body = parseJsonObject(request);
+        return jsonResponse(callData(QStringLiteral("auth.bootstrap_root"), body).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::login(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject body = parseJsonObject(request);
+        const QString username = body.value(QStringLiteral("username")).toString().trimmed();
+        const QString password = body.value(QStringLiteral("password")).toString();
+        const QString remote = request.remoteAddress().toString();
+        const QString failureKey = remote + QLatin1Char('|') + username.toLower();
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QVector<qint64>& attempts = loginFailures_[failureKey];
+        while (!attempts.isEmpty() && now - attempts.first() > kLoginWindowMs) attempts.removeFirst();
+        if (attempts.size() >= kMaxLoginFailures) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::TooManyRequests, "RATE_LIMITED",
+                              "too many login attempts", true};
+        }
+
+        const QJsonObject bootstrap = callData(QStringLiteral("auth.bootstrap_status")).result;
+        if (!bootstrap.value(QStringLiteral("initialized")).toBool()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Conflict, "CONFLICT",
+                              "root initialization required"};
+        }
+
+        QJsonObject loginResult;
+        try {
+            loginResult = callData(QStringLiteral("auth.login"),
+                                   QJsonObject{{"username", username}, {"password", password}}).result;
+        } catch (const IpcClientError& error) {
+            if (error.code == QStringLiteral("UNAUTHORIZED")) attempts.append(now);
+            throw;
+        }
+        loginFailures_.remove(failureKey);
+
+        const QString sessionToken = loginResult.value(QStringLiteral("sessionToken")).toString();
+        const QString csrfToken = loginResult.value(QStringLiteral("csrfToken")).toString();
+        if (sessionToken.isEmpty() || csrfToken.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "login response is missing session tokens"};
+        }
+
+        const QJsonObject responseBody{{"user", loginResult.value(QStringLiteral("user"))},
+                                       {"permissions", loginResult.value(QStringLiteral("permissions"))},
+                                       {"siteIds", loginResult.value(QStringLiteral("siteIds"))},
+                                       {"authzVersion", loginResult.value(QStringLiteral("authzVersion"))},
+                                       {"csrfToken", csrfToken},
+                                       {"expiresAt", loginResult.value(QStringLiteral("expiresAt"))}};
+        QHttpServerResponse response = jsonResponse(responseBody);
+        QHttpHeaders headers = response.headers();
+        const QString attributes = cookieAttributes(cookieSecure_);
+        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
+                       QStringLiteral("fg_session=%1; HttpOnly; Max-Age=43200%2")
+                           .arg(sessionToken, attributes).toUtf8());
+        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
+                       QStringLiteral("fg_csrf=%1; Max-Age=43200%2")
+                           .arg(csrfToken, attributes).toUtf8());
+        response.setHeaders(std::move(headers));
+        addSecurityHeaders(response);
+        return response;
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::logout(const QHttpServerRequest& request) {
+    try {
+        QByteArray sessionToken;
+        requireSession(request, &sessionToken);
+        requireCsrf(request);
+        const QJsonObject result = callData(QStringLiteral("auth.logout"),
+                                            QJsonObject{{"token", QString::fromLatin1(sessionToken)}}).result;
+        QHttpServerResponse response = jsonResponse(result);
+        QHttpHeaders headers = response.headers();
+        const QString attributes = cookieAttributes(cookieSecure_);
+        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
+                       QStringLiteral("fg_session=; HttpOnly; Max-Age=0%1").arg(attributes).toUtf8());
+        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
+                       QStringLiteral("fg_csrf=; Max-Age=0%1").arg(attributes).toUtf8());
+        response.setHeaders(std::move(headers));
+        addSecurityHeaders(response);
+        return response;
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::me(const QHttpServerRequest& request) {
+    try {
+        return jsonResponse(requireSession(request));
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+IpcReply CoreServer::callData(const QString& method, const QJsonObject& params) const {
+    if (!dataClient_) {
+        throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                             QStringLiteral("fg-data IPC is not configured"), true);
+    }
+    return dataClient_->call(method, params);
+}
+
+QJsonObject CoreServer::requireSession(const QHttpServerRequest& request,
+                                       QByteArray* sessionToken) const {
+    const QByteArray token = cookieValue(request, "fg_session");
+    if (token.isEmpty()) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                          "login required"};
+    }
+    if (sessionToken) *sessionToken = token;
+    return callData(QStringLiteral("auth.validate"),
+                    QJsonObject{{"token", QString::fromLatin1(token)}}).result;
+}
+
+void CoreServer::requireCsrf(const QHttpServerRequest& request) const {
+    const QByteArray cookie = cookieValue(request, "fg_csrf");
+    const QByteArray header =
+        request.headers().value(QByteArray("X-CSRF-Token")).toByteArray();
+    if (cookie.isEmpty() || header.isEmpty() || cookie != header) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
+                          "CSRF validation failed"};
+    }
+}
+
+bool CoreServer::hasPermission(const QJsonObject& context, const QString& permission) {
+    if (context.value(QStringLiteral("user")).toObject()
+            .value(QStringLiteral("isRoot")).toBool()) {
+        return true;
+    }
+    return context.value(QStringLiteral("permissions")).toArray().contains(permission);
+}
+
+void CoreServer::requirePermission(const QJsonObject& context, const QString& permission,
+                                   const QString& siteId) {
+    bool allowed = hasPermission(context, permission);
+    if (allowed && !siteId.isEmpty()) {
+        allowed = context.value(QStringLiteral("siteIds")).toArray().contains(siteId);
+    }
+    if (!allowed) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
+                          "permission denied"};
+    }
+}
+
+void CoreServer::requireRoot(const QJsonObject& context) {
+    if (!context.value(QStringLiteral("user")).toObject()
+             .value(QStringLiteral("isRoot")).toBool()) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
+                          "permission denied"};
+    }
 }
 
 QHttpServerResponse CoreServer::unavailableMedia() const {

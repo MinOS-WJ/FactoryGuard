@@ -1,5 +1,6 @@
 #include "core_server.h"
 #include "fg_core.h"
+#include "ipc_client.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -19,10 +20,13 @@ int main(int argc, char** argv) {
     QCommandLineOption hostOption({"H", "host"}, "Listen host.", "host", "127.0.0.1");
     QCommandLineOption portOption({"p", "port"}, "Listen port.", "port", "9995");
     QCommandLineOption webRootOption({"w", "web-root"}, "Vue production build root.", "path");
+    QCommandLineOption ipcDirectoryOption("ipc-dir", "FactoryGuard Unix socket directory.", "path",
+                                          factoryguard::core::IpcClient::defaultIpcDirectory());
     QCommandLineOption selftestOption("selftest", "Run the internal M1 self-test.");
     parser.addOption(hostOption);
     parser.addOption(portOption);
     parser.addOption(webRootOption);
+    parser.addOption(ipcDirectoryOption);
     parser.addOption(selftestOption);
     parser.process(app);
 
@@ -44,6 +48,9 @@ int main(int argc, char** argv) {
     }
 
     factoryguard::core::CoreServer server;
+    server.setIpcDirectory(parser.value(ipcDirectoryOption));
+    server.setCookieSecure(qEnvironmentVariable("FG_COOKIE_SECURE").trimmed().toLower()
+                           == QStringLiteral("true"));
     if (!parser.value(webRootOption).isEmpty()) {
         server.setStaticRoot(QDir(parser.value(webRootOption)).absolutePath());
     }

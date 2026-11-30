@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QHostAddress>
 #include <QHttpHeaders>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -179,6 +180,103 @@ private:
     QSemaphore ready_;
 };
 
+struct IpcScriptEntry {
+    QString method;
+    QJsonObject result;
+    QJsonObject error;
+    QByteArray binary;
+};
+
+class ScriptedIpcServer final : public QThread {
+public:
+    explicit ScriptedIpcServer(QString socketPath, QList<IpcScriptEntry> script)
+        : socketPath_(std::move(socketPath)), script_(std::move(script)) {}
+
+    QString failure;
+    QStringList methods;
+
+    bool waitUntilReady(int timeoutMs = 5000) { return ready_.tryAcquire(1, timeoutMs); }
+
+protected:
+    void run() override {
+        QFile::remove(socketPath_);
+        QLocalServer server;
+        if (!server.listen(socketPath_)) {
+            failure = server.errorString();
+            ready_.release();
+            return;
+        }
+        ready_.release();
+
+        for (const IpcScriptEntry& entry : std::as_const(script_)) {
+            if (!server.waitForNewConnection(5000)) {
+                failure = QStringLiteral("timed out waiting for IPC client: %1").arg(entry.method);
+                return;
+            }
+            QLocalSocket* socket = server.nextPendingConnection();
+            if (!socket) {
+                failure = QStringLiteral("no pending IPC connection: %1").arg(entry.method);
+                return;
+            }
+            const auto findFrame = [&](qint64 maxSize) -> QByteArray {
+                QByteArray header;
+                while (header.size() < 4) {
+                    if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
+                    header.append(socket->read(4 - header.size()));
+                }
+                const quint32 size = static_cast<quint8>(header[0])
+                    | (static_cast<quint32>(static_cast<quint8>(header[1])) << 8)
+                    | (static_cast<quint32>(static_cast<quint8>(header[2])) << 16)
+                    | (static_cast<quint32>(static_cast<quint8>(header[3])) << 24);
+                if (size == 0 || static_cast<qint64>(size) > maxSize) return {};
+                QByteArray payload;
+                while (payload.size() < static_cast<qsizetype>(size)) {
+                    if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
+                    payload.append(socket->read(size - payload.size()));
+                }
+                return payload;
+            };
+            const auto writeFrame = [&](const QByteArray& payload) {
+                const quint32 size = static_cast<quint32>(payload.size());
+                QByteArray frame;
+                frame.append(static_cast<char>(size & 0xff));
+                frame.append(static_cast<char>((size >> 8) & 0xff));
+                frame.append(static_cast<char>((size >> 16) & 0xff));
+                frame.append(static_cast<char>((size >> 24) & 0xff));
+                frame.append(payload);
+                socket->write(frame);
+                if (socket->bytesToWrite() > 0) socket->waitForBytesWritten(5000);
+            };
+
+            const QJsonObject request = QJsonDocument::fromJson(findFrame(1024 * 1024)).object();
+            const QString method = request.value(QStringLiteral("method")).toString();
+            methods.append(method);
+            if (method != entry.method) {
+                failure = QStringLiteral("expected IPC method %1, got %2")
+                              .arg(entry.method, method);
+                socket->disconnectFromServer();
+                return;
+            }
+            QJsonObject result = entry.result;
+            if (!entry.binary.isEmpty()) result.insert(QStringLiteral("binaryLength"), entry.binary.size());
+            const QJsonObject response{
+                {"jsonrpc", QStringLiteral("2.0")},
+                {"id", request.value(QStringLiteral("id"))},
+                {"result", entry.error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
+                {"error", entry.error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(entry.error)}};
+            writeFrame(QJsonDocument(response).toJson(QJsonDocument::Compact));
+            if (entry.error.isEmpty() && !entry.binary.isEmpty()) writeFrame(entry.binary);
+            socket->disconnectFromServer();
+            socket->deleteLater();
+        }
+    }
+
+private:
+    QString socketPath_;
+    QList<IpcScriptEntry> script_;
+    QSemaphore ready_;
+};
+
 } // namespace
 
 class CoreSelftest final : public QObject {
@@ -193,11 +291,13 @@ private slots:
     void chunkedStreamingDoesNotBlockOtherClients();
     void websocketHelloAndPing();
     void ipcClientRoundTrip();
+    void authenticationAndSessionFlow();
     void cleanupTestCase();
 
 private:
     HttpResult request(const QByteArray& method, const QString& path,
-                       const QList<QPair<QByteArray, QByteArray>>& headers = {});
+                       const QList<QPair<QByteArray, QByteArray>>& headers = {},
+                       const QByteArray& body = {}, quint16 targetPort = 0);
     QString url(const QString& path) const;
 
     QTemporaryDir tempDir_;
@@ -231,11 +331,18 @@ QString CoreSelftest::url(const QString& path) const {
 }
 
 HttpResult CoreSelftest::request(const QByteArray& method, const QString& path,
-                                 const QList<QPair<QByteArray, QByteArray>>& headers) {
+                                 const QList<QPair<QByteArray, QByteArray>>& headers,
+                                 const QByteArray& body, quint16 targetPort) {
     QNetworkAccessManager manager;
-    QNetworkRequest networkRequest(QUrl(url(path)));
+    const QString requestUrl = targetPort
+        ? QStringLiteral("http://127.0.0.1:%1%2").arg(targetPort).arg(path)
+        : url(path);
+    QNetworkRequest networkRequest{QUrl(requestUrl)};
     for (const auto& [name, value] : headers) networkRequest.setRawHeader(name, value);
-    QNetworkReply* reply = method == "HEAD" ? manager.head(networkRequest) : manager.get(networkRequest);
+    QNetworkReply* reply = nullptr;
+    if (method == "HEAD") reply = manager.head(networkRequest);
+    else if (method == "GET") reply = manager.get(networkRequest);
+    else reply = manager.sendCustomRequest(networkRequest, method, body);
     QSignalSpy finished(reply, &QNetworkReply::finished);
     HttpResult result;
     if (!finished.wait(5000)) {
@@ -426,6 +533,89 @@ void CoreSelftest::ipcClientRoundTrip() {
     QVERIFY2(errorServer.wait(6000), "IPC error fixture did not stop");
     QVERIFY2(errorServer.failure.isEmpty(), qPrintable(errorServer.failure));
     QVERIFY(rejected);
+}
+
+void CoreSelftest::authenticationAndSessionFlow() {
+    const QJsonObject user{{"id", QStringLiteral("user-root")},
+                           {"username", QStringLiteral("root")},
+                           {"displayName", QStringLiteral("Root")},
+                           {"isRoot", true},
+                           {"mustChangePassword", false}};
+    const QJsonArray permissions{QStringLiteral("media.preview.view")};
+    const QJsonArray siteIds{QStringLiteral("site-a")};
+    const QJsonObject context{{"user", user},
+                              {"permissions", permissions},
+                              {"siteIds", siteIds},
+                              {"authzVersion", 1}};
+
+    QStringList loginResultFields;
+    QJsonObject loginResult = context;
+    loginResult.insert(QStringLiteral("sessionToken"), QStringLiteral("session-token"));
+    loginResult.insert(QStringLiteral("csrfToken"), QStringLiteral("csrf-token"));
+    loginResult.insert(QStringLiteral("expiresAt"), QStringLiteral("2026-12-01T00:00:00.000Z"));
+
+    const QString socketPath = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(socketPath, {
+        {QStringLiteral("auth.bootstrap_status"), QJsonObject{{"initialized", true}}, {}, {}},
+        {QStringLiteral("auth.login"), loginResult, {}, {}},
+        {QStringLiteral("auth.validate"), context, {}, {}},
+        {QStringLiteral("auth.validate"), context, {}, {}},
+        {QStringLiteral("auth.logout"), QJsonObject{{"loggedOut", true}}, {}, {}},
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer authServer;
+    authServer.setStaticRoot(tempDir_.path());
+    authServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(authServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 authPort = authServer.port();
+    QVERIFY(authPort > 0);
+
+    const HttpResult unauthenticated = request("GET", QStringLiteral("/api/me"), {}, {}, authPort);
+    QCOMPARE(unauthenticated.status, 401);
+
+    const HttpResult login = request(
+        "POST", QStringLiteral("/api/auth/login"),
+        {{"Content-Type", "application/json"}}, QByteArray(R"({"username":"root","password":"StrongTestPassword1!"})"),
+        authPort);
+    QCOMPARE(login.status, 200);
+    const QJsonObject loginBody = QJsonDocument::fromJson(login.body).object();
+    QCOMPARE(loginBody.value(QStringLiteral("csrfToken")).toString(), QStringLiteral("csrf-token"));
+    const QList<QByteArray> setCookies =
+        login.headers.values(QHttpHeaders::WellKnownHeader::SetCookie);
+    bool sawSession = false;
+    bool sawCsrf = false;
+    for (const QByteArray& cookie : setCookies) {
+        sawSession = sawSession || cookie.contains("fg_session=session-token");
+        sawCsrf = sawCsrf || cookie.contains("fg_csrf=csrf-token");
+    }
+    QVERIFY(sawSession);
+    QVERIFY(sawCsrf);
+
+    const HttpResult me = request(
+        "GET", QStringLiteral("/api/me"),
+        {{"Cookie", "fg_session=session-token"}}, {}, authPort);
+    QCOMPARE(me.status, 200);
+    QVERIFY(QJsonDocument::fromJson(me.body).object().value(QStringLiteral("user")).toObject()
+                .value(QStringLiteral("isRoot")).toBool());
+
+    const HttpResult logout = request(
+        "POST", QStringLiteral("/api/auth/logout"),
+        {{"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"}},
+        {}, authPort);
+    QCOMPARE(logout.status, 200);
+    QVERIFY(QJsonDocument::fromJson(logout.body).object()
+                .value(QStringLiteral("loggedOut")).toBool());
+
+    QVERIFY2(dataServer.wait(6000), "scripted IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.bootstrap_status"), QStringLiteral("auth.login"),
+                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.logout")}));
 }
 
 void CoreSelftest::cleanupTestCase() {
