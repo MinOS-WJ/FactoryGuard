@@ -1,0 +1,326 @@
+#include "egress_service.h"
+
+#include "fg_egress.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QTimer>
+#include <QUuid>
+
+#include <algorithm>
+#include <cerrno>
+#include <csignal>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+namespace factoryguard::egress {
+namespace {
+
+constexpr quint8 kJsonFrame = 0x01;
+
+QJsonObject ipcError(const QString& code, const QString& message, bool retryable = false) {
+    return QJsonObject{{"code", code}, {"message", message}, {"retryable", retryable}, {"details", QJsonObject{}}};
+}
+
+QByteArray frame(const QByteArray& payload) {
+    QByteArray out(8, '\0');
+    out[0] = static_cast<char>(kJsonFrame);
+    const quint32 size = static_cast<quint32>(payload.size());
+    out[4] = static_cast<char>(size & 0xff);
+    out[5] = static_cast<char>((size >> 8) & 0xff);
+    out[6] = static_cast<char>((size >> 16) & 0xff);
+    out[7] = static_cast<char>((size >> 24) & 0xff);
+    return out + payload;
+}
+
+bool peerIsSameUser(QLocalSocket* socket) {
+#ifdef SO_PEERCRED
+    struct ucred credentials {};
+    socklen_t length = sizeof(credentials);
+    if (::getsockopt(static_cast<int>(socket->socketDescriptor()), SOL_SOCKET, SO_PEERCRED,
+                     &credentials, &length) != 0) {
+        return false;
+    }
+    return length == sizeof(credentials) && credentials.uid == ::geteuid();
+#else
+    Q_UNUSED(socket);
+    return false;
+#endif
+}
+
+bool prepareRuntimeDirectory(const QString& path, QString* errorMessage) {
+    const QFileInfo info(path);
+    if (info.isSymLink()) {
+        *errorMessage = "runtime directory must not be a symbolic link: " + path;
+        return false;
+    }
+    if (info.exists() && !info.isDir()) {
+        *errorMessage = "runtime path is not a directory: " + path;
+        return false;
+    }
+    if (!QDir().mkpath(path)) {
+        *errorMessage = "cannot create runtime directory: " + path;
+        return false;
+    }
+    if (!QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                         | QFileDevice::ExeOwner)) {
+        *errorMessage = "cannot set runtime directory permissions: " + path;
+        return false;
+    }
+    struct stat status {};
+    if (::stat(QFile::encodeName(path).constData(), &status) != 0 || !S_ISDIR(status.st_mode)
+        || status.st_uid != ::geteuid() || (status.st_mode & 077) != 0) {
+        *errorMessage = "runtime directory must be owned by the current user with mode 0700: " + path;
+        return false;
+    }
+    return true;
+}
+
+QString resolveRuntimeDirectory() {
+    const QString configured = qEnvironmentVariable("FG_RUN_DIR");
+    if (!configured.isEmpty()) return QFileInfo(configured).absoluteFilePath();
+    const QString xdg = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (!xdg.isEmpty()) return QDir(xdg).filePath("factoryguard");
+    return QDir::tempPath() + QString("/factoryguard-%1").arg(::geteuid());
+}
+
+QString normalizedOrigin(const QUrl& url, bool* valid) {
+    *valid = false;
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || !url.fragment().isEmpty()) {
+        return {};
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme != "http" && scheme != "https") return {};
+    const int port = url.port(scheme == "https" ? 443 : 80);
+    if (port <= 0 || port > 65535) return {};
+    *valid = true;
+    return QStringLiteral("%1://%2:%3").arg(scheme, url.host().toLower()).arg(port);
+}
+
+} // namespace
+
+EgressService::EgressService(QObject* parent) : QObject(parent) {}
+
+bool EgressService::setAllowedOrigins(const QStringList& origins, QString* errorMessage) {
+    QSet<QString> parsed;
+    for (const QString& candidate : origins) {
+        const QUrl url(candidate.trimmed(), QUrl::StrictMode);
+        bool valid = false;
+        const QString origin = normalizedOrigin(url, &valid);
+        if (!valid || (!url.path().isEmpty() && url.path() != "/") || !url.query().isEmpty()) {
+            *errorMessage = "invalid egress allow-list origin (scheme, host and port only): " + candidate;
+            return false;
+        }
+        parsed.insert(origin);
+    }
+    if (parsed.isEmpty()) {
+        *errorMessage = "egress allow-list must not be empty";
+        return false;
+    }
+    allowedOrigins_ = parsed;
+    return true;
+}
+
+bool EgressService::listen(const QString& runtimeDirectory, QString* errorMessage) {
+    if (allowedOrigins_.isEmpty()) {
+        *errorMessage = "egress allow-list must be configured before listen";
+        return false;
+    }
+    runtimeDirectory_ = runtimeDirectory.isEmpty() ? resolveRuntimeDirectory()
+                                                   : QFileInfo(runtimeDirectory).absoluteFilePath();
+    if (!prepareRuntimeDirectory(runtimeDirectory_, errorMessage)) return false;
+
+    server_ = new QLocalServer(this);
+    server_->setSocketOptions(QLocalServer::UserAccessOption);
+    const QString path = socketPath();
+    if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) QFile::remove(path);
+    if (!server_->listen(path)) {
+        *errorMessage = "cannot listen on egress socket: " + server_->errorString() + " path=" + path + " bytes=" + QByteArray::number(path.toUtf8().size());
+        return false;
+    }
+    if (!QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        *errorMessage = "cannot set egress socket permissions";
+        server_->close();
+        return false;
+    }
+    startedAt_ = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    connect(server_, &QLocalServer::newConnection, this, &EgressService::acceptConnections);
+    return true;
+}
+
+QString EgressService::socketPath() const {
+    return QDir(runtimeDirectory_).filePath(QString::fromLatin1(kSocketName));
+}
+
+QString EgressService::runtimeDirectory() const {
+    return runtimeDirectory_;
+}
+
+bool EgressService::isAllowed(const QUrl& url) const {
+    bool valid = false;
+    const QString origin = normalizedOrigin(url, &valid);
+    return valid && allowedOrigins_.contains(origin);
+}
+
+QJsonObject EgressService::doctor() const {
+    return QJsonObject{{"module", QString::fromLatin1(kModuleName)},
+                       {"version", QString::fromLatin1(kVersion)},
+                       {"pid", static_cast<qint64>(QCoreApplication::applicationPid())},
+                       {"status", shuttingDown_ ? "STOPPING" : "READY"},
+                       {"startedAt", startedAt_},
+                       {"checks", QJsonArray{QJsonObject{{"name", "runtime_directory"}, {"status", "OK"}, {"message", ""}},
+                                             QJsonObject{{"name", "peer_credentials"}, {"status", "OK"}, {"message", ""}},
+                                             QJsonObject{{"name", "origin_allowlist"}, {"status", "OK"},
+                                                         {"message", QString::number(static_cast<int>(allowedOrigins_.size())) + " origins"}}}},
+                       {"dependencies", QJsonArray{}},
+                       {"lastError", QJsonValue(QJsonValue::Null)},
+                       {"capabilities", QJsonArray{"egress.allowlist.check", "egress.llm.complete",
+                                                   "egress.webhook.send", "egress.smtp.send", "egress.sms.send"}},
+                       {"metrics", QJsonObject{{"allowlistSize", static_cast<int>(allowedOrigins_.size())}}}};
+}
+
+void EgressService::shutdown() {
+    if (shuttingDown_) return;
+    shuttingDown_ = true;
+    if (server_) {
+        server_->close();
+        QFile::remove(socketPath());
+    }
+    emit shutdownRequested();
+}
+
+void EgressService::acceptConnections() {
+    while (QLocalSocket* socket = server_->nextPendingConnection()) {
+        if (!peerIsSameUser(socket)) {
+            socket->disconnectFromServer();
+            socket->deleteLater();
+            continue;
+        }
+        auto* buffer = new QByteArray;
+        connect(socket, &QLocalSocket::readyRead, this, [this, socket, buffer] {
+            buffer->append(socket->readAll());
+            while (true) {
+                if (buffer->size() < 8) return;
+                const quint8 type = static_cast<quint8>((*buffer)[0]);
+                const quint16 reserved = static_cast<quint8>((*buffer)[2])
+                                         | (static_cast<quint16>(static_cast<quint8>((*buffer)[3])) << 8);
+                const quint32 length = static_cast<quint32>(static_cast<quint8>((*buffer)[4]))
+                    | (static_cast<quint32>(static_cast<quint8>((*buffer)[5])) << 8)
+                    | (static_cast<quint32>(static_cast<quint8>((*buffer)[6])) << 16)
+                    | (static_cast<quint32>(static_cast<quint8>((*buffer)[7])) << 24);
+                if (type != kJsonFrame || reserved != 0 || length == 0
+                    || length > static_cast<quint32>(kMaxJsonFrameBytes)) {
+                    socket->write(frame(QJsonDocument(QJsonObject{
+                        {"jsonrpc", "2.0"}, {"id", QJsonValue::Null}, {"result", QJsonValue::Null},
+                        {"error", ipcError("BAD_FRAME", "invalid JSON frame")}}).toJson(QJsonDocument::Compact)));
+                    socket->flush();
+                    socket->disconnectFromServer();
+                    return;
+                }
+                if (buffer->size() < static_cast<qsizetype>(8 + length)) return;
+                const QByteArray payload = buffer->mid(8, length);
+                buffer->remove(0, static_cast<int>(8 + length));
+                handleFrame(socket, payload);
+            }
+        });
+        connect(socket, &QLocalSocket::disconnected, socket, [socket, buffer] {
+            delete buffer;
+            socket->deleteLater();
+        });
+    }
+}
+
+void EgressService::handleFrame(QLocalSocket* socket, const QByteArray& payload) {
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
+    QJsonValue id(QJsonValue::Null);
+    QJsonObject error;
+    QString method;
+    QJsonObject params;
+    if (!document.isObject()) {
+        error = ipcError("BAD_REQUEST", "request must be a JSON object");
+    } else {
+        const QJsonObject request = document.object();
+        id = request.value("id");
+        method = request.value("method").toString();
+        params = request.value("params").toObject();
+        const QJsonObject meta = request.value("meta").toObject();
+        if (request.value("jsonrpc").toString() != "2.0" || !id.isString() || method.isEmpty()
+            || meta.value("schemaVersion").toString() != kSchemaVersion) {
+            error = ipcError("BAD_REQUEST", "invalid IPC v2 request envelope");
+        } else if (!peerIsSameUser(socket)) {
+            error = ipcError("FORBIDDEN", "peer UID is not permitted");
+        }
+    }
+    if (!error.isEmpty()) {
+        sendResponse(socket, id, {}, error);
+        return;
+    }
+    dispatch(socket, id, method, params);
+}
+
+void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const QString& method,
+                             const QJsonObject& params) {
+    if (method == "ping") {
+        sendResponse(socket, id, QJsonObject{{"pong", true}}, {});
+        return;
+    }
+    if (method == "version.get") {
+        sendResponse(socket, id,
+                     QJsonObject{{"module", QString::fromLatin1(kModuleName)},
+                                 {"version", QString::fromLatin1(kVersion)},
+                                 {"schemaVersion", QString::fromLatin1(kSchemaVersion)}},
+                     {});
+        return;
+    }
+    if (method == "doctor.get") {
+        sendResponse(socket, id, doctor(), {});
+        return;
+    }
+    if (method == "shutdown") {
+        sendResponse(socket, id, QJsonObject{{"stopping", true}}, {});
+        QTimer::singleShot(0, this, &EgressService::shutdown);
+        return;
+    }
+    if (method == "egress.allowlist.check") {
+        const QUrl target(params.value("url").toString(), QUrl::StrictMode);
+        const bool allowed = isAllowed(target);
+        sendResponse(socket, id,
+                     QJsonObject{{"allowed", allowed},
+                                 {"origin", allowed ? target.scheme().toLower() + "://" + target.host().toLower()
+                                                          + ":" + QString::number(target.port(target.scheme().toLower() == "https" ? 443 : 80))
+                                                    : QString()}},
+                     {});
+        return;
+    }
+    if (method == "egress.llm.complete" || method == "egress.webhook.send"
+        || method == "egress.smtp.send" || method == "egress.sms.send") {
+        sendResponse(socket, id, {},
+                     ipcError("NOT_IMPLEMENTED",
+                              "provider transport is not enabled until secret handoff and fixed payload validation exist"));
+        return;
+    }
+    sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "unknown egress method"));
+}
+
+void EgressService::sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
+                                 const QJsonObject& error) {
+    const QJsonObject response{{"jsonrpc", "2.0"},
+                               {"id", id},
+                               {"result", error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
+                               {"error", error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error)}};
+    socket->write(frame(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+    socket->flush();
+}
+
+} // namespace factoryguard::egress

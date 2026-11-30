@@ -12,7 +12,7 @@ if [[ ! -x "$PYTHON" ]]; then
   exit 2
 fi
 
-for module in fg-data fg-ops fg-device fg-media; do
+for module in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
   echo "=== $module ==="
   "$CMAKE" -S "$ROOT/cpp/$module" -B "$ROOT/cpp/$module/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
   "$CMAKE" --build "$ROOT/cpp/$module/build"
@@ -21,9 +21,9 @@ done
 
 echo "=== Python ==="
 cd "$ROOT/python"
-"$PYTHON" -m ruff check .
+"$PYTHON" -m ruff check app tests launcher.py ../simulators/tests ../simulators/stability_test.py
 "$PYTHON" -m mypy app launcher.py
-"$PYTHON" -m pytest -q
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m pytest -q tests ../simulators/tests
 
 echo "=== Frontend ==="
 cd "$ROOT/web"
