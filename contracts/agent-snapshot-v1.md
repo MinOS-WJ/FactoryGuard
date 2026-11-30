@@ -4,7 +4,7 @@
 - 契约版本：`agent-snapshot/v1`
 - 冻结日期：2026-11-30
 - 关联：`ipc-v2-draft.md`、`http-api-v2-draft.md`
-- 当前事实：`fg-data` 已提供固定报告持久化 selftest，legacy tool/context 方法被拒绝；C++ `fg-core` 的 SnapshotBuilder、`fg-egress` 报告调用和完整黑盒验收尚未完成
+- 当前事实：`fg-data` 已提供固定报告持久化 selftest，legacy tool/context 方法被拒绝；`fg-core` 已有固定快照、规则报告和 validator selftest，来源采集失败不会生成默认正常事实；HTTP Agent 路由、`fg-egress` LLM 调用和完整黑盒验收仍未完成
 
 ## 1. 设计结论
 
@@ -59,7 +59,8 @@ Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访
       "factId": "ops:fg-media:20261130T101530Z",
       "module": "fg-media",
       "status": "READY",
-      "observedAt": "2026-11-30T10:15:30.000Z"
+      "observedAt": "2026-11-30T10:15:30.000Z",
+      "source": "fg-ops"
     }
   ],
   "coverage": {
@@ -76,8 +77,10 @@ Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访
 - `siteId` 必须属于请求者已授权场所。
 - `permissionKeys` 是 `fg-core` 根据当前会话计算的授权事实，不是 LLM 可修改的字段。
 - 每个事实只能来自 `fg-data`、`fg-device`、`fg-media`、`fg-ops` 中一个明确来源。
+- `fg-core` 必须为四个业务来源分别传入明确的采集成功标志；未成功采集的来源只写入 `coverage.missingSources`，不得生成 `0` 会话、`0` 设备、`0` 险情或其它默认“正常”事实。
+- `coverage.missingSources` 只使用固定来源名 `fg-data`、`fg-device`、`fg-media`、`fg-ops`；条数截断和快照大小截断写入 `coverage.notes`，同时令 `coverage.complete=false`。
 - 快照不得包含密码、令牌、设备凭据、完整媒体路径、SQL、内部 URL 密钥或未授权对象。
-- 快照总大小上限 512 KiB；超出时按固定优先级截断，并在 `coverage.missingSources` 或 `notes` 中显式注明。
+- 快照总大小上限 512 KiB；超出时按固定优先级截断，在 `coverage.notes` 中显式注明，并令 `coverage.complete=false`。
 - `coverage.complete=false` 时不得让 LLM 推断缺失数据不存在，只能描述“未覆盖”。
 
 ## 3. 事实优先级

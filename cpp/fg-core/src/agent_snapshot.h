@@ -19,7 +19,10 @@ struct AgentSnapshotInput {
     QJsonArray devices;
     QJsonObject mediaStatus;
     QJsonObject opsSnapshot;
-    QStringList missingSources;
+    bool dataSourceAvailable = false;
+    bool deviceSourceAvailable = false;
+    bool mediaSourceAvailable = false;
+    bool opsSourceAvailable = false;
     QStringList notes;
 };
 

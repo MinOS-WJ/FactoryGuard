@@ -82,6 +82,10 @@ AgentSnapshotInput baseInput() {
                              {"diskFreeBytes", 1000000},
                              {"diskTotalBytes", 2000000}}}
     };
+    input.dataSourceAvailable = true;
+    input.deviceSourceAvailable = true;
+    input.mediaSourceAvailable = true;
+    input.opsSourceAvailable = true;
     return input;
 }
 
@@ -93,6 +97,7 @@ class AgentSelftest final : public QObject {
 private slots:
     void snapshotIsScopedBoundedAndRedacted();
     void snapshotTruncatesOversizedFacts();
+    void sourceFailuresNeverBecomeNormalFacts();
     void rulesReportPassesStrictValidation();
     void validatorRejectsUnsafeOrUngroundedOutput();
 };
@@ -135,9 +140,47 @@ void AgentSelftest::snapshotTruncatesOversizedFacts() {
     QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
     const QJsonObject coverage = built.snapshot.value(QStringLiteral("coverage")).toObject();
     QCOMPARE(coverage.value(QStringLiteral("complete")).toBool(), false);
-    QVERIFY(coverage.value(QStringLiteral("missingSources")).toArray()
-                .contains(QStringLiteral("snapshot-size-limit")));
+    QCOMPARE(coverage.value(QStringLiteral("missingSources")).toArray().size(), 0);
+    const QJsonArray notes = coverage.value(QStringLiteral("notes")).toArray();
+    QVERIFY(notes.contains(QStringLiteral("快照超过 512 KiB，已按固定优先级截断")));
     QVERIFY(QJsonDocument(built.snapshot).toJson(QJsonDocument::Compact).size() <= 512 * 1024);
+}
+
+void AgentSelftest::sourceFailuresNeverBecomeNormalFacts() {
+    struct SourceCase {
+        QString source;
+        QString factType;
+        void (*disable)(AgentSnapshotInput&);
+    };
+    const QList<SourceCase> cases{
+        {QStringLiteral("fg-data"), QStringLiteral("incident"),
+         [](AgentSnapshotInput& input) { input.dataSourceAvailable = false; }},
+        {QStringLiteral("fg-device"), QStringLiteral("device_health"),
+         [](AgentSnapshotInput& input) { input.deviceSourceAvailable = false; }},
+        {QStringLiteral("fg-media"), QStringLiteral("media_health"),
+         [](AgentSnapshotInput& input) { input.mediaSourceAvailable = false; }},
+        {QStringLiteral("fg-ops"), QStringLiteral("host_metrics"),
+         [](AgentSnapshotInput& input) { input.opsSourceAvailable = false; }},
+    };
+
+    for (const SourceCase& testCase : cases) {
+        AgentSnapshotInput input = baseInput();
+        testCase.disable(input);
+        const auto built = buildAgentSnapshot(input);
+        QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+        const QJsonObject coverage = built.snapshot.value(QStringLiteral("coverage")).toObject();
+        QCOMPARE(coverage.value(QStringLiteral("complete")).toBool(), false);
+        const QJsonArray missing = coverage.value(QStringLiteral("missingSources")).toArray();
+        QVERIFY2(missing.contains(testCase.source), qPrintable(testCase.source));
+        for (const QJsonValue& value : built.snapshot.value(QStringLiteral("facts")).toArray()) {
+            const QJsonObject fact = value.toObject();
+            QVERIFY(fact.value(QStringLiteral("source")).toString() != testCase.source);
+            QVERIFY(fact.value(QStringLiteral("type")).toString() != testCase.factType);
+        }
+        if (testCase.source == QStringLiteral("fg-ops")) {
+            QCOMPARE(built.snapshot.value(QStringLiteral("moduleHealth")).toArray().size(), 0);
+        }
+    }
 }
 
 void AgentSelftest::rulesReportPassesStrictValidation() {

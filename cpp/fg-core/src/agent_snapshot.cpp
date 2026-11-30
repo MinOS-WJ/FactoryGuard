@@ -79,7 +79,8 @@ QJsonObject moduleHealthFact(const QJsonObject& module, const QString& observedA
                        {"module", name},
                        {"status", module.value("state").toString(
                             module.value("status").toString(QStringLiteral("UNKNOWN"))).toUpper()},
-                       {"observedAt", observedAt}};
+                       {"observedAt", observedAt},
+                       {"source", QStringLiteral("fg-ops")}};
 }
 
 void appendMissing(QStringList& missing, const QString& source) {
@@ -94,8 +95,18 @@ void appendNote(QStringList& notes, const QString& note) {
 
 AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     AgentSnapshotBuildResult result;
-    QStringList missingSources = input.missingSources;
+    QStringList missingSources;
     QStringList notes = input.notes;
+    bool coverageIncomplete = false;
+    const auto markIncomplete = [&](const QString& note) {
+        coverageIncomplete = true;
+        appendNote(notes, note);
+    };
+    if (!input.dataSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-data"));
+    if (!input.deviceSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-device"));
+    if (!input.mediaSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-media"));
+    if (!input.opsSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-ops"));
+    coverageIncomplete = !missingSources.isEmpty();
     const QJsonObject user = input.context.value(QStringLiteral("user")).toObject();
     const QString userId = user.value(QStringLiteral("id")).toString();
     const QJsonArray siteIds = input.context.value(QStringLiteral("siteIds")).toArray();
@@ -114,7 +125,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     const QString observedAt = iso(generatedAt);
 
     QList<QJsonObject> sortedIncidentObjects;
-    for (const QJsonValue& value : input.incidents) {
+    if (input.dataSourceAvailable) for (const QJsonValue& value : input.incidents) {
         const QJsonObject incident = value.toObject();
         if (incident.value("siteId").toString() != input.siteId) continue;
         if (isClosedIncidentStatus(incident.value("status").toString())) continue;
@@ -140,8 +151,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     for (const QJsonValue& value : sortedIncidents) {
         const QJsonObject incident = value.toObject();
         if (incidentCount >= kMaxIncidents) {
-            appendMissing(missingSources, QStringLiteral("incident-limit"));
-            appendNote(notes, QStringLiteral("险情事实按固定优先级截断"));
+            markIncomplete(QStringLiteral("险情事实按固定优先级截断"));
             break;
         }
         const QString id = incident.value("id").toString();
@@ -151,7 +161,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     }
 
     QHash<QString, QJsonObject> evidenceByIncident;
-    for (const QJsonValue& value : input.evidence) {
+    if (input.dataSourceAvailable) for (const QJsonValue& value : input.evidence) {
         const QJsonObject evidence = value.toObject();
         const QString incidentId = evidence.value("incidentId").toString();
         if (incidentId.isEmpty() || evidence.value("id").toString().isEmpty()) continue;
@@ -165,8 +175,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
         const QString incidentId = incident.value("id").toString();
         if (!evidenceByIncident.contains(incidentId)) continue;
         if (evidenceCount >= kMaxEvidence) {
-            appendMissing(missingSources, QStringLiteral("evidence-limit"));
-            appendNote(notes, QStringLiteral("证据事实按固定优先级截断"));
+            markIncomplete(QStringLiteral("证据事实按固定优先级截断"));
             break;
         }
         facts.append(evidenceFact(evidenceByIncident.value(incidentId)));
@@ -175,10 +184,9 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
 
     QJsonArray moduleHealth;
     qsizetype moduleCount = 0;
-    for (const QJsonValue& value : input.moduleHealth) {
+    if (input.opsSourceAvailable) for (const QJsonValue& value : input.moduleHealth) {
         if (moduleCount >= kMaxModules) {
-            appendMissing(missingSources, QStringLiteral("module-limit"));
-            appendNote(notes, QStringLiteral("模块健康事实按固定上限截断"));
+            markIncomplete(QStringLiteral("模块健康事实按固定上限截断"));
             break;
         }
         const QJsonObject module = value.toObject();
@@ -188,17 +196,16 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     }
 
     const QJsonArray devices = input.devices;
-    const qsizetype deviceCount = std::min<qsizetype>(devices.size(), kMaxDeviceChannels);
-    qsizetype online = 0;
-    for (qsizetype index = 0; index < deviceCount; ++index) {
-        const QJsonValue value = devices.at(index);
-        if (value.toObject().value("status").toString() == QStringLiteral("ONLINE")) ++online;
-    }
-    if (devices.size() > kMaxDeviceChannels) {
-        appendMissing(missingSources, QStringLiteral("device-limit"));
-        appendNote(notes, QStringLiteral("设备健康事实按固定上限截断"));
-    }
-    if (!devices.isEmpty()) {
+    if (input.deviceSourceAvailable) {
+        const qsizetype deviceCount = std::min<qsizetype>(devices.size(), kMaxDeviceChannels);
+        qsizetype online = 0;
+        for (qsizetype index = 0; index < deviceCount; ++index) {
+            const QJsonValue value = devices.at(index);
+            if (value.toObject().value("status").toString() == QStringLiteral("ONLINE")) ++online;
+        }
+        if (devices.size() > kMaxDeviceChannels) {
+            markIncomplete(QStringLiteral("设备健康事实按固定上限截断"));
+        }
         facts.append(QJsonObject{
             {"factId", QStringLiteral("device:%1").arg(input.siteId)},
             {"type", QStringLiteral("device_health")},
@@ -209,22 +216,25 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
         });
     }
 
-    const QJsonArray sessions = input.mediaStatus.value(QStringLiteral("sessions")).toArray();
-    const QJsonArray clips = input.mediaStatus.value(QStringLiteral("clips")).toArray();
-    int failedClips = 0;
-    for (const QJsonValue& value : clips) {
-        if (value.toObject().value("status").toString() == QStringLiteral("FAILED")) ++failedClips;
+    if (input.mediaSourceAvailable) {
+        const QJsonArray sessions = input.mediaStatus.value(QStringLiteral("sessions")).toArray();
+        const QJsonArray clips = input.mediaStatus.value(QStringLiteral("clips")).toArray();
+        int failedClips = 0;
+        for (const QJsonValue& value : clips) {
+            if (value.toObject().value("status").toString() == QStringLiteral("FAILED")) ++failedClips;
+        }
+        facts.append(QJsonObject{
+            {"factId", QStringLiteral("media:%1").arg(input.siteId)},
+            {"type", QStringLiteral("media_health")},
+            {"observedAt", observedAt},
+            {"source", QStringLiteral("fg-media")},
+            {"data", QJsonObject{{"activeSessions", sessions.size()}, {"activeClips", clips.size()},
+                                 {"failedClips", failedClips}}}
+        });
     }
-    facts.append(QJsonObject{
-        {"factId", QStringLiteral("media:%1").arg(input.siteId)},
-        {"type", QStringLiteral("media_health")},
-        {"observedAt", observedAt},
-        {"source", QStringLiteral("fg-media")},
-        {"data", QJsonObject{{"activeSessions", sessions.size()}, {"activeClips", clips.size()},
-                             {"failedClips", failedClips}}}
-    });
 
-    const QJsonObject host = input.opsSnapshot.value(QStringLiteral("host")).toObject();
+    const QJsonObject host = input.opsSourceAvailable
+        ? input.opsSnapshot.value(QStringLiteral("host")).toObject() : QJsonObject{};
     if (!host.isEmpty()) {
         QJsonObject hostData;
         for (const QString& key : {QStringLiteral("cpuPercent"), QStringLiteral("memoryPercent"),
@@ -241,7 +251,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     for (const QString& source : missingSources) {
         appendNote(notes, QStringLiteral("数据源未覆盖：") + source);
     }
-    const bool complete = missingSources.isEmpty();
+    const bool complete = !coverageIncomplete;
     result.snapshot = QJsonObject{
         {"schemaVersion", QStringLiteral("agent-snapshot/v1")},
         {"snapshotId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
@@ -269,15 +279,10 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
         result.snapshot.insert(QStringLiteral("facts"), boundedFacts);
         QJsonObject coverage = result.snapshot.value(QStringLiteral("coverage")).toObject();
         coverage.insert(QStringLiteral("complete"), false);
-        QJsonArray missing = coverage.value(QStringLiteral("missingSources")).toArray();
-        if (!missing.contains(QStringLiteral("snapshot-size-limit"))) {
-            missing.append(QStringLiteral("snapshot-size-limit"));
-        }
         QJsonArray notes = coverage.value(QStringLiteral("notes")).toArray();
         if (!notes.contains(QStringLiteral("快照超过 512 KiB，已按固定优先级截断"))) {
             notes.append(QStringLiteral("快照超过 512 KiB，已按固定优先级截断"));
         }
-        coverage.insert(QStringLiteral("missingSources"), missing);
         coverage.insert(QStringLiteral("notes"), notes);
         result.snapshot.insert(QStringLiteral("coverage"), coverage);
         truncated = true;
