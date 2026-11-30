@@ -1,73 +1,40 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Delete, Promotion } from '@element-plus/icons-vue'
+import { DocumentChecked, Refresh } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
-import MarkdownContent from '../components/MarkdownContent.vue'
 import type { AgentReport } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
-interface Citation { type: string; targetId: string; label: string }
-interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-  citations?: Citation[]
-  mode?: string
-  error?: boolean
-  createdAt: string
-}
-
-interface QueryResponse {
-  text: string
-  citations: Citation[]
-  riskLevel: string
-  mode: string
-  generatedAt: string
+interface RunResponse {
+  runId: string
+  reportId: string
+  mode: 'llm' | 'rules'
+  report?: AgentReport
 }
 
 const auth = useAuthStore()
-const situation = ref<AgentReport | null>(null)
-const messages = ref<ChatMessage[]>([])
-const input = ref('')
+const report = ref<AgentReport | null>(null)
+const siteId = ref(auth.siteIds[0] || '')
 const loading = ref(true)
-const sending = ref(false)
-const messageList = ref<HTMLElement>()
-const storageKey = computed(() => `fg-agent-chat-${auth.user?.id || 'anonymous'}`)
-const riskText = computed(() => ({ high: '高风险', medium: '需关注', low: '总体平稳' } as Record<string, string>)[situation.value?.riskLevel || ''] || '待分析')
-const prompts = ['当前安全态势如何？', '有哪些未关闭险情？', '设备和频道是否正常？', '录像和证据有没有异常？']
+const running = ref(false)
 
-function nowLabel() {
-  return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
+const riskText = computed(
+  () => ({ critical: '紧急', high: '高风险', medium: '需关注', low: '总体平稳' } as Record<string, string>)[report.value?.riskLevel || ''] || '待生成',
+)
+const riskTagType = computed(() => {
+  if (report.value?.riskLevel === 'critical' || report.value?.riskLevel === 'high') return 'danger'
+  if (report.value?.riskLevel === 'medium') return 'warning'
+  return 'success'
+})
+const coverage = computed(() => report.value?.coverage)
+const missingSources = computed(() => coverage.value?.missingSources || [])
 
-function restoreMessages() {
-  try {
-    const saved = localStorage.getItem(storageKey.value)
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      if (Array.isArray(parsed)) {
-        messages.value = parsed.filter((item) => item && typeof item.text === 'string' && !item.error && !(item.role === 'assistant' && item.text.startsWith('暂时无法完成查询：')))
-      }
-    }
-  } catch {
-    messages.value = []
-  }
-  if (!messages.value.length) {
-    messages.value.push({
-      id: crypto.randomUUID(),
-      role: 'assistant',
-      text: '你好，我是 FactoryGuard 安全态势 Agent。我只能读取你有权限查看的险情、设备、录像、证据和运维事实，并输出文字建议，不会执行任何业务动作。你想先了解什么？',
-      createdAt: nowLabel(),
-    })
-  }
-}
-
-async function loadContext() {
+async function loadLatest() {
   loading.value = true
   try {
-    const situationData = await api<AgentReport | { report: null }>('/api/agent/situation')
-    situation.value = 'id' in situationData ? situationData : null
+    const data = await api<AgentReport | { report: null; message?: string }>('/api/agent/situation')
+    report.value = 'id' in data ? data : null
   } catch (error) {
     ElMessage.error(errorMessage(error))
   } finally {
@@ -75,105 +42,146 @@ async function loadContext() {
   }
 }
 
-async function scrollToBottom() {
-  await nextTick()
-  if (messageList.value) messageList.value.scrollTop = messageList.value.scrollHeight
-}
-
-async function send(prefill = '') {
-  const text = (prefill || input.value).trim()
-  if (!text || sending.value) return
-  input.value = ''
-  const userMessage: ChatMessage = { id: crypto.randomUUID(), role: 'user', text, createdAt: nowLabel() }
-  messages.value.push(userMessage)
-  sending.value = true
-  await scrollToBottom()
+async function runReport() {
+  if (!siteId.value || running.value) return
+  running.value = true
   try {
-    const history = messages.value.filter((item) => !item.error).slice(-10).map((item) => ({ role: item.role, content: item.text }))
-    const result = await api<QueryResponse>('/api/agent/query', {
+    const result = await api<RunResponse>('/api/agent/reports/run', {
       method: 'post',
-      data: { message: text, history, siteId: situation.value?.siteId || auth.siteIds[0] || '' },
+      data: { reportType: 'situation', siteId: siteId.value },
       timeout: 120_000,
     })
-    messages.value.push({
-      id: crypto.randomUUID(), role: 'assistant', text: result.text,
-      citations: result.citations, mode: result.mode, createdAt: nowLabel(),
-    })
+    report.value = result.report || (await api<AgentReport>(`/api/agent/reports/${result.reportId}`))
+    ElMessage.success(result.mode === 'llm' ? '态势报告已生成' : '态势报告已按规则生成')
   } catch (error) {
-    messages.value.push({
-      id: crypto.randomUUID(), role: 'assistant', error: true,
-      text: `暂时无法完成查询：${errorMessage(error)}`, createdAt: nowLabel(),
-    })
+    ElMessage.error(errorMessage(error))
   } finally {
-    sending.value = false
-    await scrollToBottom()
+    running.value = false
   }
 }
 
-function clearChat() {
-  messages.value = []
-  restoreMessages()
+function generatedByLabel(value?: string) {
+  return value === 'llm' ? 'LLM 固定快照分析' : '规则降级报告'
 }
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault()
-    send()
-  }
+function severityLabel(value: string) {
+  return ({ critical: '紧急', high: '高危', medium: '关注', low: '提示' } as Record<string, string>)[value] || value
 }
 
-watch(messages, (value) => localStorage.setItem(storageKey.value, JSON.stringify(value.slice(-100))), { deep: true })
+function onAgentEvent() {
+  loadLatest()
+}
+
 onMounted(() => {
-  restoreMessages()
-  loadContext()
-  scrollToBottom()
-  window.addEventListener('fg:event', loadContext)
+  loadLatest()
+  window.addEventListener('fg:event', onAgentEvent)
 })
-onBeforeUnmount(() => window.removeEventListener('fg:event', loadContext))
+onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
 </script>
 
 <template>
-  <div class="agent-workspace" v-loading="loading">
-    <section class="agent-chat-shell">
-      <header class="chat-header">
-        <div class="chat-title">
-          <h2>安全助手</h2>
-          <p>基于授权事实进行只读分析，提供来源引用，不执行处置</p>
-        </div>
-        <div class="chat-header-actions">
-          <span class="chat-scope">{{ situation?.siteId || auth.siteIds[0] || '授权场所' }}</span>
-          <el-tag effect="plain" :type="situation?.riskLevel === 'high' ? 'danger' : situation?.riskLevel === 'medium' ? 'warning' : 'success'">{{ riskText }}</el-tag>
-          <el-button circle :icon="Delete" title="清空对话" @click="clearChat" />
-        </div>
-      </header>
+  <div class="agent-report-page" v-loading="loading">
+    <section class="agent-report-head">
+      <div>
+        <span class="agent-kicker">固定快照 · 只读分析</span>
+        <h2>安全态势报告</h2>
+        <p>系统一次性生成授权范围内的脱敏快照，模型只分析快照事实，不接收自由对话，也不能追加查询或执行处置。</p>
+      </div>
+      <div class="agent-report-actions">
+        <el-select v-model="siteId" class="agent-site-select" placeholder="选择授权场所" :disabled="running">
+          <el-option v-for="site in auth.siteIds" :key="site" :label="site" :value="site" />
+        </el-select>
+        <el-button type="primary" :icon="DocumentChecked" :loading="running" :disabled="!siteId" @click="runReport">
+          生成态势报告
+        </el-button>
+        <el-button :icon="Refresh" :disabled="running" @click="loadLatest">刷新</el-button>
+      </div>
+    </section>
 
-      <div ref="messageList" class="chat-messages">
-        <article v-for="message in messages" :key="message.id" class="chat-message" :class="message.role">
-          <div class="message-avatar">{{ message.role === 'assistant' ? 'FG' : (auth.user?.displayName?.slice(0, 1) || '我') }}</div>
-          <div class="message-content">
-            <div class="message-meta"><b>{{ message.role === 'assistant' ? 'FactoryGuard Agent' : auth.user?.displayName }}</b><span>{{ message.createdAt }}</span><el-tag v-if="message.mode" size="small" effect="plain">{{ message.mode === 'llm' ? 'LLM 增强' : message.mode === 'rule_fallback' ? '规则降级' : '规则摘要' }}</el-tag></div>
-            <div class="message-bubble"><MarkdownContent v-if="message.role === 'assistant'" :content="message.text" /><span v-else class="plain-message">{{ message.text }}</span></div>
-            <div v-if="message.citations?.length" class="message-citations">
-              <span>引用</span><el-tag v-for="citation in message.citations" :key="citation.type + citation.targetId" size="small" effect="plain">{{ citation.label }}</el-tag>
+    <template v-if="report">
+      <section class="agent-summary-card" :class="report.riskLevel">
+        <div class="agent-risk-block">
+          <span>风险等级</span>
+          <el-tag size="large" effect="dark" :type="riskTagType">{{ riskText }}</el-tag>
+        </div>
+        <div class="agent-summary-copy">
+          <div class="agent-report-meta">
+            <span>{{ report.siteId }}</span>
+            <span>{{ generatedByLabel(report.generatedBy) }}</span>
+            <span v-if="report.publishedAt">{{ new Date(report.publishedAt).toLocaleString() }}</span>
+          </div>
+          <p>{{ report.summary }}</p>
+        </div>
+      </section>
+
+      <el-alert
+        v-if="coverage && !coverage.complete"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="快照覆盖不完整"
+        :description="`未覆盖来源：${missingSources.join('、') || '未说明'}。报告不会把缺失数据推断为正常或不存在。`"
+      />
+
+      <section class="agent-report-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div><span>发现</span><small>每条结论都绑定快照事实</small></div>
+            <el-tag effect="plain">{{ report.findings?.length || 0 }} 条</el-tag>
+          </div>
+          <div v-if="!report.findings?.length" class="empty-state">当前快照未形成需要展示的风险发现。</div>
+          <div v-for="finding in report.findings" :key="finding.findingId" class="agent-finding">
+            <div class="agent-finding-head">
+              <el-tag size="small" :type="finding.severity === 'critical' || finding.severity === 'high' ? 'danger' : 'warning'">
+                {{ severityLabel(finding.severity) }}
+              </el-tag>
+              <b>{{ finding.title }}</b>
+            </div>
+            <p>{{ finding.detail }}</p>
+            <div v-if="finding.factIds?.length" class="agent-fact-ids">
+              <code v-for="factId in finding.factIds" :key="factId">{{ factId }}</code>
             </div>
           </div>
         </article>
-        <article v-if="sending" class="chat-message assistant">
-          <div class="message-avatar">FG</div>
-          <div class="message-content"><div class="message-meta"><b>FactoryGuard Agent</b><span>正在分析授权事实</span></div><div class="message-bubble typing"><i /><i /><i /></div></div>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div><span>建议</span><small>仅提供人工核对方向</small></div>
+            <el-tag effect="plain">{{ report.recommendations?.length || 0 }} 条</el-tag>
+          </div>
+          <div v-if="!report.recommendations?.length" class="empty-state">当前报告没有额外建议。</div>
+          <ol v-else class="agent-recommendations">
+            <li v-for="(item, index) in report.recommendations" :key="`${item.text}-${index}`">
+              <span>{{ item.text }}</span>
+              <div v-if="item.factIds?.length" class="agent-fact-ids">
+                <code v-for="factId in item.factIds" :key="factId">{{ factId }}</code>
+              </div>
+            </li>
+          </ol>
         </article>
-      </div>
+      </section>
 
-      <footer class="chat-composer">
-        <div class="quick-prompts"><button v-for="prompt in prompts" :key="prompt" @click="send(prompt)">{{ prompt }}</button></div>
-        <div class="composer-box">
-          <el-input v-model="input" type="textarea" :rows="2" resize="none" placeholder="询问当前险情、设备、录像、证据或运维状态…" @keydown="onKeydown" />
-          <el-button type="primary" :icon="Promotion" :loading="sending" :disabled="!input.trim()" @click="send()">发送</el-button>
+      <section class="panel">
+        <div class="panel-head">
+          <div><span>事实引用</span><small>可追溯到本次固定快照</small></div>
+          <span class="agent-report-id">{{ report.snapshotId }}</span>
         </div>
-        <small>Enter 发送，Shift + Enter 换行。Agent 只能读取授权范围内的只读事实。</small>
-      </footer>
+        <div v-if="!report.citations?.length" class="empty-state">本次报告没有引用事实。</div>
+        <div v-else class="agent-citations">
+          <el-tag v-for="citation in report.citations" :key="citation.factId" effect="plain">
+            {{ citation.label }} · {{ citation.factId }}
+          </el-tag>
+        </div>
+      </section>
+    </template>
+
+    <section v-else class="agent-empty panel">
+      <el-icon><DocumentChecked /></el-icon>
+      <h3>尚未生成态势报告</h3>
+      <p>选择已授权场所后生成固定快照报告。系统不会接受自由文本、历史对话或工具调用。</p>
+      <el-button type="primary" :icon="DocumentChecked" :loading="running" :disabled="!siteId" @click="runReport">
+        生成首份报告
+      </el-button>
     </section>
-
-
   </div>
 </template>

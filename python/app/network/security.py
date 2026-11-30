@@ -15,8 +15,19 @@ class LlmError(RuntimeError):
     pass
 
 
-async def call_llm(config: dict[str, Any], api_key: str, facts: dict[str, Any]) -> str:
-    """Call Responses or Chat Completions without persisting or logging the key."""
+async def call_llm(
+    config: dict[str, Any],
+    api_key: str,
+    facts: dict[str, Any],
+    *,
+    prompt: str | None = None,
+) -> str:
+    """Call a provider without persisting or logging the key.
+
+    ``prompt`` is reserved for the fixed Agent report renderer. When supplied it is
+    sent verbatim and ``facts`` is not appended, preventing user chat history or
+    arbitrary tool instructions from entering the model request.
+    """
     base_url = config["baseUrl"].rstrip("/")
     parsed = urlparse(base_url)
     allowed_hosts = {item.strip().lower() for item in os.environ.get("FG_LLM_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if item.strip()}
@@ -27,7 +38,7 @@ async def call_llm(config: dict[str, Any], api_key: str, facts: dict[str, Any]) 
     timeout = float(config.get("timeoutSeconds", 45))
     max_tokens = int(config.get("maxOutputTokens", 1200))
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    prompt = (
+    request_prompt = prompt or (
         "你是工厂安全态势助手。只能根据给定只读事实输出中文态势摘要和文字建议，"
         "不得提出自动执行、不得输出密钥或设备凭据。事实："
         + json.dumps(facts, ensure_ascii=False, separators=(",", ":"))
@@ -38,7 +49,7 @@ async def call_llm(config: dict[str, Any], api_key: str, facts: dict[str, Any]) 
                 f"{base_url}/chat/completions",
                 headers=headers,
                 json={"model": model, "max_tokens": max_tokens, "temperature": 0.1,
-                      "messages": [{"role": "user", "content": prompt}]},
+                      "messages": [{"role": "user", "content": request_prompt}]},
             )
             response.raise_for_status()
             body = response.json()
@@ -46,7 +57,7 @@ async def call_llm(config: dict[str, Any], api_key: str, facts: dict[str, Any]) 
         response = await client.post(
             f"{base_url}/responses",
             headers=headers,
-            json={"model": model, "max_output_tokens": max_tokens, "input": prompt},
+            json={"model": model, "max_output_tokens": max_tokens, "input": request_prompt},
         )
         response.raise_for_status()
         body = response.json()

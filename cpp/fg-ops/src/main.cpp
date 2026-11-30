@@ -8,11 +8,8 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QMap>
 #include <QMutex>
-#include <QSet>
 #include <QTimer>
-#include <QUuid>
 #include <cstdio>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -25,17 +22,6 @@ struct OpsState {
     quint64 prevIdle = 0;
     quint64 prevTotal = 0;
 };
-
-struct OpsAgentContext { QString siteId; QSet<QString> tools; qint64 expiresAt = 0; };
-static QMutex g_agentMutex;
-static QMap<QString, OpsAgentContext> g_agentContexts;
-
-static bool validAgent(const QJsonObject& p) {
-    const QString token = p.value("contextToken").toString();
-    QMutexLocker lock(&g_agentMutex);
-    auto it = g_agentContexts.find(token);
-    return it != g_agentContexts.end() && it->expiresAt >= QDateTime::currentSecsSinceEpoch() && it->tools.contains("ops.snapshot");
-}
 
 static double cpuPercent(OpsState& s) {
     QFile stat("/proc/stat");
@@ -173,23 +159,8 @@ int main(int argc, char** argv) {
                     else if (method == "shutdown") { result = QJsonObject{{"stopping", true}}; stopping = true; }
                     else if (method == "ops.ingest_health") { QMutexLocker lock(&state.mutex); state.health = params.value("modules").toObject(); result = QJsonObject{{"accepted", true}}; }
                     else if (method == "ops.status" || method == "ops.snapshot.pull") result = snapshot(state);
-                    else if (method == "agent.tool_query") {
-                        if (!validAgent(params)) error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "agent context token invalid"}, {"retryable", false}};
-                        else result = snapshot(state);
-                    } else if (method == "ops.rules.apply") { QMutexLocker lock(&state.mutex); state.rules = params.value("rules").toArray(); result = QJsonObject{{"applied", true}}; }
-                    else if (method == "agent.tool_schema") result = QJsonObject{{"tools", QJsonArray{QJsonObject{{"name", "ops.snapshot"}, {"description", "Read current host and module health"}, {"inputSchema", QJsonObject{{"type", "object"}}}}}}};
-                    else if (method == "agent.context.install") {
-                        OpsAgentContext context;
-                        context.siteId = params.value("siteId").toString();
-                        context.expiresAt = QDateTime::currentSecsSinceEpoch() + 300;
-                        for (const auto& value : params.value("tools").toArray()) context.tools.insert(value.toString());
-                        const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
-                        { QMutexLocker lock(&g_agentMutex); g_agentContexts[token] = context; }
-                        result = QJsonObject{{"token", token}, {"expiresInSeconds", 300}};
-                    } else if (method == "agent.context.revoke") {
-                        { QMutexLocker lock(&g_agentMutex); g_agentContexts.remove(params.value("token").toString()); }
-                        result = QJsonObject{{"revoked", true}};
-                    } else error = QJsonObject{{"code", "BAD_REQUEST"}, {"message", "unknown method"}, {"retryable", false}};
+                    else if (method == "ops.rules.apply") { QMutexLocker lock(&state.mutex); state.rules = params.value("rules").toArray(); result = QJsonObject{{"applied", true}}; }
+                    else error = QJsonObject{{"code", "BAD_REQUEST"}, {"message", "unknown method"}, {"retryable", false}};
                 }
                 QJsonObject response{{"jsonrpc", "2.0"}, {"id", id}, {"result", error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
                                      {"error", error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error)}};

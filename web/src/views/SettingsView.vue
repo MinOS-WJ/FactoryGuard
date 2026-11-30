@@ -112,7 +112,7 @@ onMounted(load)
 
     <section class="settings-grid">
       <article class="panel settings-provider">
-        <div class="panel-head"><div><span>AI 服务配置</span><small>用于 Agent 对话的模型服务</small></div><el-icon class="settings-icon"><Connection /></el-icon></div>
+        <div class="panel-head"><div><span>AI 服务配置</span><small>用于固定态势报告的模型服务</small></div><el-icon class="settings-icon"><Connection /></el-icon></div>
         <el-form label-position="top">
           <div class="settings-form-grid">
             <el-form-item label="接口模式"><el-select v-model="provider.providerMode"><el-option label="OpenAI Responses" value="responses" /><el-option label="Chat Completions" value="chat_completions" /></el-select></el-form-item>

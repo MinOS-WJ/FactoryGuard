@@ -69,5 +69,37 @@ bool DataStore::selftest(QString* error){
     ProjectError validateError;
     const QJsonObject context=methodAuthValidate(QJsonObject{{"token",token}},validateError);
     if(validateError.isError()||!context.value("user").toObject().value("isRoot").toBool()){if(error)*error=validateError.message;return false;}
+    ProjectError runError;
+    const QJsonObject run=methodAgent("agent.run.begin",QJsonObject{{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},{"requesterUserId","user-root"}},runError);
+    if(runError.isError()||run.value("runId").toString().isEmpty()){if(error)*error="agent run begin failed: "+runError.message;return false;}
+    ProjectError reportError;
+    const QJsonObject createdReport=methodAgent("agent.report_create",QJsonObject{
+        {"runId",run.value("runId")},{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},
+        {"riskLevel","medium"},{"summary","Selftest fixed report"},{"generatedBy","rules"},
+        {"findings",QJsonArray{QJsonObject{{"findingId","finding-1"},{"severity","medium"},{"type","OPEN_INCIDENT"},{"title","Open incident"},{"detail","One incident is open."},{"factIds",QJsonArray{"incident:selftest"}}}}},
+        {"recommendations",QJsonArray{QJsonObject{{"text","Review the open incident."},{"factIds",QJsonArray{"incident:selftest"}}}}},
+        {"citations",QJsonArray{QJsonObject{{"factId","incident:selftest"},{"label","INC-SELFTEST"}}}},
+        {"coverage",QJsonObject{{"complete",true},{"missingSources",QJsonArray{}},{"notes",QJsonArray{}}}},
+        {"dataStartedAt","2026-11-30T09:00:00.000Z"},{"dataEndedAt","2026-11-30T10:00:00.000Z"}
+    },reportError);
+    if(reportError.isError()||createdReport.value("reportId").toString().isEmpty()){if(error)*error="agent report create failed: "+reportError.message;return false;}
+    ProjectError getError;
+    const QJsonObject report=methodAgent("agent.report.get",QJsonObject{{"reportId",createdReport.value("reportId")}},getError);
+    if(getError.isError()||report.value("generatedBy").toString()!="rules"||report.value("snapshotId").toString()!="snapshot-selftest"||
+       report.value("coverage").toObject().value("complete").toBool()!=true||report.value("findings").toArray().size()!=1||
+       report.value("citations").toArray().size()!=1||report.contains("confidence")){
+        if(error)*error="agent report round-trip failed";return false;
+    }
+    ProjectError findingsError;
+    const QJsonObject findings=methodAgent("agent.findings.list",QJsonObject{{"siteId","site-demo"}},findingsError);
+    if(findingsError.isError()||findings.value("findings").toArray().size()!=1){if(error)*error="agent findings list failed";return false;}
+    const QJsonObject finding=findings.value("findings").toArray().first().toObject();
+    if(finding.value("factIds").toArray().size()!=1||finding.contains("confidence")){if(error)*error="agent finding projection failed";return false;}
+    ProjectError legacyError;
+    methodAgent("agent.tool_query",QJsonObject{{"tool","incident.list"}},legacyError);
+    if(legacyError.code!="BAD_REQUEST"){if(error)*error="legacy agent tool method was not rejected";return false;}
+    ProjectError finishError;
+    methodAgent("agent.run.finish",QJsonObject{{"runId",run.value("runId")},{"status","DONE"}},finishError);
+    if(finishError.isError()){if(error)*error="agent run finish failed: "+finishError.message;return false;}
     return true;
 }

@@ -210,38 +210,57 @@ CREATE TABLE IF NOT EXISTS agent_schedule (
   enabled INTEGER NOT NULL DEFAULT 1, last_run_at TEXT, next_run_at TEXT);
 CREATE TABLE IF NOT EXISTS agent_run (
   id TEXT PRIMARY KEY, schedule_id TEXT, trigger_type TEXT NOT NULL, status TEXT NOT NULL,
-  site_id TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, error TEXT);
-CREATE TABLE IF NOT EXISTS agent_tool_call (
-  id TEXT PRIMARY KEY, agent_run_id TEXT NOT NULL, tool_name TEXT NOT NULL, params_hash TEXT NOT NULL,
-  status TEXT NOT NULL, latency_ms INTEGER NOT NULL, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_finding (
-  id TEXT PRIMARY KEY, agent_run_id TEXT NOT NULL, site_id TEXT NOT NULL, severity TEXT NOT NULL,
-  finding_type TEXT NOT NULL, status TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL,
-  confidence REAL NOT NULL, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_report (
-  id TEXT PRIMARY KEY, agent_run_id TEXT NOT NULL, site_id TEXT NOT NULL, report_type TEXT NOT NULL,
-  risk_level TEXT NOT NULL, summary TEXT NOT NULL, status TEXT NOT NULL, visibility_scope TEXT NOT NULL,
-  data_started_at TEXT, data_ended_at TEXT, published_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_report_citation (
-  report_id TEXT NOT NULL, citation_type TEXT NOT NULL, target_id TEXT NOT NULL, label TEXT,
-  PRIMARY KEY(report_id,citation_type,target_id));
+  site_id TEXT NOT NULL, snapshot_id TEXT NOT NULL DEFAULT '', report_type TEXT NOT NULL DEFAULT '',
+  requester_user_id TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, finished_at TEXT, error TEXT);
 CREATE TABLE IF NOT EXISTS agent_task (
   id TEXT PRIMARY KEY, agent_run_id TEXT NOT NULL, owner_service_id TEXT NOT NULL, task_type TEXT NOT NULL,
   status TEXT NOT NULL CHECK(status IN ('QUEUED','RUNNING','DONE','FAILED','CANCELLED')),
   pinned INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0 CHECK(priority BETWEEN 0 AND 100),
   idempotency_key TEXT NOT NULL UNIQUE, site_id TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS assistant_conversation (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, site_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS assistant_message (
-  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS assistant_citation (
-  message_id TEXT NOT NULL, citation_type TEXT NOT NULL, target_id TEXT NOT NULL,
-  PRIMARY KEY(message_id,citation_type,target_id));
+CREATE TABLE IF NOT EXISTS agent_report_v2 (
+  id TEXT PRIMARY KEY, agent_run_id TEXT NOT NULL REFERENCES agent_run(id), site_id TEXT NOT NULL,
+  snapshot_id TEXT NOT NULL, report_type TEXT NOT NULL, risk_level TEXT NOT NULL, summary TEXT NOT NULL,
+  status TEXT NOT NULL, visibility_scope TEXT NOT NULL, data_started_at TEXT NOT NULL,
+  data_ended_at TEXT NOT NULL, published_at TEXT NOT NULL, generated_by TEXT NOT NULL,
+  coverage_json TEXT NOT NULL, report_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_report_v2_finding (
+  report_id TEXT NOT NULL REFERENCES agent_report_v2(id) ON DELETE CASCADE,
+  finding_id TEXT NOT NULL, site_id TEXT NOT NULL, severity TEXT NOT NULL, finding_type TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'OPEN', title TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY(report_id,finding_id));
+CREATE TABLE IF NOT EXISTS agent_report_v2_finding_fact (
+  report_id TEXT NOT NULL, finding_id TEXT NOT NULL, fact_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+  PRIMARY KEY(report_id,finding_id,fact_id),
+  FOREIGN KEY(report_id,finding_id) REFERENCES agent_report_v2_finding(report_id,finding_id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS agent_report_v2_citation (
+  report_id TEXT NOT NULL REFERENCES agent_report_v2(id) ON DELETE CASCADE,
+  fact_id TEXT NOT NULL, label TEXT NOT NULL, ordinal INTEGER NOT NULL,
+  PRIMARY KEY(report_id,fact_id));
 CREATE INDEX IF NOT EXISTS ix_agent_schedule_due ON agent_schedule(enabled,next_run_at);
-CREATE INDEX IF NOT EXISTS ix_agent_report_site ON agent_report(site_id,report_type,published_at);
+CREATE INDEX IF NOT EXISTS ix_agent_report_v2_site ON agent_report_v2(site_id,report_type,published_at);
+CREATE INDEX IF NOT EXISTS ix_agent_report_v2_run ON agent_report_v2(agent_run_id);
+CREATE INDEX IF NOT EXISTS ix_agent_report_v2_finding_site ON agent_report_v2_finding(site_id,created_at);
 )SQL";
     if (!exec(agentDb_, sql, error)) return false;
+    // Old installations may predate the fixed-snapshot metadata columns on
+    // agent_run. Only add columns; never rewrite or drop legacy tables.
+    auto ensureAgentColumn = [&](const QString& table, const QString& column, const QString& definition) {
+        sqlite3_stmt* stmt = nullptr;
+        const QString pragma = QString("PRAGMA table_info(%1)").arg(table);
+        if (!prepare(agentDb_, pragma, &stmt, error)) return false;
+        bool found = false;
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            if (text(stmt, 1) == column) { found = true; break; }
+        }
+        sqlite3_finalize(stmt);
+        if (found) return true;
+        return exec(agentDb_, QString("ALTER TABLE %1 ADD COLUMN %2 %3;").arg(table, column, definition), error);
+    };
+    if (!ensureAgentColumn("agent_run", "snapshot_id", "TEXT NOT NULL DEFAULT ''") ||
+        !ensureAgentColumn("agent_run", "report_type", "TEXT NOT NULL DEFAULT ''") ||
+        !ensureAgentColumn("agent_run", "requester_user_id", "TEXT NOT NULL DEFAULT ''")) return false;
     exec(agentDb_, QString("INSERT INTO schema_version(version,applied_at) SELECT 1,'%1' WHERE NOT EXISTS(SELECT 1 FROM schema_version);").arg(now()), nullptr);
+    exec(agentDb_, QString("INSERT INTO schema_version(version,applied_at) SELECT 2,'%1' WHERE NOT EXISTS(SELECT 1 FROM schema_version WHERE version=2);").arg(now()), nullptr);
     return true;
 }
 
@@ -333,7 +352,7 @@ QJsonObject DataStore::doctor() const {
     return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},
         {"status",db_&&agentDb_?"READY":"FAILED"},{"started_at",startedAt_},{"checks",checks},{"dependencies",QJsonArray()},
         {"last_error",lastError_.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(lastError_)},
-        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.report_create","ops.ingest_batch"}},
+        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch"}},
         {"metrics",QJsonObject{{"data_dir",dataDir_}}}};
 }
 

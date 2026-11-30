@@ -115,16 +115,46 @@ export interface ManagedUser extends User {
   siteIds: string[]
 }
 
+export interface AgentFinding {
+  findingId: string
+  severity: 'low' | 'medium' | 'high' | 'critical'
+  type: string
+  title: string
+  detail: string
+  factIds: string[]
+}
+
+export interface AgentRecommendation {
+  text: string
+  factIds: string[]
+}
+
+export interface AgentCitation {
+  factId: string
+  label: string
+}
+
+export interface AgentCoverage {
+  complete: boolean
+  missingSources: string[]
+  notes: string[]
+}
+
 export interface AgentReport {
   id: string
   runId: string
   siteId: string
+  snapshotId: string
   reportType: string
-  riskLevel: string
+  riskLevel: 'low' | 'medium' | 'high' | 'critical'
   summary: string
+  findings: AgentFinding[]
+  recommendations: AgentRecommendation[]
+  citations: AgentCitation[]
+  generatedBy: 'llm' | 'rules'
+  coverage?: AgentCoverage
   status: string
   publishedAt: string
-  citations: Array<{ type: string; targetId: string; label: string }>
 }
 
 export interface OpsModule {

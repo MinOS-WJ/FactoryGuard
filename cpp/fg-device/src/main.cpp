@@ -6,8 +6,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMap>
-#include <QMutex>
-#include <QSet>
 #include <QUuid>
 #include <QUrl>
 #include <QUdpSocket>
@@ -22,15 +20,6 @@
 #include <openssl/rand.h>
 #include <unistd.h>
 
-struct AgentContext { QString siteId; QSet<QString> tools; qint64 expiresAt=0; };
-static QMutex g_contextMutex;
-static QMap<QString,AgentContext> g_contexts;
-
-static bool validContext(const QJsonObject& p,const QString& tool,QString* site=nullptr){
-    const QString token=p.value("contextToken").toString();QMutexLocker lock(&g_contextMutex);auto it=g_contexts.find(token);
-    if(it==g_contexts.end()||it->expiresAt<QDateTime::currentSecsSinceEpoch()||!it->tools.contains(tool))return false;
-    if(site)*site=it->siteId;return true;
-}
 static QByteArray ticketMasterKey(QString* error){
     QString path=qEnvironmentVariable("FG_SECRET_KEY_FILE");
     if(path.isEmpty()){
@@ -152,7 +141,7 @@ static QJsonObject doctor(){
         {"started_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"checks",QJsonArray{QJsonObject{{"name","ticket_crypto"},{"status","OK"},{"message",""}},QJsonObject{{"name","simulator_map"},{"status","OK"},{"message","4 channels"},{"name","onvif_discovery"},{"status","OK"},{"message","WS-Discovery"}}}},
         {"dependencies",QJsonArray()},{"last_error",QJsonValue(QJsonValue::Null)},
-        {"capabilities",QJsonArray{"device.discover","device.media_ticket","event.candidate","device.health","agent.tool_query"}},
+        {"capabilities",QJsonArray{"device.discover","device.media_ticket","event.candidate","device.health"}},
         {"metrics",QJsonObject{{"configuredChannels",4},{"activeSessions",0}}}};
 }
 static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject& error){
@@ -172,16 +161,10 @@ static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject
         return QJsonObject{{"eventId",eventId},{"channelId",ch},{"eventType",p.value("eventType").toString("intrusion")},{"severity",p.value("severity").toString("high")},{"sourceType",p.value("sourceType").toString("rtsp")},{"sourceId","fg-device-simulator"},{"sourceOccurredAt",ts},{"effectiveEventTime",ts},{"rawCode",p.value("rawCode").toString("SIM-INTRUSION")},{"dedupKey",p.value("dedupKey").toString(QString("device:%1:%2:%3").arg(ch,p.value("eventType").toString("intrusion"),ts))}};
     }
     if(method=="event.ingest_external"||method=="device.control")return QJsonObject{{"accepted",true},{"channelId",p.value("channelId").toString()},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
-    if(method=="agent.tool_schema")return QJsonObject{{"tools",QJsonArray{QJsonObject{{"name","device.health"},{"description","Read channel online status"},{"inputSchema",QJsonObject{{"type","object"}}}}}}};
-    if(method=="agent.context.install"){
-        AgentContext c;c.siteId=p.value("siteId").toString();c.expiresAt=QDateTime::currentSecsSinceEpoch()+300;for(const auto& v:p.value("tools").toArray())c.tools.insert(v.toString());
-        const QString token=QUuid::createUuid().toString(QUuid::WithoutBraces);QMutexLocker lock(&g_contextMutex);g_contexts[token]=c;return QJsonObject{{"token",token},{"expiresInSeconds",300}};
-    }
-    if(method=="agent.context.revoke"){QMutexLocker lock(&g_contextMutex);g_contexts.remove(p.value("token").toString());return QJsonObject{{"revoked",true}};}
-    if(method=="agent.tool_query"){
-        QString site;if(!validContext(p,"device.health",&site)){error=QJsonObject{{"code","FORBIDDEN"},{"message","agent context token invalid"},{"retryable",false}};return {};}
-        QJsonArray data;for(int i=1;i<=4;++i)data.append(QJsonObject{{"channelId",QString("ch-%1").arg(i)},{"status","ONLINE"},{"siteId",site}});
-        return QJsonObject{{"tool","device.health"},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"data",data}};
+    if(method=="device.health"){
+        const QString site=p.value("siteId").toString("site-demo");
+        QJsonArray data;for(int i=1;i<=4;++i)data.append(QJsonObject{{"channelId",QString("ch-%1").arg(i)},{"status","ONLINE"},{"siteId",site},{"simulated",true}});
+        return QJsonObject{{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"data",data}};
     }
     error=QJsonObject{{"code","BAD_REQUEST"},{"message","unknown method"},{"retryable",false}};return {};
 }

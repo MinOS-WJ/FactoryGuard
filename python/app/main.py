@@ -11,14 +11,14 @@ import time
 import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
 from app.ipc.client import IpcError, data, device, media, ops
@@ -75,17 +75,41 @@ async def _require(ctx: dict[str, Any], key: str, site_id: str | None = None) ->
         raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": "permission denied"})
 
 
+def _agent_fact_prefix(value: Any) -> str:
+    return str(value).split(":", 1)[0] if isinstance(value, str) and ":" in value else ""
+
+
 def _redact_agent_report(ctx: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     safe = copy.deepcopy(report)
-    allowed_types = {"ops"} if _has_permission(ctx, "ops.server.view") else set()
+    allowed_prefixes: set[str] = set()
     if _has_permission(ctx, "incident.view"):
-        allowed_types.add("incident")
+        allowed_prefixes.add("incident")
     if _has_permission(ctx, "evidence.view"):
-        allowed_types.add("evidence")
-    citations = [c for c in safe.get("citations", []) if c.get("type") in allowed_types]
-    safe["citations"] = citations
-    if "summary" in safe and not (_has_permission(ctx, "incident.view") and _has_permission(ctx, "ops.server.view")):
-        safe["summary"] = "该报告引用当前账号无权查看的业务事实，已按查看者权限脱敏。\n数据时间：" + str(safe.get("publishedAt", ""))
+        allowed_prefixes.add("evidence")
+    if _has_permission(ctx, "ops.server.view"):
+        allowed_prefixes.add("ops")
+    if _has_permission(ctx, "device.view"):
+        allowed_prefixes.add("device")
+    if _has_permission(ctx, "media.preview.view") or _has_permission(ctx, "media.playback.view"):
+        allowed_prefixes.add("media")
+
+    citations = safe.get("citations", [])
+    if isinstance(citations, list):
+        safe["citations"] = [
+            citation
+            for citation in citations
+            if isinstance(citation, dict) and _agent_fact_prefix(citation.get("factId")) in allowed_prefixes
+        ]
+
+    # Summary text can combine facts from several sources. Until reports carry
+    # source-level visibility metadata, mask it unless the viewer can read the
+    # two principal fact families used by the deterministic report.
+    if "summary" in safe and not (
+        _has_permission(ctx, "incident.view") and _has_permission(ctx, "ops.server.view")
+    ):
+        safe["summary"] = "该报告引用当前账号无权查看的业务事实，已按查看者权限脱敏。"
+        safe["findings"] = []
+        safe["recommendations"] = []
     return safe
 
 async def _broadcast(event: dict[str, Any]) -> None:
@@ -260,10 +284,12 @@ class DeviceUpdateBody(BaseModel):
     channelName: str = ""
 
 
-class AgentQueryBody(BaseModel):
-    message: str
-    siteId: str = ""
-    history: list[dict[str, Any]] = Field(default_factory=list)
+class AgentReportRunBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reportType: Literal["situation"]
+    siteId: str = Field(min_length=1, max_length=128)
+
 
 class ProviderBody(BaseModel):
     providerMode: str = "responses"
@@ -619,34 +645,30 @@ async def set_user_scopes(user_id: str, body: ScopeBody, request: Request,
     except IpcError as exc:
         raise _http_error(exc) from exc
 
-@app.post("/api/agent/query")
-async def agent_query(body: AgentQueryBody, request: Request, ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
+@app.post("/api/agent/reports/run")
+async def agent_report_run(
+    body: AgentReportRunBody,
+    request: Request,
+    ctx: dict[str, Any] = Depends(_current_user),
+) -> dict[str, Any]:
     _check_csrf(request)
-    await _require(ctx, "agent.view")
-    site_id = body.siteId or (ctx.get("siteIds") or [""])[0]
-    if not site_id or site_id not in ctx.get("siteIds", []):
-        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "message": "site scope denied"})
-    message = body.message.strip()
-    if not message or len(message) > 4000:
-        raise HTTPException(status_code=400, detail={"code": "BAD_REQUEST", "message": "message must be 1-4000 characters"})
-    history = []
-    for item in body.history[-10:]:
-        role = str(item.get("role", ""))
-        content = str(item.get("content", ""))[:2000]
-        if role in {"user", "assistant"} and content:
-            history.append({"role": role, "content": content})
-    allow = {
-        "incident": _has_permission(ctx, "incident.view"),
-        "evidence": _has_permission(ctx, "evidence.view"),
-        "device": _has_permission(ctx, "device.view") or _has_permission(ctx, "media.preview.view"),
-        "media": _has_permission(ctx, "media.preview.view") or _has_permission(ctx, "media.playback.view"),
-        "ops": _has_permission(ctx, "ops.server.view"),
-    }
+    await _require(ctx, "agent.view", body.siteId)
     try:
-        return (await agent_client.acall("agent.query", {"message": message, "siteId": site_id,
-                                                         "history": history, "allow": allow})).result
+        return (
+            await agent_client.acall(
+                "agent.report.run",
+                {
+                    "reportType": body.reportType,
+                    "siteId": body.siteId,
+                    "requesterUserId": ctx["user"]["id"],
+                    "permissionKeys": ctx.get("permissions", []),
+                    "isRoot": bool(ctx["user"].get("isRoot", False)),
+                },
+            )
+        ).result
     except IpcError as exc:
         raise _http_error(exc) from exc
+
 
 @app.get("/api/agent/reports")
 async def agent_reports(siteId: str = "", ctx: dict[str, Any] = Depends(_current_user)) -> dict[str, Any]:
@@ -695,9 +717,21 @@ async def agent_findings(ctx: dict[str, Any] = Depends(_current_user)) -> dict[s
         findings.extend((await data.acall("agent.findings.list", {"siteId": sid})).result.get("findings", []))
     findings.sort(key=lambda x: x.get("createdAt", ""), reverse=True)
     if not _has_permission(ctx, "incident.view"):
-        findings = [{"id": item.get("id"), "severity": item.get("severity"), "type": item.get("type"),
-                     "status": item.get("status"), "title": "风险详情已脱敏", "detail": "需要险情查看权限",
-                     "confidence": item.get("confidence"), "createdAt": item.get("createdAt")} for item in findings]
+        findings = [
+            {
+                "id": item.get("id"),
+                "findingId": item.get("findingId") or item.get("id"),
+                "siteId": item.get("siteId"),
+                "severity": item.get("severity"),
+                "type": item.get("type"),
+                "status": item.get("status"),
+                "title": "风险详情已脱敏",
+                "detail": "需要险情查看权限",
+                "factIds": [],
+                "createdAt": item.get("createdAt"),
+            }
+            for item in findings
+        ]
     return {"findings": findings}
 
 
