@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -190,6 +191,7 @@ class SimulatorRuntime:
                 cwd=str(MEDIAMTX.parent),
                 stdout=subprocess.DEVNULL,
                 stderr=self.server_log,
+                start_new_session=True,
             )
             time.sleep(1.5)
             if self.server.poll() is not None:
@@ -201,6 +203,7 @@ class SimulatorRuntime:
                     publisher_command(index, self.duration, video),
                     stdout=subprocess.DEVNULL,
                     stderr=publisher_log,
+                    start_new_session=True,
                 )
                 self.publishers.append((index, process, publisher_log))
             return 0, "RTSP simulator started."
@@ -210,15 +213,44 @@ class SimulatorRuntime:
             return 1, self.error
 
     @staticmethod
-    def _terminate(process: subprocess.Popen[bytes] | None, timeout: float = 5) -> None:
-        if not process or process.poll() is not None:
-            return
-        process.terminate()
+    def _group_alive(pgid: int) -> bool:
         try:
-            process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    @staticmethod
+    def _terminate(process: subprocess.Popen[bytes] | None, timeout: float = 5) -> None:
+        if not process:
+            return
+        pgid = process.pid
+        if not SimulatorRuntime._group_alive(pgid):
+            if process.poll() is None:
+                process.wait(timeout=1)
+            return
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            process.poll()
+            if not SimulatorRuntime._group_alive(pgid):
+                process.wait(timeout=1)
+                return
+            time.sleep(0.05)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if process.poll() is None:
             process.wait(timeout=3)
+        deadline = time.monotonic() + 3
+        while SimulatorRuntime._group_alive(pgid) and time.monotonic() < deadline:
+            time.sleep(0.05)
 
     def stop(self) -> None:
         for _, process, stream_log in self.publishers:
@@ -244,22 +276,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--synthetic", action="store_true", help="Force synthetic test sources")
     args = parser.parse_args(argv)
     runtime = SimulatorRuntime(args.channels, args.duration, args.video_dir, args.synthetic)
-    code, message = runtime.start()
-    if code:
-        print(message, file=sys.stderr, flush=True)
-        if code == 2:
-            _pause_after_error()
-        return code
-    if runtime.videos:
-        print(f"using {len(runtime.videos)} recording(s) from {args.video_dir}", flush=True)
-    else:
-        print("using synthetic test sources", flush=True)
-    for index, process, _ in runtime.publishers:
-        video = runtime.videos[(index - 1) % len(runtime.videos)] if runtime.videos else None
-        source = video.name if video else "synthetic testsrc2"
-        print(f"RTSP channel {index}: rtsp://127.0.0.1:8554/ch{index} source={source} pid={process.pid}", flush=True)
-    print("FactoryGuard RTSP simulator is running. Press Ctrl+C to stop.", flush=True)
+
+    def request_stop(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, request_stop)
     try:
+        code, message = runtime.start()
+        if code:
+            print(message, file=sys.stderr, flush=True)
+            if code == 2:
+                _pause_after_error()
+            return code
+        if runtime.videos:
+            print(f"using {len(runtime.videos)} recording(s) from {args.video_dir}", flush=True)
+        else:
+            print("using synthetic test sources", flush=True)
+        for index, process, _ in runtime.publishers:
+            video = runtime.videos[(index - 1) % len(runtime.videos)] if runtime.videos else None
+            source = video.name if video else "synthetic testsrc2"
+            print(f"RTSP channel {index}: rtsp://127.0.0.1:8554/ch{index} source={source} pid={process.pid}", flush=True)
+        print("FactoryGuard RTSP simulator is running. Press Ctrl+C to stop.", flush=True)
         while runtime.running() and runtime.publishers_running():
             time.sleep(2)
         if runtime.running() and not runtime.publishers_running():

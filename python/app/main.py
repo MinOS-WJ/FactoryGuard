@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import io
 import json
 import os
 import secrets
@@ -16,7 +15,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -111,6 +110,27 @@ def _redact_agent_report(ctx: dict[str, Any], report: dict[str, Any]) -> dict[st
         safe["findings"] = []
         safe["recommendations"] = []
     return safe
+
+
+def _range_bounds(value: str, size: int) -> tuple[int, int] | None:
+    if not value:
+        return None
+    if size <= 0 or not value.startswith("bytes=") or "," in value:
+        raise ValueError("invalid range")
+    spec = value.removeprefix("bytes=").strip()
+    start_text, separator, end_text = spec.partition("-")
+    if not separator or (not start_text and not end_text):
+        raise ValueError("invalid range")
+    if not start_text:
+        suffix = int(end_text)
+        if suffix <= 0:
+            raise ValueError("invalid range")
+        return max(0, size - suffix), size - 1
+    start = int(start_text)
+    end = int(end_text) if end_text else size - 1
+    if start < 0 or start >= size or end < start:
+        raise ValueError("invalid range")
+    return start, min(end, size - 1)
 
 async def _broadcast(event: dict[str, Any]) -> None:
     dead: list[WebSocket] = []
@@ -567,21 +587,39 @@ async def incident_action(incident_id: str, body: ActionBody, request: Request,
     return result
 
 
-@app.get("/api/incidents/{incident_id}/evidence/{evidence_id}/download")
-async def evidence_download(incident_id: str, evidence_id: str,
-                            ctx: dict[str, Any] = Depends(_current_user)) -> StreamingResponse:
+@app.api_route("/api/incidents/{incident_id}/evidence/{evidence_id}/download", methods=["GET", "HEAD"])
+async def evidence_download(incident_id: str, evidence_id: str, request: Request,
+                            ctx: dict[str, Any] = Depends(_current_user)) -> Response:
     await _require(ctx, "evidence.view")
     await _require(ctx, "evidence.export")
     try:
         evidence = (await data.acall("evidence.lookup", {"requesterUserId": ctx["user"]["id"], "evidenceId": evidence_id})).result
         if evidence.get("incidentId") != incident_id:
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "evidence not found"})
+        headers = {
+            "Content-Disposition": f'attachment; filename="{evidence_id}.mp4"',
+            "X-Content-SHA256": str(evidence.get("sha256", "")),
+            "Accept-Ranges": "bytes",
+        }
+        if request.method == "HEAD":
+            headers["Content-Length"] = str(int(evidence.get("fileSize", 0)))
+            return Response(content=b"", media_type="video/mp4", headers=headers)
         opened = await media.acall("media.evidence_open", {"ticket": evidence["evidenceTicket"]})
         await data.acall("audit.append", {"requesterUserId": ctx["user"]["id"], "action": "EVIDENCE_DOWNLOAD",
                                           "resourceType": "EVIDENCE", "resourceId": evidence_id, "result": "SUCCESS"})
-        return StreamingResponse(io.BytesIO(opened.binary), media_type="video/mp4",
-                                 headers={"Content-Disposition": f'attachment; filename="{evidence_id}.mp4"',
-                                          "X-Content-SHA256": evidence.get("sha256", "")})
+        total = len(opened.binary)
+        try:
+            bounds = _range_bounds(request.headers.get("range", ""), total)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=416, detail={"code": "BAD_REQUEST", "message": "invalid range"},
+                                headers={"Content-Range": f"bytes */{total}"}) from exc
+        start, end = bounds if bounds is not None else (0, total - 1)
+        body = opened.binary[start:end + 1] if total else opened.binary
+        headers["Content-Length"] = str(len(body))
+        if bounds is not None:
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        return Response(content=body, media_type="video/mp4", status_code=206 if bounds is not None else 200,
+                        headers=headers)
     except IpcError as exc:
         raise _http_error(exc) from exc
 
