@@ -15,10 +15,19 @@
 
 ## Qt
 
+### v1 当前依赖
+
 - 当前 Ubuntu 26.04.1 验证版本：`qt6-base-dev` `6.10.2+dfsg-7`。
 - 来源：Ubuntu 官方源包与系统开发包；上游为 https://www.qt.io/。
 - C++ 模块通过 `find_package(Qt6 REQUIRED COMPONENTS Core Network)` 链接 Ubuntu 系统 shared Qt 库。
 - Ubuntu 包版权文件列出 LGPL-3 或 GPL-2 等许可选项；不同 Qt 子模块可能采用不同条款。发布前必须按最终链接模块复核许可证和通知要求。
+
+### v2 候选依赖（尚未安装、尚未验收）
+
+- `qt6-httpserver-dev`：Ubuntu 候选版本 `6.10.2-4build1`，来源 Ubuntu `resolute/universe`。用于 `fg-core` HTTP 原型，必须验证 keep-alive、SPA fallback、HLS 流式、MP4 Range、背压和慢客户端。
+- `qt6-websockets-dev`：Ubuntu 候选版本 `6.10.2-1`，来源 Ubuntu `resolute/universe`。用于 `fg-core` WebSocket 原型。
+- 当前工作区尚未安装上述包，不能写成已验证产品依赖。若 M1 原型失败，必须先通过 ADR 变更选择替代方案，不得静默恢复 Python 网络层。
+- 安装和验证后必须补充实际包的版权文件、链接模块和发行合规结论。
 
 ## OpenSSL
 
@@ -41,7 +50,7 @@
 新增任何第三方库时，必须更新本文件，记录名称、版本、许可证、来源和 SHA-256。
 Linux 发行或重新打包前必须复核最终分发组合，并随附许可证、版本、来源和需要时的对应源码获取方式；当前记录不构成法务确认。
 
-## Python runtime
+## Python runtime（v1 过渡依赖）
 
 - FastAPI 0.165.0 — MIT
 - Uvicorn 0.54.0 — BSD-3-Clause

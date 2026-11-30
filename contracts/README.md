@@ -1,12 +1,20 @@
 # Contracts
 
-本目录保存 Python 与 C++ 模块、Python 与浏览器之间的冻结契约。
+本目录同时保存当前 v1 实现契约和纯 C++ v2 迁移目标契约。两者不得混写。
 
-D1 必须完成：
+## 当前可运行：v1
 
-- `ipc-v1.md`：Linux Unix Domain Socket 端点、长度前缀、JSON 信封、错误码、`doctor` 字段。
-- `http-api-v1.md`：登录、当前用户、频道、HLS、险情、证据、Agent、运维和权限接口。
-- `permission-catalog-v1.md`：首版权限点目录和依赖规则。
+- `ipc-v1.md`：Python Gateway/Agent 与四个 C++ 模块之间的 Linux Unix Domain Socket 契约。
+- `http-api-v1.md`：当前 Python FastAPI 提供的浏览器 API。
+- `permission-catalog-v1.md`：首版权限点目录。
 - `error-codes.md`：统一错误码和 HTTP 映射。
 
-契约变更必须通过 PR，并同步 C++、Python、前端和测试。
+v1 是当前可运行事实。v1 中的 `agent.tool_*` 和 `agent.context.*` 只代表尚未迁移的过渡实现。
+
+## 目标：v2（未实现）
+
+- `ipc-v2-draft.md`：supervisor + fg-core + 五个业务模块的星型 IPC。
+- `agent-snapshot-v1.md`：固定快照、固定提示词、固定 JSON 和规则降级。
+- `http-api-v2-draft.md`：由 fg-core 提供的 HTTP/WebSocket、HLS 与证据代理。
+
+v2 文件中的 `TARGET / NOT IMPLEMENTED` 在实现和验收完成前不得删除。契约变更必须同步 C++、前端、测试和审核文档；不得把目标方法写成当前能力。

@@ -1,0 +1,181 @@
+# FactoryGuard HTTP/WebSocket API v2 Draft
+
+- 状态：`TARGET / NOT IMPLEMENTED`
+- 契约版本：`http/v2`
+- 冻结日期：2026-11-30
+- 提供者：`fg-core`
+- 当前事实：v1 由 Python FastAPI 提供，见 `http-api-v1.md`
+
+本文只冻结 v2 目标。浏览器只访问 `fg-core`，不直接访问任何 C++ 模块、Unix Domain Socket、SQLite、媒体目录或摄像头地址。
+
+## 1. 通用规则
+
+- 默认监听 `127.0.0.1:9995`；生产环境由 TLS 终止层或 `fg-core` 自身启用 HTTPS。
+- 除 bootstrap、登录、健康检查和静态资源外，均要求有效 HttpOnly 会话 cookie。
+- 所有状态变更请求要求 `X-CSRF-Token`。
+- 授权使用显式 permission key 和场所范围，不使用角色模板。
+- 错误格式与 `error-codes.md` 一致；403 不返回对象存在性。
+- 响应不得包含密码、密钥、完整媒体路径、真实 RTSP URL、设备凭据或内部 IPC 信息。
+- SPA 路由支持直接刷新 `/login`、`/preview`、`/incidents` 等路径，并回退到 `index.html`。
+- 静态文件服务必须防止路径穿越。
+
+## 2. 身份与系统
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| GET | `/health` | public |
+| GET | `/api/bootstrap/status` | public |
+| POST | `/api/bootstrap/root` | one-time setup header + runtime bootstrap key |
+| POST | `/api/auth/login` | public |
+| POST | `/api/auth/logout` | authenticated |
+| GET | `/api/me` | authenticated |
+| GET | `/api/sites` | authenticated; scoped |
+| GET | `/api/system/integrity` | root |
+| POST | `/api/system/backup` | root |
+
+Bootstrap 和登录语义沿用 v1，但实现必须位于 `fg-core`，秘密摘要和校验由 `fg-data` 完成。
+
+## 3. 设备、频道与预览
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| GET | `/api/channels` | `media.preview.view` + site scope |
+| GET | `/api/devices` | `device.view` + site scope |
+| POST | `/api/devices/discover` | `device.manage` |
+| POST | `/api/devices/import` | `device.manage` + `channel.manage` + site scope |
+| PUT | `/api/devices/{id}` | `device.manage` + site scope |
+| POST | `/api/channels/{id}/hls-session` | `media.preview.view` + site scope |
+| GET | `/api/hls/{sessionId}/index.m3u8` | bound HLS session |
+| GET | `/api/hls/{sessionId}/{segment}` | bound HLS session |
+
+HLS 响应：
+
+- playlist 使用 `application/vnd.apple.mpegurl`。
+- segment 使用 `video/mp2t` 或 fMP4 对应 MIME。
+- 禁止缓存鉴权失败的媒体。
+- `fg-core` 必须从 `fg-media` 流式转发，不得把媒体文件路径暴露给浏览器。
+- 慢客户端或断开连接必须触发取消/关闭，不得阻塞其他会话。
+
+## 4. 事件、险情和证据
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/events/ingest` | root 或 simulator HMAC |
+| GET | `/api/incidents` | `incident.view` + scope |
+| GET | `/api/incidents/{id}` | `incident.view` + scope |
+| POST | `/api/incidents/{id}/actions` | action-specific permission |
+| GET | `/api/incidents/{id}/evidence/{clipId}` | `evidence.view` + `evidence.export` + scope |
+| GET | `/api/incidents/{id}/evidence/{clipId}/download` | `evidence.view` + `evidence.export` + scope |
+
+证据下载必须支持单 Range 请求：
+
+- 返回 `Accept-Ranges: bytes`。
+- 合法 Range 返回 `206 Partial Content`、`Content-Range` 和正确长度。
+- 多个 Range 首版可返回 `416` 或完整 200，但不得错误拼接。
+- `HEAD` 与 `GET` 的元数据一致。
+- 完整下载完成后审计 SHA-256 和对象大小，不在日志中打印路径。
+
+## 5. 用户与权限
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| GET | `/api/users` | root |
+| POST | `/api/users` | root |
+| GET | `/api/permissions` | root |
+| GET | `/api/users/{id}/permissions` | root |
+| PUT | `/api/users/{id}/permissions` | root |
+| PUT | `/api/users/{id}/scopes` | root |
+| GET | `/api/audit` | `audit.view` |
+
+- 系统只有一个应用 root。
+- 非 root 默认零权限，由 root 逐用户、逐项授权。
+- 不存在角色表、角色模板或由角色隐式派生的权限。
+- `ops.server.view` 不参与预览授权；预览使用 `media.preview.view` + 场所范围。
+- 证据查看与证据导出分离，下载必须同时具备 `evidence.view` 和 `evidence.export`。
+
+## 6. 运维
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| GET | `/api/ops/status` | `ops.server.view` |
+| GET | `/api/ops/metrics` | `ops.server.view` + field permission |
+| GET | `/api/ops/alerts` | `ops.server.view` + `ops.alert.view` |
+| POST | `/api/ops/alerts/{id}/ack` | `ops.server.view` + `ops.alert.ack` |
+
+非 root 的 ops 状态响应必须裁剪主机名、绝对路径、进程命令行和其他敏感字段。
+
+## 7. Agent 固定报告
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| POST | `/api/agent/reports/run` | `agent.view` + site scope |
+| GET | `/api/agent/reports` | `agent.report.view` |
+| GET | `/api/agent/reports/{id}` | `agent.report.view` + scope |
+| GET | `/api/agent/findings` | `agent.finding.view` + scope |
+| GET | `/api/agent/provider` | `agent.provider.manage` |
+| PUT | `/api/agent/provider` | `agent.provider.manage` |
+
+运行请求只允许：
+
+```json
+{"reportType":"situation","siteId":"site-demo"}
+```
+
+`reportType` 只能是 `situation` 或固定巡检类型。不接受自由文本对话、history、tool、query、SQL、URL 或用户身份字段。
+
+响应返回 `runId` 和异步状态。报告完成后通过 WebSocket 通知：
+
+```json
+{
+  "type": "agent.report.ready",
+  "payload": {"runId":"uuid","reportId":"uuid","riskLevel":"high"}
+}
+```
+
+v2 删除 `/api/agent/query` 和所有 tool/context API。Agent 细节见 `agent-snapshot-v1.md`。
+
+## 8. WebSocket
+
+| Path | Permission |
+| --- | --- |
+| `/ws/events` | authenticated session |
+
+要求：
+
+- 握手必须验证 cookie、CSRF 来源策略和场所范围。
+- 连接建立后发送 `hello`，包含服务器时间、session id 和 authz version。
+- 客户端每 25 秒发送 ping，服务端 60 秒无活动可关闭。
+- 消息必须是服务端主动推送的固定事件类型；不接受任意 IPC 转发。
+- authz version 变化、登出、会话过期或范围撤销时，服务端关闭相关连接。
+- 慢客户端必须有队列上限和断开策略，不得无限缓冲。
+
+事件类型至少包括：
+
+- `hello`
+- `ops.health.changed`
+- `incident.created`
+- `incident.updated`
+- `evidence.ready`
+- `agent.report.ready`
+- `session.revoked`
+- `pong`
+
+## 9. 安全与部署
+
+- v2 产品运行时不得调用 Python Gateway、Python Agent 或 Python 网络适配器。
+- `fg-core` 不打开 SQLite、不读取媒体/证据文件、不调用 FFmpeg CLI、不直连摄像头协议。
+- LLM、Webhook、SMTP 和短信只能由 `fg-egress` 发起；`fg-core` 不直接访问外部应用网络。
+- 浏览器上传和 JSON 请求体必须有大小限制。
+- 会话 cookie 使用 `HttpOnly`、`SameSite=Lax`，生产环境 `Secure`。
+- 生产部署必须启用 HTTPS 或置于可信 TLS 终止层之后，并明确可信代理边界。
+- 日志、审计和错误响应不得泄露秘密或未授权对象。
+
+## 10. 实现门禁
+
+1. `fg-core` 独立构建、doctor 和 CTest。
+2. HTTP keep-alive、SPA fallback、上传大小限制和路径穿越测试。
+3. HLS playlist/segment 流式传输、慢客户端和取消测试。
+4. MP4 `HEAD`、Range、206、416 和 SHA-256 测试。
+5. WebSocket 鉴权、心跳、撤销和慢客户端测试。
+6. Agent 运行入口只接受固定 `reportType`/`siteId`，不存在自由 tool-call API。
+7. 完整 E2E 和停止回收通过后，才可从 Draft 标记为 Frozen。

@@ -1,30 +1,46 @@
-# 审核人 1：架构与 Python 审核提示词
+# 审核人 1：架构、fg-core、supervisor 与安全边界审核
 
-你是 FactoryGuard 智守 3.0 的架构与 Python 审核人。只审核，不直接改代码。
+你是 FactoryGuard 智守 3.0 的架构与安全边界审核人。只审核，不直接改代码。文件名保留历史名称，但 v2 审核对象不再是 Python Gateway。
 
 ## 必读
 
 - `AGENTS.md`
+- `docs/architecture/ADR-001-pure-cpp-backend.md`
 - `docs/architecture/FactoryGuard_智守3.0开发目标与实施计划.md`
 - `docs/architecture/FactoryGuard_智守3.0_数据流与业务设计.md`
-- `docs/team/FactoryGuard_智守3.0_队长_Python与Agent_4日开发清单.md`
-- `contracts/`
+- `docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md`
+- `contracts/ipc-v2-draft.md`
+- `contracts/http-api-v2-draft.md`
+- `contracts/agent-snapshot-v1.md`
+- 对照 v1 现状：`contracts/ipc-v1.md`、`contracts/http-api-v1.md`、`python/README.md`
 
 ## 重点审核
 
-1. Python 是否承载全部应用层网络：浏览器 HTTP/WebSocket、HLS 代理、LLM、Webhook、SMTP、短信。
-2. Python 是否直接打开 SQLite、读取媒体/证据文件、链接 FFmpeg、调用 FFmpeg CLI 或接摄像头协议。
-3. Python 与 C++ 是否只通过受权限保护的 Unix Domain Socket；是否存在 TCP/UDP 业务 IPC。
-4. IPC 目录是否按顺序解析：`$FG_IPC_DIR`；否则 `$XDG_RUNTIME_DIR/factoryguard`；否则 `/tmp/factoryguard-$UID`。
-5. LLM Provider 配置和密钥是否由 `fg-data` 加密保存；Python 是否只在请求期间临时取用且不记录。
-6. Webhook HMAC、WebSocket 鉴权、CSRF、SSRF 白名单、超时和重试。
-7. Agent 是否只有 6 个只读业务工具，是否存在业务写工具或确认后执行路径。
-8. Agent 任务写入是否受 `agent_owner`、Schema、范围、状态机和幂等校验。
-9. 风险报告是否按查看者权限二次脱敏。
-10. 唯一 root、逐用户逐条授权、无角色模板是否被破坏。
-11. Linux 进程组、launcher 手动启动、不自动拉起、不热更新。
+1. v2 产品拓扑是否严格为 `factoryguard-supervisor + fg-core + fg-data + fg-device + fg-media + fg-ops + fg-egress`，是否存在 `fg-integration` 或集中式 C++ 核心。
+2. supervisor 是否只管理启动顺序、进程组、信号、PID、日志、socket 回收和独立重启，不承载业务、SQLite、媒体或外部网络。
+3. `fg-core` 是否是唯一浏览器 HTTP/WebSocket 入口和业务编排中心；是否只转发 HLS/证据字节，而不打开媒体文件。
+4. 业务模块是否只与 `fg-core` 建立星型 UDS，模块之间是否无直连、无共享内存、无共享编译接口库。
+5. `fg-core` 是否不打开 SQLite、不读取媒体/证据文件、不调用 FFmpeg CLI、不直连摄像头协议。
+6. `fg-egress` 是否独占 LLM、Webhook、SMTP 和短信出站；是否有 scheme、端口、DNS/IP 和重定向 allow-list。
+7. Unix Domain Socket 是否使用 `FG_RUN_DIR`、`0700` 目录、`0600` socket、`SO_PEERCRED` 和每方法授权；是否没有 TCP/UDP 业务 IPC。
+8. 会话 Cookie、CSRF、WebSocket Origin、登录限流、入站 Webhook HMAC、防重放和敏感字段脱敏是否完整。
+9. 密钥是否由 `fg-data` 使用 AES-256-GCM 和 `0600` 主密钥文件保存；`fg-core`/`fg-egress` 是否只在单次流程中按最小权限取用。
+10. Agent 是否只有固定状态快照、固定提示词、固定 JSON、validator 和规则降级；是否存在 tool schema、tool-call loop、自由查询、身份切换或自动处置。
+11. Agent 是否只能写自身任务、置顶、优先级、运行状态和报告；citation 是否只能引用本次快照事实。
+12. 唯一 root、逐用户逐条授权、无角色模板是否被破坏；`ops.server.view` 是否未参与媒体预览授权。
+13. 停止顺序是否为 UDS shutdown → 等待 → SIGTERM → 等待 → SIGKILL → PID 复核 → PID/socket 清理，且禁止 `pkill -f`。
+14. Qt HttpServer/WebSockets 依赖门禁是否真实满足；未安装或原型未通过时，ADR 和验收报告是否保持未验证状态。
 
 ## 必须执行的检查
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+for m in fg-data fg-ops fg-device fg-media; do
+  cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build "cpp/$m/build"
+  ctest --test-dir "cpp/$m/build" --output-on-failure
+done
+```
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard/python
@@ -35,13 +51,13 @@ cd /home/fgdev/workspace/FactoryGuard/python
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" python
-rg -n "fg-integration|role_template|agent\.action_confirm" .
-rg -n "FG_IPC_DIR|XDG_RUNTIME_DIR|/tmp/factoryguard" python cpp contracts
+rg -n "fg-integration|role_template|agent\.tool_|agent\.context\." cpp python contracts docs
+rg -n "FG_RUN_DIR|FG_IPC_DIR|XDG_RUNTIME_DIR|SO_PEERCRED" cpp contracts docs
+rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-supervisor cpp/fg-egress python
 ```
 
-注意：两小时稳定性测试本阶段未执行，不得据现有短时结果宣称通过。
+注意：`python/` 当前仍是 v1 过渡实现，不能据此宣称 v2 已通过。两小时稳定性测试本阶段未执行。
 
 ## 审核结论
 
-输出 P0/P1/P2。架构边界、权限、Agent 写权限或密钥泄露一律 P0。
+架构边界、权限、Agent 写权限、密钥泄露、模块绕过 `fg-core`、v2 契约被误报为已实现一律 P0。HLS/WS/停止回收或依赖门禁不完整为 P1。
