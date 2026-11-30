@@ -46,6 +46,9 @@ private:
     QHttpServerResponse sites(const QHttpServerRequest& request);
     QHttpServerResponse channels(const QHttpServerRequest& request);
     QHttpServerResponse devices(const QHttpServerRequest& request);
+    QHttpServerResponse discoverDevices(const QHttpServerRequest& request);
+    QHttpServerResponse importDevices(const QHttpServerRequest& request);
+    QHttpServerResponse updateDevice(const QHttpServerRequest& request, const QString& deviceId);
     QHttpServerResponse incidents(const QHttpServerRequest& request);
     QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse users(const QHttpServerRequest& request);
@@ -61,6 +64,7 @@ private:
     void streamFixture(QHttpServerResponder& responder);
 
     IpcReply callData(const QString& method, const QJsonObject& params = {}) const;
+    IpcReply callDevice(const QString& method, const QJsonObject& params = {}) const;
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;
     void requireCsrf(const QHttpServerRequest& request) const;
     static bool hasPermission(const QJsonObject& context, const QString& permission);

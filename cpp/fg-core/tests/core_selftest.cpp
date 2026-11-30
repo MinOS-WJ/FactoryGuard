@@ -194,6 +194,7 @@ public:
 
     QString failure;
     QStringList methods;
+    QList<QJsonObject> requests;
 
     bool waitUntilReady(int timeoutMs = 5000) { return ready_.tryAcquire(1, timeoutMs); }
 
@@ -251,6 +252,7 @@ protected:
             const QJsonObject request = QJsonDocument::fromJson(findFrame(1024 * 1024)).object();
             const QString method = request.value(QStringLiteral("method")).toString();
             methods.append(method);
+            requests.append(request);
             if (method != entry.method) {
                 failure = QStringLiteral("expected IPC method %1, got %2")
                               .arg(entry.method, method);
@@ -293,6 +295,7 @@ private slots:
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
     void readOnlyBusinessRoutes();
+    void deviceManagementRoutes();
     void cleanupTestCase();
 
 private:
@@ -715,6 +718,126 @@ void CoreSelftest::readOnlyBusinessRoutes() {
     QVERIFY2(dataServer.wait(8000), "scripted IPC server did not stop");
     QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
     QCOMPARE(dataServer.methods.size(), 18);
+}
+
+void CoreSelftest::deviceManagementRoutes() {
+    const QJsonObject user{{"id", QStringLiteral("user-root")},
+                           {"username", QStringLiteral("root")},
+                           {"displayName", QStringLiteral("Root")},
+                           {"isRoot", true}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{}},
+                              {"siteIds", QJsonArray{}},
+                              {"authzVersion", 1}};
+    const auto validate = IpcScriptEntry{QStringLiteral("auth.validate"), context, {}, {}};
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        validate,
+        {QStringLiteral("topology.devices"),
+         QJsonObject{{"devices", QJsonArray{QJsonObject{{"id", QStringLiteral("device-managed")},
+                                                       {"externalId", QStringLiteral("urn:sim-1")}}}}}, {}, {}},
+        validate,
+        {QStringLiteral("topology.device.upsert"),
+         QJsonObject{{"deviceId", QStringLiteral("device-new-1")},
+                     {"channelId", QStringLiteral("channel-new-1")},
+                     {"created", true}}, {}, {}},
+        {QStringLiteral("topology.device.upsert"),
+         QJsonObject{{"deviceId", QStringLiteral("device-new-2")},
+                     {"channelId", QStringLiteral("channel-new-2")},
+                     {"created", true}}, {}, {}},
+        validate,
+        {QStringLiteral("topology.device.update"),
+         QJsonObject{{"updated", true}, {"deviceId", QStringLiteral("device-existing")}}, {}, {}},
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    const QString deviceSocket = tempDir_.filePath(QStringLiteral("factoryguard-device.sock"));
+    ScriptedIpcServer deviceServer(deviceSocket, {
+        {QStringLiteral("device.discover"),
+         QJsonObject{{"devices", QJsonArray{
+                          QJsonObject{{"externalId", QStringLiteral("urn:sim-1")},
+                                      {"name", QStringLiteral("Simulator 1")},
+                                      {"protocol", QStringLiteral("ONVIF")},
+                                      {"sourceRef", QStringLiteral("simulator:ch1")}},
+                          QJsonObject{{"externalId", QStringLiteral("urn:sim-2")},
+                                      {"name", QStringLiteral("Simulator 2")},
+                                      {"protocol", QStringLiteral("ONVIF")},
+                                      {"sourceRef", QStringLiteral("simulator:ch2")}}}},
+                     {"protocol", QStringLiteral("ONVIF")},
+                     {"durationMs", 12},
+                     {"discoveredAt", QStringLiteral("2026-11-30T00:00:00Z")}}, {}, {}},
+    });
+    deviceServer.start();
+    QVERIFY(deviceServer.waitUntilReady());
+
+    CoreServer managementServer;
+    managementServer.setStaticRoot(tempDir_.path());
+    managementServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(managementServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 managementPort = managementServer.port();
+
+    const QList<QPair<QByteArray, QByteArray>> writeHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}
+    };
+
+    const HttpResult discovery = request("POST", QStringLiteral("/api/devices/discover"),
+                                         writeHeaders, {}, managementPort);
+    QCOMPARE(discovery.status, 200);
+    const QJsonObject discoveryBody = QJsonDocument::fromJson(discovery.body).object();
+    QCOMPARE(discoveryBody.value(QStringLiteral("devices")).toArray().size(), 2);
+    QCOMPARE(discoveryBody.value(QStringLiteral("devices")).toArray().at(0).toObject()
+                 .value(QStringLiteral("managed")).toBool(), true);
+    QCOMPARE(discoveryBody.value(QStringLiteral("devices")).toArray().at(0).toObject()
+                 .value(QStringLiteral("managedDeviceId")).toString(), QStringLiteral("device-managed"));
+    QCOMPARE(discoveryBody.value(QStringLiteral("devices")).toArray().at(1).toObject()
+                 .value(QStringLiteral("managed")).toBool(), false);
+
+    const HttpResult imported = request(
+        "POST", QStringLiteral("/api/devices/import"), writeHeaders,
+        QByteArray(R"({"siteId":"site-a","devices":[)"
+                   R"({"externalId":"urn:sim-1","name":"Simulator 1","sourceRef":"simulator:ch1"},)"
+                   R"({"externalId":"urn:sim-2","name":"Simulator 2","sourceRef":"simulator:ch2","channelName":"Lobby"}]})"),
+        managementPort);
+    QCOMPARE(imported.status, 200);
+    const QJsonObject importedBody = QJsonDocument::fromJson(imported.body).object();
+    QCOMPARE(importedBody.value(QStringLiteral("count")).toInt(), 2);
+    QCOMPARE(importedBody.value(QStringLiteral("imported")).toArray().size(), 2);
+
+    const HttpResult updated = request(
+        "PUT", QStringLiteral("/api/devices/device-existing"), writeHeaders,
+        QByteArray(R"({"name":"Updated camera","healthStatus":"DEGRADED","channelId":"ch-1","channelName":"Main"})"),
+        managementPort);
+    QCOMPARE(updated.status, 200);
+    QVERIFY(QJsonDocument::fromJson(updated.body).object().value(QStringLiteral("updated")).toBool());
+
+    QVERIFY2(deviceServer.wait(6000), "scripted device IPC server did not stop");
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(deviceServer.failure.isEmpty(), qPrintable(deviceServer.failure));
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(deviceServer.methods, QStringList({QStringLiteral("device.discover")}));
+    QCOMPARE(dataServer.methods.size(), 7);
+
+    const QJsonObject discoveryParams = dataServer.requests.at(1)
+                                            .value(QStringLiteral("params")).toObject();
+    QCOMPARE(discoveryParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+
+    const QJsonObject firstUpsert = dataServer.requests.at(3)
+                                        .value(QStringLiteral("params")).toObject();
+    QCOMPARE(firstUpsert.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-a"));
+    QCOMPARE(firstUpsert.value(QStringLiteral("channelName")).toString(), QStringLiteral("Simulator 1"));
+    QCOMPARE(firstUpsert.value(QStringLiteral("requesterUserId")).toString(), QStringLiteral("user-root"));
+
+    const QJsonObject updateParams = dataServer.requests.at(6)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(updateParams.value(QStringLiteral("deviceId")).toString(), QStringLiteral("device-existing"));
+    QCOMPARE(updateParams.value(QStringLiteral("name")).toString(), QStringLiteral("Updated camera"));
+    QCOMPARE(updateParams.value(QStringLiteral("channelId")).toString(), QStringLiteral("ch-1"));
 }
 
 void CoreSelftest::cleanupTestCase() {

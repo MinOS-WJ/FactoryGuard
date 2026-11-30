@@ -189,6 +189,14 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QHttpServerRequest& request) { return channels(request); });
     server_.route(QStringLiteral("/api/devices"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return devices(request); });
+    server_.route(QStringLiteral("/api/devices/discover"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return discoverDevices(request); });
+    server_.route(QStringLiteral("/api/devices/import"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return importDevices(request); });
+    server_.route(QStringLiteral("/api/devices/<arg>"), QHttpServerRequest::Method::Put,
+                  [this](const QString& deviceId, const QHttpServerRequest& request) {
+                      return updateDevice(request, deviceId);
+                  });
     server_.route(QStringLiteral("/api/incidents"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return incidents(request); });
     server_.route(QStringLiteral("/api/incidents/<arg>"), QHttpServerRequest::Method::Get,
@@ -441,6 +449,14 @@ IpcReply CoreServer::callData(const QString& method, const QJsonObject& params) 
     return dataClient_->call(method, params);
 }
 
+IpcReply CoreServer::callDevice(const QString& method, const QJsonObject& params) const {
+    if (!deviceClient_) {
+        throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                             QStringLiteral("fg-device IPC is not configured"), true);
+    }
+    return deviceClient_->call(method, params);
+}
+
 QJsonObject CoreServer::requireSession(const QHttpServerRequest& request,
                                        QByteArray* sessionToken) const {
     const QByteArray token = cookieValue(request, "fg_session");
@@ -473,6 +489,10 @@ bool CoreServer::hasPermission(const QJsonObject& context, const QString& permis
 
 void CoreServer::requirePermission(const QJsonObject& context, const QString& permission,
                                    const QString& siteId) {
+    if (context.value(QStringLiteral("user")).toObject()
+            .value(QStringLiteral("isRoot")).toBool()) {
+        return;
+    }
     bool allowed = hasPermission(context, permission);
     if (allowed && !siteId.isEmpty()) {
         allowed = context.value(QStringLiteral("siteIds")).toArray().contains(siteId);
@@ -503,6 +523,139 @@ QHttpServerResponse CoreServer::channels(const QHttpServerRequest& request) {
 QHttpServerResponse CoreServer::devices(const QHttpServerRequest& request) {
     return dataRead(request, QStringLiteral("topology.devices"), {},
                     QStringLiteral("device.view"));
+}
+
+QHttpServerResponse CoreServer::discoverDevices(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requirePermission(context, QStringLiteral("device.manage"));
+
+        QJsonObject discovered = callDevice(QStringLiteral("device.discover")).result;
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject managed = callData(QStringLiteral("topology.devices"),
+                                              QJsonObject{{"requesterUserId", requesterId}}).result;
+        QHash<QString, QString> managedByExternalId;
+        for (const QJsonValue& value : managed.value(QStringLiteral("devices")).toArray()) {
+            const QJsonObject device = value.toObject();
+            const QString externalId = device.value(QStringLiteral("externalId")).toString();
+            if (!externalId.isEmpty()) {
+                managedByExternalId.insert(externalId, device.value(QStringLiteral("id")).toString());
+            }
+        }
+
+        QJsonArray devices = discovered.value(QStringLiteral("devices")).toArray();
+        for (qsizetype index = 0; index < devices.size(); ++index) {
+            QJsonObject device = devices.at(index).toObject();
+            const QString managedId = managedByExternalId.value(
+                device.value(QStringLiteral("externalId")).toString());
+            device.insert(QStringLiteral("managed"), !managedId.isEmpty());
+            device.insert(QStringLiteral("managedDeviceId"), managedId);
+            devices.replace(index, device);
+        }
+        discovered.insert(QStringLiteral("devices"), devices);
+        return jsonResponse(discovered);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::importDevices(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        const QJsonObject body = parseJsonObject(request);
+        const QString siteId = body.value(QStringLiteral("siteId")).toString().trimmed();
+        const QJsonArray devices = body.value(QStringLiteral("devices")).toArray();
+        if (siteId.isEmpty() || devices.isEmpty() || devices.size() > 200) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "siteId and a non-empty devices array are required"};
+        }
+        requirePermission(context, QStringLiteral("device.manage"), siteId);
+        requirePermission(context, QStringLiteral("channel.manage"), siteId);
+
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        QJsonArray imported;
+        for (const QJsonValue& value : devices) {
+            if (!value.isObject()) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                  "each imported device must be an object"};
+            }
+            const QJsonObject candidate = value.toObject();
+            const QString externalId = candidate.value(QStringLiteral("externalId")).toString().trimmed();
+            const QString name = candidate.value(QStringLiteral("name")).toString().trimmed();
+            const QString sourceRef = candidate.value(QStringLiteral("sourceRef")).toString().trimmed();
+            if (externalId.isEmpty() || name.isEmpty()) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                  "externalId and name are required"};
+            }
+            if (sourceRef.isEmpty()) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::Conflict, "CONFLICT",
+                                  "device has no media source"};
+            }
+
+            const QString channelName = candidate.value(QStringLiteral("channelName")).toString().trimmed();
+            QJsonObject params{
+                {"requesterUserId", requesterId},
+                {"siteId", siteId},
+                {"externalId", externalId},
+                {"name", name},
+                {"protocol", candidate.value(QStringLiteral("protocol")).toString(QStringLiteral("ONVIF"))},
+                {"manufacturer", candidate.value(QStringLiteral("manufacturer")).toString()},
+                {"model", candidate.value(QStringLiteral("model")).toString()},
+                {"address", candidate.value(QStringLiteral("address")).toString()},
+                {"port", candidate.value(QStringLiteral("port")).toInt()},
+                {"sourceRef", sourceRef},
+                {"channelName", channelName.isEmpty() ? name : channelName},
+                {"channelCode", candidate.value(QStringLiteral("channelCode")).toString(QStringLiteral("main"))},
+                {"healthStatus", candidate.value(QStringLiteral("healthStatus")).toString(QStringLiteral("ONLINE"))}
+            };
+            imported.append(callData(QStringLiteral("topology.device.upsert"), params).result);
+        }
+        return jsonResponse(QJsonObject{{"imported", imported}, {"count", imported.size()}});
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::updateDevice(const QHttpServerRequest& request,
+                                             const QString& deviceId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requirePermission(context, QStringLiteral("device.manage"));
+        if (deviceId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "device not found"};
+        }
+        const QJsonObject body = parseJsonObject(request);
+        const QString name = body.value(QStringLiteral("name")).toString().trimmed();
+        if (name.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "device name is required"};
+        }
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject params{
+            {"requesterUserId", requesterId},
+            {"deviceId", deviceId},
+            {"name", name},
+            {"healthStatus", body.value(QStringLiteral("healthStatus")).toString(QStringLiteral("ONLINE"))},
+            {"channelId", body.value(QStringLiteral("channelId")).toString()},
+            {"channelName", body.value(QStringLiteral("channelName")).toString()}
+        };
+        return jsonResponse(callData(QStringLiteral("topology.device.update"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
 }
 
 QHttpServerResponse CoreServer::incidents(const QHttpServerRequest& request) {
