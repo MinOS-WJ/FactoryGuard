@@ -1,6 +1,7 @@
 #include "core_server.h"
 #include "fg_core.h"
 #include "ipc_client.h"
+#include "lifecycle_server.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -22,11 +23,14 @@ int main(int argc, char** argv) {
     QCommandLineOption webRootOption({"w", "web-root"}, "Vue production build root.", "path");
     QCommandLineOption ipcDirectoryOption("ipc-dir", "FactoryGuard Unix socket directory.", "path",
                                           factoryguard::core::IpcClient::defaultIpcDirectory());
+    QCommandLineOption runDirectoryOption("run-dir", "Runtime directory for lifecycle IPC.",
+                                          "path", QString());
     QCommandLineOption selftestOption("selftest", "Run the internal M1 self-test.");
     parser.addOption(hostOption);
     parser.addOption(portOption);
     parser.addOption(webRootOption);
     parser.addOption(ipcDirectoryOption);
+    parser.addOption(runDirectoryOption);
     parser.addOption(selftestOption);
     parser.process(app);
 
@@ -60,6 +64,21 @@ int main(int argc, char** argv) {
         QTextStream(stderr) << error << '\n';
         return 3;
     }
-    QTextStream(stdout) << "fg-core ready http://" << address.toString() << ':' << server.port() << '\n';
+    const QString runtimeDirectory = parser.isSet(runDirectoryOption)
+        ? parser.value(runDirectoryOption)
+        : (qEnvironmentVariable("FG_RUN_DIR").trimmed().isEmpty()
+               ? parser.value(ipcDirectoryOption)
+               : qEnvironmentVariable("FG_RUN_DIR").trimmed());
+    factoryguard::core::CoreLifecycleServer lifecycle(
+        runtimeDirectory,
+        QStringLiteral("http://%1:%2").arg(address.toString()).arg(server.port()));
+    if (!lifecycle.listen(&error)) {
+        QTextStream(stderr) << error << '\n';
+        return 4;
+    }
+    QObject::connect(&lifecycle, &factoryguard::core::CoreLifecycleServer::shutdownRequested,
+                     &app, &QCoreApplication::quit);
+    QTextStream(stdout) << "fg-core ready http://" << address.toString() << ':' << server.port()
+                        << " lifecycle=" << lifecycle.socketPath() << '\n';
     return app.exec();
 }

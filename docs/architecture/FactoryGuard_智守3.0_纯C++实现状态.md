@@ -32,7 +32,7 @@ factoryguard-supervisor
 | 能力 | 状态 | 当前事实 |
 | --- | --- | --- |
 | 七个独立 CMake 工程 | 已建立 | supervisor、fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 均可独立构建 |
-| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；正式七模块 manifest 与全流程回收尚待验收 |
+| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；`fg-core` 已提供 owner-only typed v2 生命周期 UDS，正式七模块 manifest 与全流程回收尚待验收 |
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
@@ -144,7 +144,7 @@ POST /api/agent/provider/test
 
 已冻结采用统一 8 字节 typed v2 帧：业务模块只接受 v2 JSON 控制帧，supervisor 与各模块管理面也使用 v2。v1 编解码只供显式兼容测试，不是产品默认协议。
 
-正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 是当前生命周期收口的首要缺口。
+正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；正式七模块 manifest 仍是当前生命周期收口的首要缺口。
 
 ## 5. 已验证与未验证
 

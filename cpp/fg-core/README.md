@@ -23,9 +23,12 @@ still incomplete. The authoritative status table is
   implementation buffers each proxied object before returning it; strict
   streaming/backpressure remains a target, not a completed claim.
 - User write routes, site-scope writes, ops routes and aggregated seven-process
-  health are implemented. Fixed-snapshot Agent routes, system integrity/backup
-  routes, the `fg-core` lifecycle UDS and the formal seven-process manifest are
-  still being closed.
+  health are implemented.
+- `factoryguard-core.sock` provides typed v2 `ping`, `version.get`, `doctor.get`
+  and supervisor-only `shutdown`; the runtime directory is `0700` and the
+  socket is `0600` with `SO_PEERCRED` validation.
+- Fixed-snapshot Agent routes, system integrity/backup routes and the formal
+  seven-process manifest are still being closed.
 
 ## Build and test
 
@@ -38,5 +41,5 @@ ctest --test-dir cpp/fg-core/build --output-on-failure
 ## Run
 
 ```bash
-cpp/fg-core/build/fg-core --host 127.0.0.1 --port 9995 --web-root web/dist
+cpp/fg-core/build/fg-core --host 127.0.0.1 --port 9995 --web-root web/dist --run-dir "${FG_RUN_DIR:-/tmp/factoryguard-$UID}"
 ```

@@ -10,6 +10,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network HttpServer WebSockets Test)
 add_library(fg_core_runtime STATIC
   src/core_server.cpp
   src/ipc_client.cpp
+  src/lifecycle_server.cpp
   src/outbox_worker.cpp
 )
 target_include_directories(fg_core_runtime PUBLIC include PRIVATE src)
@@ -29,3 +30,8 @@ add_executable(fg-core-ipc-client-selftest tests/ipc_client_selftest.cpp)
 target_include_directories(fg-core-ipc-client-selftest PRIVATE include src)
 target_link_libraries(fg-core-ipc-client-selftest PRIVATE fg_core_runtime Qt6::Test)
 add_test(NAME fg-core-ipc-client-selftest COMMAND fg-core-ipc-client-selftest)
+
+add_executable(fg-core-lifecycle-selftest tests/lifecycle_selftest.cpp)
+target_include_directories(fg-core-lifecycle-selftest PRIVATE include src)
+target_link_libraries(fg-core-lifecycle-selftest PRIVATE fg_core_runtime Qt6::Test)
+add_test(NAME fg-core-lifecycle-selftest COMMAND fg-core-lifecycle-selftest)
