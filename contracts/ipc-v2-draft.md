@@ -50,6 +50,8 @@ fg-core
 - 首版允许同一专用服务 UID 下运行，但每个方法仍必须校验 capability 和调用来源。
 - 生产部署建议为模块使用独立系统账号，并由目录属组/ACL 逐项开放 socket 连接。
 - 不接受基于 JSON 自报的 `uid`、`role`、`isRoot` 或 `siteIds` 作为身份事实。
+- 内部来源必须由 `SO_PEERCRED` 的 PID 结合 `/proc/<pid>/exe` basename 推导，并与 socket 的显式 allow-list 匹配；JSON `meta.caller`/`meta.callerPid` 只能作为交叉检查，不能作为授权事实。详见 `docs/architecture/FactoryGuard_智守3.0_可信模块身份与秘密边界.md`。
+- 业务 socket 只接受 `fg-core`；`fg-data` 对 supervisor 只开放 `ping`、`version.get`、`doctor.get`、`system.health` 和 `shutdown`。
 - socket 路径不得包含秘密；日志不得打印完整媒体路径、设备 URL 或凭据。
 
 ## 3. 帧格式
