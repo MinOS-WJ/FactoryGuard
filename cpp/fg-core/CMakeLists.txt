@@ -1,0 +1,24 @@
+cmake_minimum_required(VERSION 3.22)
+project(fg-core LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Network HttpServer WebSockets Test)
+
+add_library(fg_core_runtime STATIC
+  src/core_server.cpp
+)
+target_include_directories(fg_core_runtime PUBLIC include PRIVATE src)
+target_link_libraries(fg_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::HttpServer Qt6::WebSockets)
+
+add_executable(fg-core src/main.cpp)
+target_include_directories(fg-core PRIVATE include src)
+target_link_libraries(fg-core PRIVATE fg_core_runtime)
+
+enable_testing()
+add_executable(fg-core-selftest tests/core_selftest.cpp)
+target_include_directories(fg-core-selftest PRIVATE include src)
+target_link_libraries(fg-core-selftest PRIVATE fg_core_runtime Qt6::Test)
+add_test(NAME fg-core-selftest COMMAND fg-core-selftest)
