@@ -11,8 +11,5 @@ indent_size = 4
 [*.{json,yml,yaml,ts,js,vue,css,html}]
 indent_size = 2
 
-[*.{ps1,bat,cmd}]
-end_of_line = crlf
-
 [*.md]
 trim_trailing_whitespace = false

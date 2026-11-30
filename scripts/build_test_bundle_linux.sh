@@ -9,6 +9,10 @@ MEDIAMTX_BIN="${MEDIAMTX_BIN:-$ROOT/.tools/mediamtx/mediamtx-linux-x86_64}"
 FFMPEG_BIN="${FFMPEG_BIN:-$(command -v ffmpeg || true)}"
 MEDIAMTX_CONFIG="${MEDIAMTX_CONFIG:-$(dirname "$MEDIAMTX_BIN")/mediamtx.yml}"
 MEDIAMTX_LICENSE="${MEDIAMTX_LICENSE:-$(dirname "$MEDIAMTX_BIN")/LICENSE}"
+TEST_LLM_BASE_URL="${TEST_LLM_BASE_URL:-}"
+TEST_LLM_MODEL="${TEST_LLM_MODEL:-}"
+TEST_LLM_API_MODE="${TEST_LLM_API_MODE:-codex_responses}"
+TEST_LLM_ALLOWED_HOSTS="${TEST_LLM_ALLOWED_HOSTS:-127.0.0.1,localhost}"
 
 if [[ ! -x "$MEDIAMTX_BIN" ]]; then
   echo "MediaMTX Linux binary not found: $MEDIAMTX_BIN" >&2
@@ -67,7 +71,7 @@ FG_HOST=127.0.0.1
 FG_PORT=9995
 FG_LOG_LEVEL=info
 FG_COOKIE_SECURE=false
-FG_LLM_ALLOWED_HOSTS=100.79.152.48
+FG_LLM_ALLOWED_HOSTS=$TEST_LLM_ALLOWED_HOSTS
 FG_BOOTSTRAP_KEY_HASH=$BOOTSTRAP_KEY_HASH
 FG_DEVICE_SIMULATOR_FALLBACK=1
 FG_OPERATOR_PASSWORD=$OPERATOR_PASSWORD
@@ -81,18 +85,34 @@ printf 'root=create on first launch\noperator=%s\nsimulatorToken=%s\n' "$OPERATO
 printf 'FactoryGuard 128-bit root initialization key\n\nKEY=%s\n\nDistribute this key separately. Delete this file after root initialization.\n' "$BOOTSTRAP_KEY" >"$TARGET/INITIAL-ROOT-KEY.txt"
 chmod 600 "$TARGET/data/test-credentials.txt" "$TARGET/INITIAL-ROOT-KEY.txt" "$TARGET/.env"
 
-cat >"$TARGET/config/test-provider.json" <<'JSON'
-{
-  "name": "FactoryGuard Test Provider",
-  "base_url": "http://100.79.152.48:9931/v1",
-  "api_mode": "codex_responses",
-  "default_model": "Ornith-1.5-9B-Q4_K_M",
-  "models": [
-    {"id": "Ornith-1.5-9B-Q4_K_M", "context_length": 64000},
-    {"id": "Ornith-1.5-35B-Q4_K_M", "context_length": 256000}
-  ]
-}
-JSON
+if [[ -n "$TEST_LLM_BASE_URL" || -n "$TEST_LLM_MODEL" ]]; then
+  if [[ -z "$TEST_LLM_BASE_URL" || -z "$TEST_LLM_MODEL" ]]; then
+    echo "Set both TEST_LLM_BASE_URL and TEST_LLM_MODEL, or neither." >&2
+    exit 2
+  fi
+  "$PYTHON" - "$TARGET/config/test-provider.json" "$TEST_LLM_BASE_URL" "$TEST_LLM_MODEL" "$TEST_LLM_API_MODE" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+target, base_url, model, api_mode = sys.argv[1:]
+Path(target).write_text(
+    json.dumps(
+        {
+            "name": "FactoryGuard Test Provider",
+            "base_url": base_url,
+            "api_mode": api_mode,
+            "default_model": model,
+            "models": [{"id": model}],
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    + "\n",
+    encoding="utf-8",
+)
+PY
+fi
 cp "$ROOT/scripts/test-template/start.sh" "$TARGET/start.sh"
 cp "$ROOT/scripts/test-template/stop.sh" "$TARGET/stop.sh"
 cp "$ROOT/scripts/test-template/README-linux.md" "$TARGET/README.md"

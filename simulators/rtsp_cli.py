@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import time
 import traceback
@@ -56,11 +57,11 @@ class SimulatorWindow:
 
     def _build(self, ttk) -> None:
         style = ttk.Style(self.window)
-        style.configure("Title.TLabel", font=("Segoe UI", 20, "bold"), foreground="#102a43")
-        style.configure("Sub.TLabel", font=("Segoe UI", 10), foreground="#667085")
-        style.configure("Status.TLabel", font=("Segoe UI", 12, "bold"), foreground="#b42318")
-        style.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 10))
-        style.configure("Secondary.TButton", font=("Segoe UI", 10), padding=(18, 10))
+        style.configure("Title.TLabel", font=("DejaVu Sans", 20, "bold"), foreground="#102a43")
+        style.configure("Sub.TLabel", font=("DejaVu Sans", 10), foreground="#667085")
+        style.configure("Status.TLabel", font=("DejaVu Sans", 12, "bold"), foreground="#b42318")
+        style.configure("Primary.TButton", font=("DejaVu Sans", 10, "bold"), padding=(18, 10))
+        style.configure("Secondary.TButton", font=("DejaVu Sans", 10), padding=(18, 10))
 
         frame = ttk.Frame(self.window, padding=24)
         frame.pack(fill="both", expand=True)
@@ -96,7 +97,7 @@ class SimulatorWindow:
         urls = ttk.LabelFrame(frame, text="推流地址", padding=12)
         urls.pack(fill="x", pady=(18, 0))
         for index in range(1, 5):
-            ttk.Label(urls, text=f"rtsp://127.0.0.1:8554/ch{index}", font=("Consolas", 10)).grid(
+            ttk.Label(urls, text=f"rtsp://127.0.0.1:8554/ch{index}", font=("DejaVu Sans Mono", 10)).grid(
                 row=index - 1, column=0, sticky="w", pady=2
             )
 
@@ -160,8 +161,13 @@ class SimulatorWindow:
         logs = self.root / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         try:
-            os.startfile(logs)  # type: ignore[attr-defined]
-        except Exception:
+            subprocess.Popen(
+                ["xdg-open", str(logs)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
             pass
 
     def close(self) -> None:

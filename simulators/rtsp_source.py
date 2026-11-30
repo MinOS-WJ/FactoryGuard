@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -25,8 +26,8 @@ def _configured_path(name: str, default: Path) -> Path:
     return path if path.is_absolute() else ROOT / path
 
 
-FFMPEG = _configured_path("FG_FFMPEG", ROOT / "cpp" / "fg-media" / "ffmpeg" / "bin" / "ffmpeg.exe")
-MEDIAMTX = _configured_path("FG_MEDIAMTX", ROOT / ".tools" / "mediamtx" / "mediamtx.exe")
+FFMPEG = _configured_path("FG_FFMPEG", Path(shutil.which("ffmpeg") or "/usr/bin/ffmpeg"))
+MEDIAMTX = _configured_path("FG_MEDIAMTX", ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64")
 DEFAULT_VIDEO_DIR = _configured_path("FG_VIDEO_DIR", ROOT / "videos-for-test")
 LOG_DIR = ROOT / "logs"
 
