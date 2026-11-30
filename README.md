@@ -178,7 +178,7 @@ FG_SIMULATOR_TOKEN='<模拟器令牌>' \
 Ubuntu 26.04.1 实机完整主链测试结果：
 
 ```text
-1 passed in 50.77s
+1 passed in 53.64s
 ```
 
 详细结果见 `docs/testing/验收报告.md`，已知风险见 `docs/testing/已知问题.md`。
