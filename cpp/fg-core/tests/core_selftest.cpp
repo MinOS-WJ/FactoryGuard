@@ -297,6 +297,7 @@ private slots:
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
     void hlsProxyFlow();
+    void evidenceProxyFlow();
     void cleanupTestCase();
 
 private:
@@ -986,6 +987,138 @@ void CoreSelftest::hlsProxyFlow() {
     QCOMPARE(mediaServer.requests.at(2).value(QStringLiteral("params")).toObject()
                  .value(QStringLiteral("name")).toString(),
              QStringLiteral("seg_00000.ts"));
+}
+
+void CoreSelftest::evidenceProxyFlow() {
+    const QJsonObject user{{"id", QStringLiteral("user-evidence")},
+                           {"username", QStringLiteral("evidence-reviewer")},
+                           {"displayName", QStringLiteral("Evidence Reviewer")},
+                           {"isRoot", false}};
+    const QJsonObject fullContext{
+        {"user", user},
+        {"permissions", QJsonArray{QStringLiteral("evidence.view"), QStringLiteral("evidence.export")}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"authzVersion", 1}
+    };
+    const QJsonObject noExportContext{
+        {"user", user},
+        {"permissions", QJsonArray{QStringLiteral("evidence.view")}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"authzVersion", 1}
+    };
+    const QByteArray mediaBytes("0123456789abcdef");
+    const QJsonObject evidence{{"id", QStringLiteral("ev-1")},
+                               {"incidentId", QStringLiteral("incident-1")},
+                               {"channelId", QStringLiteral("ch-1")},
+                               {"status", QStringLiteral("READY")},
+                               {"sha256", QStringLiteral("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")},
+                               {"fileSize", mediaBytes.size()},
+                               {"evidenceTicket", QStringLiteral("opaque-evidence-ticket")}};
+    const IpcScriptEntry validateFull{QStringLiteral("auth.validate"), fullContext, {}, {}};
+    const IpcScriptEntry lookup{QStringLiteral("evidence.lookup"), evidence, {}, {}};
+    const IpcScriptEntry audit{QStringLiteral("audit.append"), QJsonObject{{"recorded", true}}, {}, {}};
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        validateFull, lookup,
+        {QStringLiteral("auth.validate"), noExportContext, {}, {}},
+        validateFull, lookup,
+        validateFull, lookup, audit,
+        validateFull, lookup, audit,
+        validateFull, lookup,
+        validateFull, lookup, audit,
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    const QString mediaSocket = tempDir_.filePath(QStringLiteral("factoryguard-media.sock"));
+    ScriptedIpcServer mediaServer(mediaSocket, {
+        {QStringLiteral("media.evidence_open"),
+         QJsonObject{{"evidenceId", QStringLiteral("ev-1")},
+                     {"contentType", QStringLiteral("video/mp4")}}, {}, mediaBytes},
+        {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
+        {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
+        {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
+    });
+    mediaServer.start();
+    QVERIFY(mediaServer.waitUntilReady());
+
+    CoreServer evidenceServer;
+    evidenceServer.setStaticRoot(tempDir_.path());
+    evidenceServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(evidenceServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 evidencePort = evidenceServer.port();
+    const QList<QPair<QByteArray, QByteArray>> headers{
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"}
+    };
+    const QString downloadPath = QStringLiteral("/api/incidents/incident-1/evidence/ev-1/download");
+
+    const HttpResult unauthenticated = request("GET", downloadPath, {}, {}, evidencePort);
+    QCOMPARE(unauthenticated.status, 401);
+
+    const HttpResult head = request("HEAD", downloadPath, headers, {}, evidencePort);
+    QCOMPARE(head.status, 200);
+    QVERIFY(head.body.isEmpty());
+    QCOMPARE(head.headers.value(QHttpHeaders::WellKnownHeader::ContentLength).toByteArray(),
+             QByteArray::number(mediaBytes.size()));
+    QCOMPARE(head.headers.value(QHttpHeaders::WellKnownHeader::AcceptRanges).toByteArray(),
+             QByteArray("bytes"));
+    QCOMPARE(head.headers.value(QByteArray("X-Content-SHA256")).toByteArray(),
+             evidence.value(QStringLiteral("sha256")).toString().toLatin1());
+    QVERIFY(head.headers.value(QHttpHeaders::WellKnownHeader::ContentDisposition).toByteArray()
+                .contains("filename=\"ev-1.mp4\""));
+
+    const HttpResult noExport = request("GET", downloadPath, headers, {}, evidencePort);
+    QCOMPARE(noExport.status, 403);
+
+    const HttpResult crossIncident = request(
+        "GET", QStringLiteral("/api/incidents/incident-2/evidence/ev-1/download"),
+        headers, {}, evidencePort);
+    QCOMPARE(crossIncident.status, 404);
+
+    const HttpResult full = request("GET", downloadPath, headers, {}, evidencePort);
+    QCOMPARE(full.status, 200);
+    QCOMPARE(full.body, mediaBytes);
+    QCOMPARE(full.headers.value(QHttpHeaders::WellKnownHeader::ContentLength).toByteArray(),
+             QByteArray::number(mediaBytes.size()));
+
+    const HttpResult range = request("GET", downloadPath, headers + QList<QPair<QByteArray, QByteArray>>{{"Range", "bytes=4-7"}},
+                                     {}, evidencePort);
+    QCOMPARE(range.status, 206);
+    QCOMPARE(range.body, QByteArray("4567"));
+    QCOMPARE(range.headers.value(QHttpHeaders::WellKnownHeader::ContentRange).toByteArray(),
+             QByteArray("bytes 4-7/16"));
+
+    const HttpResult invalidRange = request(
+        "GET", downloadPath,
+        headers + QList<QPair<QByteArray, QByteArray>>{{"Range", "bytes=99-"}},
+        {}, evidencePort);
+    QCOMPARE(invalidRange.status, 416);
+    QCOMPARE(invalidRange.headers.value(QHttpHeaders::WellKnownHeader::ContentRange).toByteArray(),
+             QByteArray("bytes */16"));
+
+    const HttpResult suffixRange = request(
+        "GET", downloadPath,
+        headers + QList<QPair<QByteArray, QByteArray>>{{"Range", "bytes=-4"}},
+        {}, evidencePort);
+    QCOMPARE(suffixRange.status, 206);
+    QCOMPARE(suffixRange.body, QByteArray("cdef"));
+    QCOMPARE(suffixRange.headers.value(QHttpHeaders::WellKnownHeader::ContentRange).toByteArray(),
+             QByteArray("bytes 12-15/16"));
+
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(mediaServer.wait(6000), "scripted media IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QVERIFY2(mediaServer.failure.isEmpty(), qPrintable(mediaServer.failure));
+    QCOMPARE(mediaServer.methods,
+             QStringList({QStringLiteral("media.evidence_open"),
+                          QStringLiteral("media.evidence_open"),
+                          QStringLiteral("media.evidence_open"),
+                          QStringLiteral("media.evidence_open")}));
+    QCOMPARE(mediaServer.requests.at(0).value(QStringLiteral("params")).toObject()
+                 .value(QStringLiteral("ticket")).toString(),
+             QStringLiteral("opaque-evidence-ticket"));
 }
 
 void CoreSelftest::cleanupTestCase() {

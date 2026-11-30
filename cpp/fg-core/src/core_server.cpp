@@ -32,6 +32,13 @@ constexpr qsizetype kMaxLoginFailures = 5;
 constexpr qsizetype kMaxJsonBody = 1024 * 1024;
 constexpr qint64 kHlsSessionLifetimeSeconds = 15 * 60;
 
+struct ByteRange {
+    bool requested = false;
+    bool valid = true;
+    qsizetype start = 0;
+    qsizetype end = 0;
+};
+
 struct HttpFailure {
     QHttpServerResponse::StatusCode status;
     QByteArray code;
@@ -115,6 +122,52 @@ void addSecurityHeaders(QHttpServerResponse& response) {
 bool hasTraversal(const QString& path) {
     return path.contains('\\') || path.contains(QStringLiteral("/../")) || path.startsWith(QStringLiteral("../"))
         || path.endsWith(QStringLiteral("/..")) || path == QStringLiteral("..") || path.contains(QChar::Null);
+}
+
+ByteRange parseByteRange(const QByteArray& value, qsizetype size) {
+    ByteRange result;
+    if (value.isEmpty()) return result;
+    result.requested = true;
+    if (size <= 0 || !value.startsWith("bytes=") || value.contains(',')) {
+        result.valid = false;
+        return result;
+    }
+    const QByteArray spec = value.mid(6).trimmed();
+    const qsizetype separator = spec.indexOf('-');
+    if (separator < 0 || spec.indexOf('-', separator + 1) >= 0) {
+        result.valid = false;
+        return result;
+    }
+    const QByteArray startText = spec.left(separator).trimmed();
+    const QByteArray endText = spec.mid(separator + 1).trimmed();
+    if (startText.isEmpty() && endText.isEmpty()) {
+        result.valid = false;
+        return result;
+    }
+
+    if (startText.isEmpty()) {
+        bool ok = false;
+        const qint64 suffix = endText.toLongLong(&ok);
+        if (!ok || suffix <= 0) {
+            result.valid = false;
+            return result;
+        }
+        result.start = std::max<qsizetype>(0, size - static_cast<qsizetype>(suffix));
+        result.end = size - 1;
+        return result;
+    }
+
+    bool startOk = false;
+    bool endOk = true;
+    const qint64 start = startText.toLongLong(&startOk);
+    const qint64 end = endText.isEmpty() ? size - 1 : endText.toLongLong(&endOk);
+    if (!startOk || !endOk || start < 0 || start >= size || end < start) {
+        result.valid = false;
+        return result;
+    }
+    result.start = static_cast<qsizetype>(start);
+    result.end = std::min<qsizetype>(static_cast<qsizetype>(end), size - 1);
+    return result;
 }
 
 } // namespace
@@ -229,7 +282,16 @@ void CoreServer::registerCommonRoutes() {
                   });
     server_.route(QStringLiteral("/api/incidents/<arg>/evidence/<arg>/download"),
                   QHttpServerRequest::Method::Get,
-                  [this](const QString&, const QString&, const QHttpServerRequest&) { return unavailableMedia(); });
+                  [this](const QString& incidentId, const QString& evidenceId,
+                         const QHttpServerRequest& request) {
+                      return evidenceDownload(request, incidentId, evidenceId);
+                  });
+    server_.route(QStringLiteral("/api/incidents/<arg>/evidence/<arg>/download"),
+                  QHttpServerRequest::Method::Head,
+                  [this](const QString& incidentId, const QString& evidenceId,
+                         const QHttpServerRequest& request) {
+                      return evidenceDownload(request, incidentId, evidenceId);
+                  });
 
     server_.setMissingHandler(this, [this](const QHttpServerRequest& request, QHttpServerResponder& responder) {
         responder.sendResponse(staticResponse(request));
@@ -862,6 +924,98 @@ QHttpServerResponse CoreServer::hlsSegment(const QHttpServerRequest& request,
     }
 }
 
+QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& request,
+                                                  const QString& incidentId,
+                                                  const QString& evidenceId) {
+    try {
+        static const QRegularExpression safeId(QStringLiteral("^[A-Za-z0-9_-]{1,128}$"));
+        if (!safeId.match(incidentId).hasMatch() || !safeId.match(evidenceId).hasMatch()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "evidence not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, QStringLiteral("evidence.view"));
+        requirePermission(context, QStringLiteral("evidence.export"));
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject evidence = callData(
+            QStringLiteral("evidence.lookup"),
+            QJsonObject{{"requesterUserId", requesterId}, {"evidenceId", evidenceId}}).result;
+        if (evidence.value(QStringLiteral("incidentId")).toString() != incidentId) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "evidence not found"};
+        }
+
+        const QByteArray disposition =
+            QByteArray("attachment; filename=\"") + evidenceId.toLatin1() + ".mp4\"";
+        const QByteArray sha256 = evidence.value(QStringLiteral("sha256")).toString().toLatin1();
+        QHttpHeaders headers;
+        headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp4");
+        headers.append(QHttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
+        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        headers.append(QByteArray("Content-Disposition"), disposition);
+        headers.append(QByteArray("X-Content-SHA256"), sha256);
+
+        if (request.method() == QHttpServerRequest::Method::Head) {
+            const qint64 total = evidence.value(QStringLiteral("fileSize")).toInteger();
+            if (total < 0) {
+                throw IpcClientError(QStringLiteral("INTERNAL"),
+                                     QStringLiteral("fg-data returned an invalid evidence size"), false);
+            }
+            headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(total));
+            QHttpServerResponse response(QByteArray("video/mp4"), QByteArray{});
+            response.setHeaders(std::move(headers));
+            return response;
+        }
+
+        const IpcReply opened = callMedia(
+            QStringLiteral("media.evidence_open"),
+            QJsonObject{{"ticket", evidence.value(QStringLiteral("evidenceTicket")).toString()}});
+        const qsizetype total = opened.binary.size();
+        const ByteRange range = parseByteRange(
+            request.headers().value(QHttpHeaders::WellKnownHeader::Range).toByteArray(), total);
+        if (!range.valid) {
+            QHttpServerResponse response = errorResponse(
+                QHttpServerResponse::StatusCode::RequestRangeNotSatisfiable,
+                "BAD_REQUEST", "invalid range");
+            QHttpHeaders invalidHeaders = response.headers();
+            invalidHeaders.replaceOrAppend(QHttpHeaders::WellKnownHeader::ContentRange,
+                                           QByteArray("bytes */") + QByteArray::number(total));
+            invalidHeaders.replaceOrAppend(QHttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
+            response.setHeaders(std::move(invalidHeaders));
+            return response;
+        }
+
+        callData(QStringLiteral("audit.append"),
+                 QJsonObject{{"requesterUserId", requesterId},
+                             {"action", QStringLiteral("EVIDENCE_DOWNLOAD")},
+                             {"resourceType", QStringLiteral("EVIDENCE")},
+                             {"resourceId", evidenceId},
+                             {"result", QStringLiteral("SUCCESS")}});
+
+        if (!range.requested) {
+            headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(total));
+            QHttpServerResponse response(QByteArray("video/mp4"), opened.binary);
+            response.setHeaders(std::move(headers));
+            return response;
+        }
+
+        const QByteArray body = opened.binary.mid(range.start, range.end - range.start + 1);
+        headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(body.size()));
+        headers.append(QHttpHeaders::WellKnownHeader::ContentRange,
+                       QByteArray("bytes ") + QByteArray::number(range.start) + '-'
+                           + QByteArray::number(range.end) + '/' + QByteArray::number(total));
+        QHttpServerResponse response(QByteArray("video/mp4"), body,
+                                     QHttpServerResponse::StatusCode::PartialContent);
+        response.setHeaders(std::move(headers));
+        return response;
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
 QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
                                          const QString& method, const QJsonObject& params,
                                          const QString& permission, bool rootOnly) {
@@ -879,11 +1033,6 @@ QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
     } catch (const IpcClientError& error) {
         return ipcErrorResponse(error);
     }
-}
-
-QHttpServerResponse CoreServer::unavailableMedia() const {
-    return errorResponse(QHttpServerResponse::StatusCode::ServiceUnavailable, "UNAVAILABLE",
-                         "fg-media or fg-data is not connected in M1");
 }
 
 QHttpServerResponse CoreServer::staticResponse(const QHttpServerRequest& request) const {

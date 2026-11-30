@@ -65,7 +65,6 @@ private:
     QHttpServerResponse dataRead(const QHttpServerRequest& request, const QString& method,
                                  const QJsonObject& params = {}, const QString& permission = {},
                                  bool rootOnly = false);
-    QHttpServerResponse unavailableMedia() const;
     QHttpServerResponse staticResponse(const QHttpServerRequest& request) const;
     QHttpServerResponse rangeFixture(const QHttpServerRequest& request) const;
     void streamFixture(QHttpServerResponder& responder);
