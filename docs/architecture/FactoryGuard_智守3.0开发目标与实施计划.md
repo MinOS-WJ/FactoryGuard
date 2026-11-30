@@ -1,10 +1,10 @@
 # FactoryGuard 智守 3.0 开发目标与实施计划
 
-> 文档版本：V4.0
+> 文档版本：V4.1
 > 修订日期：2026-11-30
-> 修订说明：冻结纯 C++ v2 总分拓扑；Python 退回模拟器和测试工具；Agent 改为固定快照报告；明确 v1/v2 事实边界。
+> 修订说明：冻结纯 C++ 总分拓扑；Python 仅保留模拟器和测试工具；Agent 改为固定快照报告；按已实现、部分实现和未完成记录迁移状态。
 > 产品形态：Ubuntu Linux、Vue 前端、纯 C++ 后端进程组
-> 文档状态：M2 骨架阶段；v1 过渡主链可运行
+> 文档状态：C++ 主链迁移阶段；产品入口和全流程仍待收口
 
 ## 1. 项目定位
 
@@ -20,20 +20,20 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 ## 2. 当前事实与目标状态
 
-### 2.1 v1 当前实现
+### 2.1 当前迁移实现
 
 ```text
-Python launcher / FastAPI Gateway / Python Agent
-  └── UDS ── fg-data / fg-device / fg-media / fg-ops
+factoryguard-supervisor
+  └── fg-core / fg-data / fg-device / fg-media / fg-ops / fg-egress
 ```
 
-- 当前可执行主链仍是 Python + 4 个 C++ 模块。
-- Python 当前承载浏览器 HTTP/WebSocket、HLS 代理、LLM、Webhook、SMTP 和编排。
-- v1 过渡 Agent 的新流程已改为固定快照、固定提示词、固定 JSON 报告、validator 和规则降级；旧 tool/context 方法在新流程中返回 `BAD_REQUEST`。
-- HLS AAC 音频仍未验证；短时停止回收已有通过记录，但重复运行和异常退出回收仍需后续证据。
-- v1 只用于迁移期回归，不是最终产品架构。
+- 七个独立 C++ 工程均已建立并可独立构建；`fg-core` 已代理登录、频道、设备、HLS、事件/险情和证据主链。
+- 业务模块当前使用 v1 兼容帧与 `fg-core` 通信；supervisor 和 `fg-egress` 管理面使用 typed v2 帧。统一 v2 不是当前已完成事实。
+- `fg-data` 已提供固定 Agent 报告持久化；`fg-core` 固定快照报告、运维/系统路由、用户写权限和正式七模块生命周期仍在收口。
+- Python Gateway/launcher 只保留为历史回归路径和开发工具，不属于纯 C++ 产品进程树。
+- 当前状态、已验证项和未完成项以 `FactoryGuard_智守3.0_纯C++实现状态.md` 为单一事实来源。
 
-### 2.2 v2 目标
+### 2.2 目标拓扑
 
 ```text
 factoryguard-supervisor
@@ -247,12 +247,12 @@ done
 - 不以单个 pytest 通过代替整体验收。
 - HLS AAC 音频缺失验证必须保留为 P1，直到有可复现的音视频验收证据；停止回收在短时可复现通过前同样按 P1 管理。
 - 两小时稳定性测试、真实摄像头兼容性、Ubuntu 22.04/24.04 回归必须标为未执行。
-- v2 未实现时，所有 v2 文档保持 `TARGET / NOT IMPLEMENTED`。
+- v2 契约按实现进度逐项标记 `IMPLEMENTED / PARTIAL / TARGET`，任何未通过 CTest、doctor 或黑盒验收的条目不得写成完成。
 
 ## 13. 下一步
 
-1. 保持 M0 文档冻结和一致性检查可重复执行。
-2. 保留 M1 Qt HTTP/WS 夹具证据，并补充真实 HLS/MP4 流式、背压和慢客户端门禁。
-3. 将 supervisor、fg-core、fg-egress 的 M2 独立骨架接入统一生命周期和 doctor 验收。
-4. 先跑 v1 短时全流程建立行为基线，再按路由迁移 M3-M5。
-5. 完成 M6 纯 C++ 短时黑盒后才进入 M7 删除 Python 产品运行时。
+1. 完成用户写权限、运维/系统 API 和固定快照 Agent 的 C++ 主链。
+2. 完成正式七模块 manifest、依赖 ready 门禁、启动/停止顺序和 v1 兼容 shutdown。
+3. 启动 supervisor + 六模块，跑四路模拟 RTSP、HLS、事件、险情、MP4、权限、WS、Agent 和回收的短时全流程。
+4. 将实际命令和结果写入验收报告；两小时稳定性、真实摄像头和 Ubuntu 22.04/24.04 回归保持未执行。
+5. 人工审核通过后，才讨论删除历史 Python 回归路径和正式发行。

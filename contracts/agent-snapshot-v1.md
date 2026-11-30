@@ -1,10 +1,10 @@
 # Agent Snapshot and Report Contract v1
 
-- 状态：`PARTIALLY IMPLEMENTED / v1 TRANSITION`
+- 状态：`PARTIAL IMPLEMENTATION / C++ MIGRATION`
 - 契约版本：`agent-snapshot/v1`
 - 冻结日期：2026-11-30
 - 关联：`ipc-v2-draft.md`、`http-api-v2-draft.md`
-- 当前事实：v1 Python 过渡 Agent 正在改为一次性固定快照；C++ `fg-core` 的 SnapshotBuilder、`fg-egress` 报告调用和完整 v2 黑盒验收尚未完成
+- 当前事实：`fg-data` 已提供固定报告持久化 selftest，legacy tool/context 方法被拒绝；C++ `fg-core` 的 SnapshotBuilder、`fg-egress` 报告调用和完整黑盒验收尚未完成
 
 ## 1. 设计结论
 

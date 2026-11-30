@@ -4,18 +4,26 @@
 static serving and the future HLS/evidence byte proxy. It must not open SQLite,
 read media files or connect directly to cameras.
 
-## Current milestone
+## Current migration status
 
-M1 prototype only:
+The process is no longer an M1-only fixture. It already has HTTP/WebSocket
+routes and UDS clients for the main browser flows, but the product cutover is
+still incomplete. The authoritative status table is
+`docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`.
 
 - Qt 6 `QHttpServer` on `127.0.0.1`, default port `9995`.
 - `/health` and `/api/bootstrap/status`.
 - `/ws/events` hello and ping/pong.
 - Secure SPA static fallback.
+- Bootstrap/login/session, channel/device, incident, HLS and evidence proxy
+  routes backed by Unix Domain Socket calls.
 - Internal CTest fixtures for Keep-Alive, byte Range, chunked streaming and
   backpressure responsiveness.
-- Product HLS/evidence routes currently return `503 UNAVAILABLE` until
-  `fg-media` and `fg-data` v2 clients are implemented.
+- HLS and evidence use the existing fg-media/fg-data Unix sockets. The current
+  implementation buffers each proxied object before returning it; strict
+  streaming/backpressure remains a target, not a completed claim.
+- User write routes, aggregated ops/system routes, fixed-snapshot Agent routes
+  and the formal seven-process supervisor lifecycle are still being closed.
 
 ## Build and test
 

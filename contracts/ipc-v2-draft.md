@@ -1,10 +1,10 @@
 # FactoryGuard IPC v2 Draft
 
-- 状态：`TARGET / NOT IMPLEMENTED`
+- 状态：`PARTIAL IMPLEMENTATION / DRAFT`
 - 契约版本：`ipc/v2`
 - 冻结日期：2026-11-30
 - 适用范围：纯 C++ v2 产品运行时
-- 当前事实：v1 仍是仓库中可运行的过渡实现，见 `ipc-v1.md`
+- 当前事实：supervisor 与 `fg-egress` 的管理面使用本文的 typed v2 帧；四个业务模块与 `fg-core` 仍使用 `ipc-v1.md` 的 4 字节长度前缀。本阶段不把混用协议宣称为统一 v2 完成。
 
 本文冻结 v2 的目标接口，不代表这些 socket、方法或二进制流已经实现。实现进度必须由 CTest、doctor 和黑盒验收报告单独证明。
 

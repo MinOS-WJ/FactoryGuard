@@ -34,33 +34,34 @@ factoryguard-supervisor
 
 ## 2. 当前事实与目标状态
 
-### 2.1 当前 v1 过渡实现
+### 2.1 当前迁移实现
 
-当前仓库仍运行以下过渡架构：
+仓库已经具备以下 C++ 运行骨架：
 
 ```text
-Python launcher / FastAPI Gateway / Python Agent
-  └── UDS ── fg-data / fg-device / fg-media / fg-ops
+factoryguard-supervisor
+  └── fg-core / fg-data / fg-device / fg-media / fg-ops / fg-egress
 ```
 
 因此：
 
-- `contracts/ipc-v1.md` 和 `contracts/http-api-v1.md` 描述当前已存在的 v1 契约。
-- v1 Python Agent 的新流程已使用一次性固定快照、固定报告和规则降级；新流程不得调用旧 tool/context 语义。
-- `fg-data` 对旧 `agent.tool_*` / `agent.context.*` 请求返回 `BAD_REQUEST`；四个现有 C++ 模块仍保留其他 v1 兼容方法，供迁移期主链使用。
-- 当前实现不能被描述为纯 C++，也不能把 v2 目标契约当成已运行事实。
+- `fg-core` 已代理 bootstrap/login、频道、设备、HLS、事件、险情、证据和主要查询路由，均有 CTest 夹具。
+- 四个业务模块仍使用 `contracts/ipc-v1.md` 的兼容帧；supervisor 与 `fg-egress` 管理面使用 typed v2 帧。
+- `fg-data` 已持久化固定 Agent 报告，并拒绝旧 `agent.tool_*` / `agent.context.*` 请求。
+- Python v1 Gateway/launcher 仍可作为历史回归和工具路径，但不再是纯 C++ 产品验收依据。
+- 用户写入、运维/系统聚合、固定快照 Agent、正式七模块 manifest、依赖就绪和停止顺序仍须收口。
 
 ### 2.2 当前实施进度
 
 | 阶段 | 状态 | 事实 |
 | --- | --- | --- |
-| M0 文档与契约冻结 | 已完成 | ADR、IPC v2、HTTP v2、Agent Snapshot 契约已建立；契约仍标为 TARGET，直到对应实现和黑盒验收通过。 |
-| M1 HTTP/WS 原型 | 原型已通过 | Qt 6.10.2 HttpServer/WebSockets 已安装；`fg-core-selftest` 已覆盖 health、SPA 路径安全、Keep-Alive、Range/HEAD、分块流和 WebSocket hello/ping/pong。该测试使用内部夹具，不代表真实 HLS/MP4 已通过。 |
-| M2 supervisor / fg-egress | 骨架已实现，集成待完成 | `factoryguard-supervisor` 与 `fg-egress` 已有独立 CMake、进程入口、doctor、UDS 服务端和 CTest；supervisor 的 v2 JSON 进程内建 manifest 与业务模块 v1 兼容迁移尚未完成。 |
-| M3 四模块 v2 IPC | 待完成 | 当前四个模块仍使用 v1 长度前缀协议和 v1 方法。 |
-| M4-M7 业务迁移与收口 | 待完成 | 登录、频道、媒体、险情、证据、权限、Agent 和停止回收尚未迁移到 v2 主链。 |
+| M0 文档与契约冻结 | 已建立 | ADR、IPC v2、HTTP v2、Agent Snapshot 契约已建立；按实现进度逐项标记 `IMPLEMENTED / PARTIAL / TARGET`。 |
+| M1 HTTP/WS 与服务边界 | 部分通过 | `fg-core-selftest` 覆盖 health、SPA 路径安全、Keep-Alive、Range/HEAD、分块流和 WebSocket；产品 HLS/MP4 仍需真实短时流程。 |
+| M2 supervisor / fg-egress | 骨架已实现，集成待完成 | 进程组、PID、日志、重启和服务端 CTest 已有；正式七模块 manifest、依赖就绪和业务 shutdown 兼容待完成。Webhook allow-list 已实现，LLM/SMTP/短信仍待门禁。 |
+| M3 四模块协议 | 迁移兼容已实现 | 四模块使用 v1 帧，`fg-core` 使用同名兼容客户端；统一 v2 是后续独立迁移，不在本阶段冒充完成。 |
+| M4-M7 业务迁移与收口 | 部分完成 | login、频道、媒体、险情、证据和事件已有路由；用户写权限、运维/系统、C++ Agent 和停止回收仍在收口。 |
 
-因此当前仓库的“可运行主链”仍是 v1 Python 过渡实现，`fg-core` 只是 M1 服务端能力原型，supervisor/egress 只有独立骨架。任何文档、doctor 或验收报告都不得把 M2 集成、M3-M7 写成已完成。
+因此当前仓库正处在“C++ 主链可验证、产品入口尚未正式切换”的阶段。任何文档、doctor 或验收报告都必须引用实现状态文档，不得把部分能力写成纯 C++ 全流程已完成。
 
 ### 2.3 v2 完成条件
 

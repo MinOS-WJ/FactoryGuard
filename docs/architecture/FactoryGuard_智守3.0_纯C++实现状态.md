@@ -1,0 +1,192 @@
+# FactoryGuard 智守 3.0 纯 C++ 实现状态
+
+> 文档状态：迁移实施基线（Draft）
+> 快照日期：2026-11-30
+> 代码基线：`feat/cpp-core-runtime`
+> 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
+
+本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
+
+## 1. 目标拓扑
+
+最终产品运行时必须是以下七个独立 C++ 进程：
+
+```text
+factoryguard-supervisor
+├── fg-core      浏览器 HTTP/WS、业务编排、HLS/证据字节代理、固定快照 Agent
+├── fg-data      唯一 SQLite、权限、险情、审计、Outbox、秘密密文
+├── fg-device    设备协议、发现、媒体票据
+├── fg-media     RTSP/RTP、系统 libav、录像、HLS、MP4 所有权
+├── fg-ops       Linux /proc、主机指标、健康快照和阈值
+└── fg-egress    LLM、Webhook、SMTP、短信 allow-list 出站
+```
+
+- supervisor 只管理生命周期，不代理业务请求。
+- `fg-core` 是唯一浏览器入口和业务编排节点。
+- 业务模块只通过受权限保护的 Unix Domain Socket 与 `fg-core` 通信，形成星型拓扑。
+- 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
+- Python 只允许作为模拟器、黑盒测试和开发工具，不属于产品进程树。
+
+## 2. 当前实现状态
+
+| 能力 | 状态 | 当前事实 |
+| --- | --- | --- |
+| 七个独立 CMake 工程 | 已建立 | supervisor、fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 均可独立构建 |
+| supervisor 进程管理骨架 | 部分实现 | 已支持 JSON manifest、独立进程组、启动/停止/重启、PID 文件、日志和 socket 清理；七模块正式 manifest 与完整启动顺序尚待收口 |
+| fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
+| fg-core 用户/权限 API | 部分实现 | 已有查询接口；用户创建、权限写入和场所范围写入尚未接入 HTTP |
+| fg-core 运维 API | 未接入 | fg-ops 已有 `ops.status`/`ops.snapshot.pull` 等 UDS 方法，但 fg-core 尚未暴露 `/api/ops/*` |
+| C++ 固定快照 Agent | 未接入 | 当前 fg-core 仍保留 `agentClient_` 过渡指针；固定快照、规则报告和 HTTP 路由需要迁入 fg-core |
+| fg-egress 外部发送 | 部分实现 | Webhook allow-list 发送已实现并有 selftest；LLM/SMTP/短信仍需最终门禁 |
+| fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
+| fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
+| fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
+| fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；与 fg-core 的聚合健康尚未完成 |
+| 统一 v2 帧协议 | 未完成 | supervisor/fg-egress 管理层使用 8 字节 v2 帧；fg-core 与业务模块当前仍兼容 4 字节长度前缀，必须统一或明确分层后才能宣称 v2 IPC 完成 |
+| Python 退出产品运行时 | 未完成 | Python v1 Gateway/launcher 仍可作为历史回归路径；正式启动脚本尚未完全切换到 supervisor |
+
+状态含义：
+
+- `已建立`：代码、CMake、入口和最小测试存在。
+- `部分实现`：主路径存在，但路由、协议、测试或错误处理不完整。
+- `未接入`：底层模块已有能力，但 `fg-core`/产品入口没有形成可验证路径。
+- `未完成`：不能作为验收事实。
+
+## 3. 当前 fg-core 路由
+
+已存在并可被前端调用的路由：
+
+```text
+GET  /health
+GET  /api/bootstrap/status
+POST /api/bootstrap/root
+POST /api/auth/login
+POST /api/auth/logout
+GET  /api/me
+GET  /api/sites
+GET  /api/channels
+POST /api/channels/{id}/hls-session
+GET  /api/hls/{session}/index.m3u8
+GET  /api/hls/{session}/{segment}
+GET  /api/devices
+POST /api/devices/discover
+POST /api/devices/import
+PUT  /api/devices/{id}
+POST /api/events/ingest
+GET  /api/incidents
+GET  /api/incidents/{id}
+POST /api/incidents/{id}/actions
+GET  /api/incidents/{id}/evidence/{evidenceId}/download
+HEAD /api/incidents/{id}/evidence/{evidenceId}/download
+GET  /api/users
+GET  /api/permissions
+GET  /api/users/{id}/permissions
+GET  /api/audit
+WS   /ws/events
+```
+
+仍缺少的 v2 路由：
+
+```text
+POST /api/users
+PUT  /api/users/{id}/permissions
+PUT  /api/users/{id}/scopes
+GET  /api/ops/status
+GET  /api/ops/metrics
+GET  /api/ops/alerts
+POST /api/ops/alerts/{id}/ack
+POST /api/ops/modules/{name}/restart
+GET  /api/system/integrity
+POST /api/system/backup
+POST /api/agent/reports/run
+GET  /api/agent/reports
+GET  /api/agent/reports/{id}
+GET  /api/agent/findings
+GET  /api/agent/provider
+PUT  /api/agent/provider
+```
+
+`/api/agent/query`、tool schema、tool-call loop、自由文本查询和自动处置路由不得新增。
+
+## 3.1 本阶段实施顺序
+
+纯 C++ 产品化按以下顺序收口。每一步必须有独立代码差异、CTest 或黑盒证据，并在完成后再更新本表。
+
+| 增量 | 目标 | 完成门禁 |
+| --- | --- | --- |
+| 文档基线 | 明确“已实现 / 部分实现 / 目标”和纯 C++ 进程树 | ADR、状态文档、模块 README、契约不互相矛盾 |
+| 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 未知键、未知用户、未知场所和越权请求返回明确错误 |
+| 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | 七模块 health 可观测；告警确认不静默成功 |
+| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 无 LLM 时可生成规则报告；不存在 tool-call/自主查询路径 |
+| 生命周期 | supervisor 正式七模块 manifest、依赖就绪、启动/停止顺序、v1 兼容 shutdown | 停止后 PID、PGID、socket、临时文件全部回收 |
+| 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
+
+### 3.2 Agent 的最小语义
+
+本阶段 Agent 不实现自主循环。一次运行只做以下确定性动作：
+
+1. `fg-core` 在一个时间窗内读取当前用户可见的状态快照。
+2. 将脱敏后的快照事实、固定报告类型和固定提示词拼接成一次请求；不携带历史对话和 tool schema。
+3. 若 `fg-egress` 和 LLM 未配置，直接走规则报告。
+4. LLM 输出必须是固定 JSON；经过字段白名单、事实引用、敏感信息和处置动词校验。
+5. 校验失败进入规则降级，不展示部分 LLM 输出。
+6. 报告由 `fg-data` 持久化，浏览器只通过 `fg-core` 查询；Agent 不拥有设备控制或自动处置能力。
+
+## 4. IPC 与协议边界
+
+当前代码的事实：
+
+- fg-core 的 `IpcClient` 与 fg-data/fg-device/fg-media/fg-ops 的请求处理使用 4 字节小端长度前缀。
+- supervisor 与 fg-egress 的管理面使用 8 字节 v2 帧头。
+- 因此“业务帧协议已经冻结为 v2”是错误表述。
+
+迁移完成前必须选定一种实现：
+
+1. 统一七个进程使用 8 字节 v2 帧头；或
+2. 明确 supervisor 管理面使用 v2，业务面继续使用显式定义的兼容帧，并在契约中分开描述。
+
+在未完成统一前，supervisor 对业务模块的 `shutdown` 请求不得被声称为可靠完成；仍需依赖 SIGTERM 回退并保留测试证据。
+
+本阶段采用第 2 种迁移策略：supervisor 管理面保持 typed v2，业务模块继续使用显式 v1 长度前缀；supervisor 的停止路径必须同时兼容两种帧或安全回退到信号，并以 PID/PGID 回收测试为准确认。以后若要统一，必须单独提交协议迁移，不得把兼容层写成“v2 已完成”。
+
+## 5. 已验证与未验证
+
+已经记录过的 Ubuntu 验证包括：
+
+- 七个 C++ 工程独立 CMake 配置、构建和 CTest。
+- `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流和 WebSocket 夹具。
+- fg-data root 初始化、登录、Agent 持久化等 selftest。
+- fg-egress Webhook allow-list 发送 selftest。
+- `stability_test.py --help`、Linux `/proc` 进程指标测试、Python ruff/mypy/pytest 和 Vue 生产构建。
+
+仍未验证或未完成：
+
+- 七模块正式 manifest 的完整启动、依赖就绪、停止和重复重启。
+- 真实 `fg-core` 主链的 4 路 RTSP、HLS 音视频、事件到 MP4、Range、SHA-256 和 WebSocket 全流程。
+- fg-core 的运维、用户写权限、系统完整性和 C++ Agent 路由。
+- 统一 v2 IPC 帧协议及 supervisor 的正常 shutdown 握手。
+- 两小时稳定性测试。
+- 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
+- Ubuntu 22.04/24.04 独立回归。
+
+## 6. 完成门禁
+
+只有以下条件全部具备，才可把产品运行时标记为“纯 C++ 已完成”：
+
+1. 七模块由正式 supervisor manifest 启动，依赖 ready 后才开放 fg-core 监听。
+2. 浏览器只访问 fg-core，业务模块只接受 fg-core 的星型 UDS 请求。
+3. fg-data 是唯一 SQLite 打开者；fg-media 是唯一媒体/证据文件打开者。
+4. fg-core 不直接连接 SQLite、媒体目录、摄像头或外部应用网络。
+5. Agent 只有固定快照、固定提示词、固定 JSON、validator 和规则降级。
+6. supervisor 使用 UDS shutdown → wait → SIGTERM → wait → SIGKILL → PID 复核 → 文件清理。
+7. 短时全流程、停止回收、C++ CTest、Python 工具检查、Vue 生产构建均有可复现输出。
+8. 两小时稳定性、真实摄像头兼容性和未回归发行版明确列为未验证。
+
+## 7. 产品入口约束
+
+- 正式启动入口只能拉起 `factoryguard-supervisor`；不得再由 Python launcher 拉起 FastAPI、Agent 或四个 C++ 模块。
+- Python 仅保留在 `simulators/`、黑盒测试和开发工具中，可由测试脚本单独启动，但不得成为产品进程的子依赖。
+- 浏览器端口只由 `fg-core` 监听；supervisor、data、device、media、ops、egress 不监听 TCP 业务端口。
+- 模块参数、运行目录、socket 目录、日志目录和 web 静态目录必须由 manifest/环境变量显式传入，不使用 Windows 路径或 PowerShell 变量。
+- 构建统一使用系统 `pkg-config` 发现 libav；SQLite amalgamation 只编译进 `fg-data`。
+
