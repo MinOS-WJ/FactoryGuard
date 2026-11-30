@@ -13,7 +13,7 @@
 
 ## 2. 不可突破的架构边界
 
-v2 目标运行时的权威边界如下。当前仓库仍保留 v1 Python 过渡主链；迁移完成和完整验收前，不得把 v2 目标写成已运行事实。
+产品运行时的权威边界如下。当前后端主体已切换为七个 C++ 进程；Python 仅用于模拟器、黑盒测试和开发验证工具，不属于产品启动链、进程树或网络路径。未完成能力必须按 `PARTIAL / TARGET` 记录，不得写成已验收事实。
 
 1. 产品运行时使用纯 C++：`factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
 2. Python 最终只保留模拟器、黑盒测试和开发验证工具，不进入正式启动脚本、测试包主进程树或产品网络路径。
@@ -38,19 +38,19 @@ v2 目标运行时的权威边界如下。当前仓库仍保留 v1 Python 过渡
 
 ## 3. 目录职责
 
-| 目录 | v2 目标职责 | v1 当前事实 |
+| 目录 | 产品职责 | 当前状态 |
 | --- | --- | --- |
-| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | M2 骨架已建立，集成待完成 |
-| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | M1 能力原型已建立，真实主链待迁移 |
-| `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | 已存在，需迁移 v2 IPC |
-| `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | 已存在，需迁移 v2 IPC |
-| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | 已存在，需迁移 v2 IPC |
-| `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | 已存在，需迁移 v2 IPC |
-| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | M2 骨架已建立，外部发送待实现 |
-| `python/` | v1 过渡 Gateway/Agent；迁移后只保留测试工具 | 当前仍可运行 |
+| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | 核心能力已实现；正式七模块 manifest 与短时全流程回收为 PARTIAL |
+| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 主要 HTTP/WS 路由已实现；Agent/system 路由与权限化 WS 推送为 PARTIAL |
+| `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | v2 IPC 原型已实现；真实厂商矩阵未验证 |
+| `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC 与字节传输原型已实现；HLS 音视频和真实媒体矩阵未验证 |
+| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | v2 IPC 已实现并有 CTest；系统完整性和备份 API 已具备 |
+| `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
+| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list 已实现；LLM/SMTP/短信为 PARTIAL |
+| `python/` | 仅模拟器、黑盒测试和开发验证工具 | 不属于产品运行时 |
 | `web/` | Vue 3 控制台，只访问 `fg-core` | 已存在 |
 | `simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留 |
-| `contracts/` | v1 现状契约 + v2 目标契约 | 已分版本 |
+| `contracts/` | 当前 v2 契约 + 明确标注的历史兼容契约 | 已分版本 |
 | `docs/` | 架构、契约、审核、测试和迁移计划 | 保留 |
 
 ## 4. Git 工作流
@@ -77,16 +77,14 @@ v2 目标运行时的权威边界如下。当前仓库仍保留 v1 Python 过渡
   - 已验证什么；
   - 未完成或阻塞项。
 
-## 6. v2 迁移优先顺序
+## 6. 当前收口顺序
 
-1. M0：冻结 ADR、IPC v2、HTTP v2、Agent 快照和测试边界。
-2. M1：验证 HTTP/WebSocket 服务器、HLS 流式、MP4 Range、背压和慢客户端。
-3. M2：建立 supervisor、fg-core、fg-egress 独立骨架和 doctor。
-4. M3：迁移 fg-data、fg-ops、fg-device、fg-media 到星型 IPC。
-5. M4：迁移登录、频道、HLS、险情、证据、权限、运维和 WebSocket。
-6. M5：删除 Agent tool-call，改为固定快照、固定报告和规则降级。
-7. M6：运行短时全流程黑盒验收和停止回收，不执行两小时稳定性压测。
-8. M7：删除 Python 产品运行时，只保留模拟器和测试工具。
+1. 完成 fg-core 的 system/Provider/固定快照 Agent 路由和失败收口。
+2. 完成 WebSocket 权限与场所过滤、可信 siteId 和 `evidence.ready`。
+3. 完成 supervisor `--shutdown`、正式七模块 manifest、Linux 启动/停止脚本和回收测试。
+4. 清理 Web、模拟器和文档中的 Python 当前运行时语义。
+5. 运行七模块构建/CTest、静态检查、Vue 构建和短时全流程黑盒验收。
+6. 两小时稳定性、真实摄像头兼容和 Ubuntu 22.04/24.04 回归保持未执行。
 
 不得为真实摄像头兼容、复杂日报、多智能体、正式安装包或未验证的“纯 C++ 完成”声明牺牲主链。M1 原型不通过时必须先修改 ADR，不得静默换方案或回退 Python 网络层。
 

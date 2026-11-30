@@ -1,8 +1,8 @@
 # Python Layer
 
-## 当前定位：v1 过渡实现
+## 当前定位：非产品测试工具层
 
-Python 当前承载 v1 FastAPI/Uvicorn、WebSocket、HLS 代理、LLM、Webhook、SMTP 和模块编排。Agent 已使用固定快照、固定提示词、固定 JSON 报告、validator 和规则降级，不再提供 tool-call 或自主查询入口。
+产品后端主体为纯 C++ 七进程。Python 不属于正式启动脚本、产品进程树、浏览器 HTTP/WebSocket 入口或应用网络路径，只保留模拟器、黑盒测试和开发验证工具。旧 Gateway/launcher 文件仅作为历史回归材料，不得被文档描述为当前产品入口。
 
 ```text
 python/
@@ -16,11 +16,11 @@ python/
     agent/runner.py      v1 固定快照 Agent、validator 和规则降级
 ```
 
-v1 边界仍然有效：Python 不导入 SQLite、不读取媒体/证据文件、不调用 FFmpeg CLI、不直接接摄像头协议。但 v1 不符合 v2 纯 C++ 目标，不能作为最终产品运行时。
+工具边界同样有效：Python 测试工具不得打开产品 SQLite、读取产品媒体/证据目录、调用产品 FFmpeg CLI 主路径或直接接摄像头协议；需要造数时应通过 `fg-core` 黑盒 API 或独立模拟器完成。
 
-## v2 目标：测试工具
+## Python 保留范围
 
-迁移完成后，Python 只保留：
+Python 只保留：
 
 - RTSP/ONVIF/GB28181/事件模拟器。
 - HTTP/WebSocket/HLS/证据黑盒测试。
@@ -29,7 +29,7 @@ v1 边界仍然有效：Python 不导入 SQLite、不读取媒体/证据文件�
 
 Python 不得由 `factoryguard-supervisor` 启动，不得出现在 v2 正式进程树、启动脚本或产品网络路径中。
 
-## v1 检查命令
+## Python 工具检查命令
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard/python
@@ -38,4 +38,4 @@ cd /home/fgdev/workspace/FactoryGuard/python
 ../.venv/bin/python -m pytest -q
 ```
 
-依赖版本与许可证见 `THIRD_PARTY_NOTICES.md`。这些 Python 依赖属于 v1 过渡依赖，不是 v2 产品依赖。
+依赖版本与许可证见 `THIRD_PARTY_NOTICES.md`。这些 Python 依赖属于测试和工具依赖，不是产品运行时依赖。

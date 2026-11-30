@@ -2,7 +2,7 @@
 
 > 文档版本：V3.0
 > 修订日期：2026-11-30
-> 修订说明：架构归属升级为纯 C++ v2 总分拓扑；Python 退回模拟器和测试工具；Agent 改为固定快照报告。
+> 修订说明：产品运行时收口为纯 C++ 总分拓扑；Python 仅用于模拟器和测试工具；Agent 使用固定快照报告。
 > 编制日期：2026-11-26
 > 产品基线：FactoryGuard 智守 3.0
 > 参考基线：3.0 开发目标与实施计划、2.0 SSDD/SDD/DBDD/DRD/SRS、2.0 源码与全周期文档
@@ -13,17 +13,17 @@
 
 本文固定 3.0 的业务对象、状态、主流程、数据责任和关键约束，并明确区分：
 
-- v1 当前可运行的 Python Gateway + 4 个 C++ 模块过渡实现。
-- v2 目标的 `factoryguard-supervisor + fg-core + fg-data/fg-device/fg-media/fg-ops/fg-egress` 纯 C++ 运行时。
+- `factoryguard-supervisor + fg-core + fg-data/fg-device/fg-media/fg-ops/fg-egress` 纯 C++ 产品运行时。
+- 只用于模拟、黑盒测试和开发验证的 Python 工具，不属于产品启动链、进程树或网络路径。
 
 本文重点回答：
 
 1. 设备、频道、录像、事件、险情、证据和固定 Agent 报告之间如何流转。
 2. 每个数据域由哪个进程独占写入，事务边界和幂等边界在哪里。
 3. HLS、MP4、权限、WebSocket 和 Agent 如何形成可验收闭环。
-4. 迁移期间如何保留 v1 行为基线，同时不把 v2 目标误写成已实现事实。
+4. 如何区分已实现能力、未执行验收和剩余风险，不把目标能力误写成已实现事实。
 
-业务对象、状态机、险情和证据语义尽量稳定；语言归属和 IPC 方法以 v2 契约为准。
+业务对象、状态机、险情和证据语义保持稳定；语言归属和 IPC 方法以当前产品契约为准。
 
 ## 2. 设计依据与对 2.0 的继承
 
@@ -53,7 +53,7 @@
 ### 2.3 必须保持的设计不变量
 
 - **频道是录像、事件、证据和时间索引的统一粒度**。设备可以承载多个频道，但业务不以“摄像头画面”这一模糊概念建索引。
-- **v2 产品运行时由七个独立进程组成**：`factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops` 和 `fg-egress`。每个业务模块拥有独立进程、独立 UDS、独立 CMake 工程和独立 `doctor`；不存在承载全部业务与 IO 的集中式后端核心。
+- **产品运行时由七个独立进程组成**：`factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops` 和 `fg-egress`。每个业务模块拥有独立进程、独立 UDS、独立 CMake 工程和独立 `doctor`；不存在承载全部业务与 IO 的集中式后端核心。
 - **`fg-core` 是唯一浏览器入口和业务编排节点**，但不承载持久化、媒体文件、设备协议或外部应用网络。supervisor 只管理生命周期，不代理业务请求。
 - **SQLite 由 `fg-data` 独占管理**。`fg-core`、其他业务模块和 Python 测试工具都不打开数据库文件、不持有数据库连接、不执行 SQL。
 - **模块只通过受权限保护的 Linux Unix Domain Socket 通信**。业务模块只连接 `fg-core` 形成星型拓扑，不互相直连，也不共享内存或编译接口库。
@@ -69,7 +69,7 @@
 
 | 业务域 | 2.0 基线 | 3.0 升级目标 | 升级性质 |
 | --- | --- | --- | --- |
-| 产品形态 | PySide6 单机桌面 | Vue Web 控制台 + 纯 C++ 七进程后端（v1 仍为 Python 过渡网关） | 形态升级 |
+| 产品形态 | PySide6 单机桌面 | Vue Web 控制台 + 纯 C++ 七进程后端 | 形态升级 |
 | 用户与权限 | 单用户/本机角色模拟 | 唯一应用 root 逐用户逐条授权、细粒度权限点、场所范围 | 安全升级 |
 | 设备接入 | 桌面进程内适配器 | C++ 模块层 独占协议、媒体和 FFmpeg libav* | 架构升级 |
 | 实时视频 | FFmpeg libav* 预览、最多四路 | 实时预览、频道状态、短期流会话 | 媒体升级 |
@@ -86,8 +86,8 @@
 
 - 2.0 的业务对象和领域语义保留，但存储、权限和运行边界重做。
 - 3.0 不设置角色模板或身份预设，所有非 root 账号权限由唯一应用 root 直接逐条勾选。
-- 2.0 的本地规则问询不属于 v2 产品入口；v2 仅保留固定快照报告失败时的确定性规则降级。
-- 3.0 v2 Agent 是 `fg-core` 中的固定快照报告流水线：一次性构建脱敏快照、拼接固定提示词、经 `fg-egress` 调用 LLM、校验固定 JSON，失败时规则降级。不存在 tool schema、工具调用循环或自主查询。
+- 2.0 的本地规则问询不属于当前产品入口；当前产品仅保留固定快照报告失败时的确定性规则降级。
+- 3.0 Agent 是 `fg-core` 中的固定快照报告流水线：一次性构建脱敏快照、拼接固定提示词、经 `fg-egress` 调用 LLM、校验固定 JSON，失败时规则降级。不存在 tool schema、工具调用循环或自主查询。
 - 3.0 不把“无人操作”误解为“无人负责”：Agent 只输出态势、风险和建议，不提供业务写工具。
 
 本矩阵覆盖 2.0 的拓扑、设备、预览、事件、险情、问询历史、通知、存储和权限主线；3.0 在此基础上新增完整录像、证据、自定义权限、运维监控和 Agent 自动态势能力。
@@ -125,15 +125,15 @@
 
 - 目标现场至少覆盖 4 个模拟频道；两小时稳定性测试是发布前门禁，本轮迁移只执行短时全流程，不得虚报通过。
 - 首版仅支持 Ubuntu 26.04.1 LTS x64，所有进程位于同一台服务器。
-- v2 浏览器只访问 `fg-core` 的 HTTPS/WSS；v1 当前仍访问 Python FastAPI。业务 IPC 不使用网络端口；`fg-device` 和 `fg-media` 可按协议要求访问受控的设备或媒体网络，但不监听浏览器业务 API 端口。
-- v2 的 `fg-core` 分别与 `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress` 建立独立 UDS；业务模块之间不直接通信。
+- 浏览器只访问 `fg-core` 的 HTTPS/WSS。业务 IPC 不使用网络端口；`fg-device` 和 `fg-media` 可按协议要求访问受控的设备或媒体网络，但不监听浏览器业务 API 端口。
+- `fg-core` 分别与 `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress` 建立独立 UDS；业务模块之间不直接通信。
 - SQLite 数据库文件必须放在本地磁盘，不放在 SMB/NFS 共享目录，并且只由 `fg-data` 打开；录像和证据可以放本地盘或 NAS，但只由 `fg-media` 访问。
 - 连续录像与证据片段分开目录、分开配额、分开清理策略。
 - 关键业务时间统一保存为 UTC 时间戳，展示时使用现场时区。
 
-### 3.4 v2 模块与构建基线
+### 3.4 模块与构建基线
 
-v2 产品进程：
+产品进程：
 
 ```text
 factoryguard-supervisor
@@ -163,13 +163,13 @@ factoryguard-supervisor
 - 只有 `fg-data` 可以编译和打开 SQLite amalgamation。
 - `fg-media` 通过 pkg-config 直接链接 Ubuntu 系统 shared libav。
 - 当前环境使用 Ubuntu 原生 GCC/G++ 15.2、CMake 4.2.3、Ninja 1.13.2、Qt 6.10.2、OpenSSL 3.5.5 和 libav 8.0.1。
-- Qt HttpServer 和 Qt WebSockets 6.10.2 已由 Ubuntu 系统包安装，并由 `fg-core-selftest` 完成 M1 原型验收；该结果只证明 HTTP/WS/流式夹具能力，不代表真实 HLS/MP4 主链已迁移。
+- Qt HttpServer 和 Qt WebSockets 6.10.2 由 Ubuntu 系统包提供，并由 `fg-core-selftest` 覆盖 HTTP/WS、Range 和流式夹具；夹具通过不代表真实 HLS/MP4 全流程已验收。
 
-当前仓库仍保留 v1 Python 启动链。迁移完成前，不能删除 v1 主链，也不能把 v2 模块骨架当作可运行产品。
+产品启动链只包含 supervisor 和六个 C++ 模块。Python 模拟器、黑盒测试和开发工具不得由 supervisor 启动。
 
 ### 3.5 网络责任分工
 
-| 网络/IO 类型 | v2 负责方 | 边界 |
+| 网络/IO 类型 | 产品负责方 | 边界 |
 | --- | --- | --- |
 | 浏览器 HTTP/WebSocket、HLS/证据代理 | `fg-core` | 唯一浏览器入口；只代理字节，不读文件 |
 | LLM、Webhook、SMTP、短信 | `fg-egress` | 受 allow-list 限制的应用层出站 |
@@ -407,7 +407,7 @@ flowchart TB
 
 ### 5.1 数据域与存储责任
 
-| 数据域 | 主要内容 | v2 业务编排 | 持久化 / IO |
+| 数据域 | 主要内容 | 业务编排 | 持久化 / IO |
 | --- | --- | --- | --- |
 | 身份与权限 | root、用户、权限点、会话、场所范围 | `fg-core` | `fg-data` / `factoryguard.db` |
 | 拓扑与设备 | 场所、区域、设备、频道、码流、录像策略 | `fg-core` / `fg-device` | `fg-data` |
@@ -553,30 +553,30 @@ sequenceDiagram
     DATA->>DB: 批量写样本、聚合与告警状态
   end
 
-  B->>PY: GET /api/ops/status
-  PY->>DATA: authz.check(user_id, authz_version)
-  DATA-->>PY: 权限与场所范围
+  B->>CORE: GET /api/ops/status
+  CORE->>DATA: authz.check(user_id, authz_version)
+  DATA-->>CORE: 权限与场所范围
   alt 有 ops.server.view
-    PY->>OPS: ops.status(授权范围快照)
-    OPS-->>PY: 当前状态与告警摘要
-    PY-->>B: 按权限裁剪后的服务器状态
+    CORE->>OPS: ops.status(授权范围快照)
+    OPS-->>CORE: 当前状态与告警摘要
+    CORE-->>B: 按权限裁剪后的服务器状态
   else 无权限
-    PY->>DATA: audit.append(权限拒绝)
-    PY-->>B: 403
+    CORE->>DATA: audit.append(权限拒绝)
+    CORE-->>B: 403
   end
 
-  B->>PY: GET /api/ops/metrics?range=1h
-  PY->>DATA: authz.check + ops.metrics.query
+  B->>CORE: GET /api/ops/metrics?range=1h
+  CORE->>DATA: authz.check + ops.metrics.query
   DATA->>DB: 查询聚合指标
   DB-->>DATA: 时间序列
-  DATA-->>PY: 按权限裁剪后的数据
-  PY-->>B: 趋势图数据
+  DATA-->>CORE: 按权限裁剪后的数据
+  CORE-->>B: 趋势图数据
 
-  B->>PY: POST /api/ops/alerts/{id}/ack
-  PY->>DATA: authz.check + ops.alert.ack
+  B->>CORE: POST /api/ops/alerts/{id}/ack
+  CORE->>DATA: authz.check + ops.alert.ack
   DATA->>DB: 更新告警并写审计
-  DATA-->>PY: 确认结果
-  PY-->>B: 刷新告警状态
+  DATA-->>CORE: 确认结果
+  CORE-->>B: 刷新告警状态
 ```
 
 权限裁剪建议：
@@ -1149,7 +1149,7 @@ SnapshotBuilder
 - 设备/录像异常：按固定规则触发。
 - 人工运行：`POST /api/agent/reports/run`，只接受 `reportType` 和 `siteId`。
 
-v2 不提供 `/api/agent/query`。Agent 不读取用户历史对话。
+产品不提供 `/api/agent/query`。Agent 不读取用户历史对话。
 
 ### 9.3 AgentSnapshot
 
@@ -1206,7 +1206,7 @@ ReportValidator 检查 JSON Schema、字段白名单、枚举、长度、数量�
 
 ### 9.7 持久化
 
-当前 `fg-data` 与 v2 契约统一使用下列 `agent.*` 方法；legacy
+当前 `fg-data` 与产品契约统一使用下列 `agent.*` 方法；历史
 `agent.tool_*` / `agent.context.*` 已拒绝，见 `contracts/ipc-v1.md` 的历史说明。
 
 允许：
@@ -1351,7 +1351,7 @@ C++ 启动和定时任务应检查：
 - 使用 SQLite 3.54.1 amalgamation 直接编译进 `fg-data`，不依赖系统安装的外部数据库服务。
 - 数据库文件默认位于 `data/factoryguard.db`。
 - 启动时开启 `journal_mode=WAL`、`foreign_keys=ON`、`busy_timeout`。
-- 只允许 `fg-data` 打开数据库；Python 不知道数据库文件句柄和 SQL。
+- 只允许 `fg-data` 打开数据库；`fg-core`、其他 C++ 模块和 Python 测试工具都不知道数据库文件句柄或 SQL。
 - 数据库文件必须位于本地磁盘，禁止放在 SMB/NFS 共享目录。
 - `fg-data` 使用单实例文件锁，防止两个数据库实例同时写库。
 - 迁移前自动创建在线备份，迁移失败回滚并使用旧文件启动。
@@ -1769,7 +1769,7 @@ SQLite 使用逻辑类型映射：
 
 ### 12.1 外部 HTTP/WebSocket
 
-v2 外部 API 只由 `fg-core` 提供。详细路由见 `contracts/http-api-v2-draft.md`，核心分组：
+产品外部 API 只由 `fg-core` 提供。详细路由见 `contracts/http-api-v2-draft.md`，核心分组：
 
 - 身份与系统：bootstrap、登录、`/api/me`、integrity、backup。
 - 设备与预览：channels、devices、HLS session/playlist/segment。
@@ -1793,7 +1793,7 @@ v2 外部 API 只由 `fg-core` 提供。详细路由见 `contracts/http-api-v2-d
 - `ops.*`：健康输入、状态、快照和规则。
 - `egress.*`：LLM、Webhook、SMTP、短信和 allow-list。
 
-v2 禁止 `agent.tool_schema`、`agent.tool_query`、`agent.context.install/revoke`。
+禁止 `agent.tool_schema`、`agent.tool_query`、`agent.context.install/revoke`。
 
 ### 12.3 IPC 安全
 
@@ -1810,7 +1810,7 @@ v2 禁止 `agent.tool_schema`、`agent.tool_query`、`agent.context.install/revo
 ### 13.1 身份认证
 
 - 密码哈希和凭据校验由唯一数据库模块 `fg-data` 完成，使用 Argon2id；如运行环境受限则使用 bcrypt。
-- v2 由 `fg-core` 负责 HttpOnly、Secure、SameSite Cookie 和 CSRF 防护；v1 当前由 Python FastAPI 承担，仅作迁移期事实。
+- 由 `fg-core` 负责 HttpOnly、Secure、SameSite Cookie 和 CSRF 防护。
 - 会话记录保存在 SQLite，`fg-core` 通过 `auth.validate` IPC 校验；可短时缓存但不作为最终事实。
 - 登录失败限流，连续失败写安全事件。
 - 浏览器 WebSocket 只接受已认证会话，校验 Origin、CSRF/会话绑定和权限订阅；连接后权限撤销必须使相关订阅失效。
@@ -2078,32 +2078,29 @@ v2 禁止 `agent.tool_schema`、`agent.tool_query`、`agent.context.install/revo
 - 权限缓存命中率、`authz_version` 变更和 403 拒绝次数。
 - Agent 快照构建成功率、平均耗时、LLM 失败率、规则降级率、报告发布数和引用完整率。
 
-所有日志必须带 `trace_id`、`request_id`、`ipc_request_id` 和业务对象 ID。v2 产品进程统一输出 JSON 行；v1 过渡期 Python 测试日志也必须携带同一追踪 ID。
+所有日志必须带 `trace_id`、`request_id`、`ipc_request_id` 和业务对象 ID。产品进程统一输出 JSON 行；Python 测试工具日志也应携带同一追踪 ID。
 
 ### 14.4 验收场景
 
-v1 短时基线：
+当前纯 C++ 短时全流程：
 
-1. 启动 Python 服务和四个 C++ 模块。
+1. supervisor 启动六个 C++ 模块，不启动 Python。
 2. root 初始化、登录、`/api/me`。
 3. 4 路模拟 RTSP、频道和设备列表。
 4. HLS playlist 和分片。
 5. 模拟事件生成险情。
-6. MP4 证据生成、下载和 SHA-256。
+6. MP4 证据生成、`HEAD`、Range、206、416、下载和 SHA-256。
 7. 权限、场所范围和越权拒绝。
-8. 运维状态、WebSocket 或等价通知。
-9. Agent 规则报告和可选 LLM。
-10. 停止后 PID、进程组、socket 和端口回收。
+8. 运维状态、WebSocket 鉴权、心跳和权限化通知。
+9. Agent 固定快照、规则报告、持久化、查询和越权 citation 拒绝。
+10. 停止后 PID、进程组、UDS、TCP 和模拟器进程回收。
 
-v2 必须额外通过：
+短时全流程不执行的发布前门禁：
 
-- HLS 视频和 AAC 音频。
-- MP4 `HEAD`、Range、206、416。
-- fg-core 慢客户端、取消和背压。
-- WebSocket 鉴权、心跳、撤销和慢客户端。
-- Agent 固定快照、越权 citation 拒绝和规则降级。
-- supervisor `shutdown → SIGTERM → SIGKILL → PID 复核`。
-- 证明正式产品进程树不包含 Python。
+- 两小时稳定性压测。
+- 真实摄像头兼容矩阵。
+- HLS AAC 音频完整播放矩阵。
+- fg-core 长时间慢客户端和网络抖动验证。
 
 本阶段不执行两小时稳定性测试、真实摄像头兼容矩阵和正式安装包验收。
 
@@ -2143,7 +2140,7 @@ M1 不通过时先修改 ADR；M6 不通过时不得宣称纯 C++ 完成。
 
 ## 17. 结论
 
-v2 采用“总分结构”的纯 C++ 后端：
+产品采用“总分结构”的纯 C++ 后端：
 
 ```text
 factoryguard-supervisor
@@ -2160,9 +2157,9 @@ factoryguard-supervisor
 - 数据、设备、媒体、运维和外部网络各自独立进程，只与 fg-core 星型通信。
 - 只有 fg-data 打开 SQLite，只有 fg-media 读取媒体，只有 fg-device 接设备协议，只有 fg-egress 发起外部网络。
 - Agent 是固定快照驱动的报告生成器，不存在自主查询或自动处置。
-- Python 最终只作为模拟器、黑盒测试和开发工具。
+- Python 只作为模拟器、黑盒测试和开发工具，不属于产品运行时。
 
-当前仓库仍处于 v1 到 v2 的迁移期。M0 文档冻结不代表 v2 已实现；M1 原型和 M6 全流程验收完成前，不得宣称纯 C++ 产品运行时可用。
+代码主体已切换为纯 C++，但验收状态必须以实现状态文档和短时全流程报告为准。未执行的测试、真实摄像头兼容性和长期稳定性不得宣称通过。
 
 ## 附录 A. 图件索引
 

@@ -3,7 +3,7 @@
 > 文档版本：V2.0
 > 修订日期：2026-11-30
 > 平台基线：Ubuntu 26.04.1 x64，原生 GCC/G++、Qt 6 和系统 libav
-> 当前事实：v1 Python 主链仍可运行；v2 仅完成 M1 `fg-core` 原型
+> 当前事实：七进程 C++ 主体已建立；fg-core 业务路由、权限化 WS 和正式生命周期为 PARTIAL
 
 ## 1. 结果定义
 
@@ -51,7 +51,7 @@ factoryguard-supervisor
 | OpenSSL | 协议校验和必要加密 | 在 core/egress 保存长期密钥 |
 | SQLite | 无 | `fg-core`/supervisor/`fg-egress` 链接或打开 |
 | libav | 无 | `fg-core` 读取媒体文件或调用 FFmpeg CLI |
-| Python | 仅模拟器、黑盒测试、开发工具 | 产品启动脚本和产品进程树 |
+| Python | 仅模拟器、黑盒测试、开发工具 | 产品启动脚本、产品进程树和产品网络路径 |
 
 ## 4. 标准构建
 
@@ -63,7 +63,7 @@ for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-eg
 done
 ```
 
-当前沙箱禁止回环监听时，只对 `fg-core` 和需要网络回环的 CTest 申请提权。
+沙箱禁止回环监听时，只对 `fg-core`、supervisor 和需要回环的 CTest 在审批后执行。
 
 ## 5. Agent 边界
 

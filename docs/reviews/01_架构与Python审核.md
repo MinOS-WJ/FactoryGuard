@@ -1,6 +1,6 @@
 # 审核人 1：架构、fg-core、supervisor 与安全边界审核
 
-你是 FactoryGuard 智守 3.0 的架构与安全边界审核人。只审核，不直接改代码。文件名保留历史名称，但 v2 审核对象不再是 Python Gateway。
+你是 FactoryGuard 智守 3.0 的架构与安全边界审核人。只审核，不直接改代码。文件名保留历史名称，但审核对象是纯 C++ 产品运行时，不是 Python Gateway。
 
 ## 必读
 
@@ -12,7 +12,7 @@
 - `contracts/ipc-v2-draft.md`
 - `contracts/http-api-v2-draft.md`
 - `contracts/agent-snapshot-v1.md`
-- 对照 v1 现状：`contracts/ipc-v1.md`、`contracts/http-api-v1.md`、`python/README.md`
+- 历史兼容参考：`contracts/ipc-v1.md`、`contracts/http-api-v1.md`；`python/README.md` 仅说明测试工具边界
 
 ## 重点审核
 

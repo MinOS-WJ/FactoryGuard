@@ -2,23 +2,28 @@
 
 > 文档版本：V2.0
 > 修订日期：2026-11-30
-> 状态：v2 目标设计；v1 过渡实现仍在运行
+> 状态：纯 C++ 当前部署基线；未完成能力按 PARTIAL/TARGET 标记
 > 关联：`ADR-001-pure-cpp-backend.md`、`contracts/ipc-v2-draft.md`
 
 目标平台为 Ubuntu 26.04.1 LTS x64。Ubuntu 22.04/24.04 只是后续兼容目标，尚未独立回归。
 
 ## 1. 运行模型
 
-### 1.1 当前 v1
+### 1.1 产品运行时
 
 ```text
-Python launcher / FastAPI Gateway / Python Agent
-  └── UDS ── fg-data / fg-ops / fg-device / fg-media
+factoryguard-supervisor
+  ├── fg-data
+  ├── fg-ops
+  ├── fg-device
+  ├── fg-media
+  ├── fg-egress
+  └── fg-core  ← 唯一浏览器入口
 ```
 
-v1 用于当前全流程回归，但 Python 承载浏览器 HTTP/WebSocket、HLS 代理、LLM、Webhook、SMTP 和短信，不符合最终产品边界。
+Python 不是产品运行时，只用于模拟器、黑盒测试和开发验证。
 
-### 1.2 v2 目标
+### 1.2 职责拓扑
 
 ```text
 factoryguard-supervisor
@@ -140,14 +145,14 @@ factoryguard-egress.sock
 | CMake | 4.2.3 | Ubuntu 系统包 |
 | Ninja | 1.13.2 | Ubuntu 系统包 |
 | pkg-config | 2.5.1 | Ubuntu 系统包 |
-| Qt | 6.10.2 Core/Network | `find_package(Qt6 REQUIRED COMPONENTS Core Network)` |
+| Qt | 6.10.2 Core/Network/HttpServer/WebSockets | `find_package(Qt6 REQUIRED COMPONENTS Core Network HttpServer WebSockets Test)`（按模块裁剪） |
 | OpenSSL | 3.5.5 | `find_package(OpenSSL REQUIRED)` |
 | FFmpeg/libav | 8.0.1；libavformat 62.3.100 等 | `pkg-config` imported target |
 | SQLite | 3.54.1 amalgamation | 仓库内源码，只由 `fg-data` 编译 |
 
 编译器说明：Windows 开发时代留下的 MinGW/MSVC、DLL、import library 和 Windows 路径全部不属于当前产品构建。所有 C++ 检查、构建和测试直接在当前 Ubuntu 工作区执行。
 
-v2 HTTP/WebSocket 使用 Ubuntu 系统包 Qt HttpServer + Qt WebSockets。当前验证环境为 Qt 6.10.2，M1 `fg-core-selftest` 已通过；真实 HLS/MP4 接入仍属于后续验收：
+`fg-core` 的 HTTP/WebSocket 使用 Ubuntu 系统包 Qt HttpServer + Qt WebSockets。当前验证环境为 Qt 6.10.2，`fg-core-selftest` 覆盖协议夹具；真实 HLS/MP4 接入以短时全流程结果为准：
 
 - `qt6-httpserver-dev` 当前 `6.10.2-4build1`。
 - `qt6-websockets-dev` 当前 `6.10.2-1`。
@@ -158,7 +163,7 @@ v2 HTTP/WebSocket 使用 Ubuntu 系统包 Qt HttpServer + Qt WebSockets。当前
 sudo apt install -y qt6-httpserver-dev qt6-websockets-dev
 ```
 
-M1 原型门禁：
+fg-core 协议门禁：
 
 - Qt CMake 包可发现。
 - HTTP keep-alive 和 SPA fallback。
@@ -168,7 +173,7 @@ M1 原型门禁：
 - 取消请求和慢客户端不阻塞事件循环。
 - 记录实际版本、来源、许可证和通知要求。
 
-原型失败时先修改 ADR，不得静默改为 Python 或未记录的自研 HTTP 栈。
+协议门禁失败时先修改 ADR，不得静默改为 Python 或未记录的自研 HTTP 栈。
 
 ## 7. 统一构建命令
 
@@ -203,8 +208,8 @@ ldd cpp/fg-media/build/fg-media | rg 'libav(format|codec|util)|libsw(scale|resam
 
 ```text
 testbuild-linux/
-  factoryguard
-  bin/{fg-data,fg-ops,fg-device,fg-media}   # 当前 v1 测试包
+  bin/{factoryguard-supervisor,fg-core,fg-data,fg-ops,fg-device,fg-media,fg-egress}
+  manifest/cpp-stack.json
   tools/mediamtx
   tools/mediamtx.yml
   web/dist/
@@ -216,17 +221,18 @@ testbuild-linux/
   INITIAL-ROOT-KEY.txt
 ```
 
-v2 完成后 `bin/` 应包含 `factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-ops`、`fg-device`、`fg-media` 和 `fg-egress`，且不包含 Python 产品运行时。`testbuild-linux/`、数据库、日志、媒体、账号文件和构建产物不得提交。
+`bin/` 只能包含 `factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-ops`、`fg-device`、`fg-media` 和 `fg-egress`，不得包含 Python 产品运行时。`testbuild-linux/`、数据库、日志、媒体、账号文件和构建产物不得提交。
 
 ## 9. 验收检查
 
-1. 七个 C++ 工程均独立配置、构建通过，7 个 CTest 通过；M1/M2 夹具通过不等于 v2 主链完成。
-2. Python ruff/mypy/pytest 只作为 v1 和测试工具检查。
+1. 七个 C++ 工程均独立配置、构建通过，CTest 通过；夹具通过不等于产品主链完成。
+2. Python ruff/mypy/pytest 只检查模拟器、黑盒测试和开发工具。
 3. Vue 生产构建通过。
-4. v1 短时全流程：登录、4 路模拟 RTSP、HLS、事件、险情、MP4、权限、WebSocket、Agent、停止回收。
-5. v2 完成前，报告必须标注“目标未实现”。
-6. v2 必须额外验证 HLS 音频、MP4 Range、慢客户端、WS 撤销和 supervisor 停止回收。
+4. 纯 C++ 短时全流程：登录、4 路模拟 RTSP、HLS、事件、险情、MP4、权限、WebSocket、Agent、停止回收。
+5. 未覆盖项在报告中标注 `PARTIAL / TARGET / NOT RUN`。
+6. 额外验证 HLS 音频、MP4 Range、慢客户端、WS 权限过滤和 supervisor 停止回收。
 7. 本轮不执行两小时稳定性压测、真实摄像头兼容矩阵、正式安装包和 systemd 服务化。
+8. 测试账号和初始化密钥只在运行时生成；不得写入文档、日志或提交。
 
 兼容性边界：
 

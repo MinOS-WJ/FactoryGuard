@@ -4,12 +4,12 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 ## 当前状态
 
-仓库正处于 **v1 过渡实现到 v2 纯 C++ 后端** 的迁移期：
+产品后端主体为 **纯 C++ 七进程总分结构**：
 
-- v1 当前可运行：Python FastAPI Gateway/Agent + `fg-data`、`fg-ops`、`fg-device`、`fg-media` 四个独立 C++ 进程。
-- v2 已冻结目标：`factoryguard-supervisor` + `fg-core` + `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
-- v2 尚未完成，不能宣称“纯 C++ 产品运行时已可运行”。
-- Agent 的新流程已改为“固定状态快照 + 固定提示词 + 固定 JSON 报告 + 规则降级”；旧 `agent.tool_*` / `agent.context.*` 方法在新流程中禁用。
+- 运行时目标：`factoryguard-supervisor` + `fg-core` + `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
+- Python 只用于模拟器、黑盒测试和开发验证，不进入正式启动脚本、产品进程树或产品网络路径。
+- 核心路由、七模块 IPC、SQLite、媒体字节代理、权限和固定快照 Agent 正在按状态文档逐项收口；未通过短时全流程的能力仍标为 `PARTIAL`。
+- Agent 是“固定状态快照 + 固定提示词 + 固定 JSON 报告 + validator + 规则降级”；不存在 tool-call、自由查询、历史会话或自动处置。
 
 目标拓扑：
 
@@ -23,7 +23,7 @@ factoryguard-supervisor
 └── fg-egress    LLM、Webhook、SMTP、短信、URL allow-list
 ```
 
-详细决策见 `docs/architecture/ADR-001-pure-cpp-backend.md`，v2 契约见 `contracts/ipc-v2-draft.md`、`contracts/http-api-v2-draft.md` 和 `contracts/agent-snapshot-v1.md`。
+详细决策见 `docs/architecture/ADR-001-pure-cpp-backend.md`，当前状态见 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`，契约为 `contracts/ipc-v2-draft.md`、`contracts/http-api-v2-draft.md` 和 `contracts/agent-snapshot-v1.md`。
 
 ## 架构边界
 
@@ -40,15 +40,15 @@ factoryguard-supervisor
 ## 目录
 
 ```text
-contracts/              v1 当前契约与 v2 目标契约
-cpp/factoryguard-supervisor/  v2 生命周期管理（M2 骨架，集成待完成）
-cpp/fg-core/            v2 浏览器入口和业务编排（M1 原型，主链待迁移）
+contracts/              当前 v2 契约与历史兼容契约
+cpp/factoryguard-supervisor/  C++ 生命周期管理
+cpp/fg-core/            唯一浏览器 HTTP/WS 入口和业务编排
 cpp/fg-data/            唯一 SQLite 模块
 cpp/fg-device/          设备协议、发现与媒体票据
 cpp/fg-media/           libav、HLS、录像与 MP4 证据
 cpp/fg-ops/             主机指标与模块健康
-cpp/fg-egress/          v2 外部网络出口（M2 骨架，发送实现待完成）
-python/                 v1 Gateway/Agent；迁移后只保留测试工具
+cpp/fg-egress/          LLM/Webhook/SMTP/短信 allow-list 出口
+python/                 模拟器、黑盒测试和开发验证工具
 web/                    Vue 3 + TypeScript + Vite 控制台
 simulators/             外部 RTSP、事件与稳定性测试工具
 docs/                   架构、审核、测试和迁移文档
@@ -60,14 +60,14 @@ docs/                   架构、审核、测试和迁移文档
 
 - GCC/G++ 15.2.0，来自 Ubuntu `build-essential`，不交叉编译。
 - CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1。
-- Qt 6.10.2 Core/Network，通过 `find_package(Qt6)`。
+- Qt 6.10.2 Core/Network/HttpServer/WebSockets，通过 `find_package(Qt6)`。
 - OpenSSL 3.5.5，通过 `find_package(OpenSSL)`。
 - 系统 libav/FFmpeg 8.0.1，通过 `pkg-config` 链接。
 - SQLite 3.54.1 amalgamation 位于仓库内，只由 `fg-data` 编译和打开。
-- Python 3.14.4 仅用于 v1 运行、模拟器和测试。
+- Python 3.14.4 仅用于模拟器、黑盒测试和开发验证。
 - Node/npm 仅作为 Linux 构建工具。
 
-Qt HttpServer `6.10.2-4build1` 和 Qt WebSockets `6.10.2-1` 已作为 Ubuntu 系统包安装。`fg-core-selftest` 已通过 M1 HTTP/WS、Range/HEAD 和分块流夹具；真实 HLS/MP4 主链迁移仍需后续黑盒验收。不得把 M1 夹具结果写成完整主链通过，也不得静默回退到 Python 网络层。
+Qt HttpServer `6.10.2-4build1` 和 Qt WebSockets `6.10.2-1` 已作为 Ubuntu 系统包安装。`fg-core-selftest` 覆盖 HTTP/WS、Range/HEAD 和分块流夹具；真实 HLS/MP4、权限化 WS 推送和短时全流程仍以最新验收报告为准。不得把夹具结果写成完整主链通过，也不得回退到 Python 网络层。
 
 安装基础依赖：
 
@@ -81,13 +81,7 @@ sudo apt install -y \
   nodejs npm curl git ffmpeg xvfb patchelf binutils
 ```
 
-M1 原型还需要：
-
-```bash
-sudo apt install -y qt6-httpserver-dev qt6-websockets-dev
-```
-
-安装后必须用 `dpkg-query`、`CMake` 和最小 HTTP/WS 测试记录实际可用性，不能只依据包名。
+Qt HttpServer/WebSockets 已包含在上面的依赖安装中。安装后必须用 `dpkg-query`、`CMake` 和 HTTP/WS 测试记录实际可用性，不能只依据包名。
 
 ## 构建当前 C++ 模块
 
@@ -109,7 +103,7 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
 
 FFmpeg CLI 只用于模拟器、测试素材生成和人工排障，不是产品媒体主路径。
 
-## Python 与前端（v1 验证）
+## Python 工具与前端
 
 ```bash
 python3 -m venv .venv
@@ -124,24 +118,11 @@ cd /home/fgdev/workspace/FactoryGuard/python
 ../.venv/bin/python -m pytest -q
 ```
 
-## Linux 测试包与全流程
+## 纯 C++ 运行与短时全流程
 
-```bash
-export MEDIAMTX_BIN=/path/to/mediamtx
-export FFMPEG_BIN=/usr/bin/ffmpeg
-export PYTHON=/home/fgdev/workspace/FactoryGuard/.venv/bin/python
-bash scripts/build_test_bundle_linux.sh
-cd testbuild-linux
-./start.sh
-```
+正式入口只允许启动 `factoryguard-supervisor`；由正式七模块 manifest 拉起 `fg-data → fg-ops → fg-device → fg-media → fg-egress → fg-core`，停止顺序相反。启动/停止脚本与短时流程以仓库 `scripts/start_cpp_stack.sh`、`scripts/stop_cpp_stack.sh` 和验收报告为准。
 
-停止：
-
-```bash
-./stop.sh
-```
-
-当前 `start.sh` 启动 v1 Python 服务、四个 v1 C++ 业务模块、Agent 和模拟 RTSP 源；这是迁移期测试包，不是 v2 纯 C++ 进程树。v2 完成后才由 supervisor 启动七个 C++ 进程并移除 Python 产品运行时。测试账号与 root 初始化密钥只在运行时生成到 `testbuild-linux/`，不得提交或打印秘密。完整 live 测试使用 `python/tests/test_live_api.py`，本轮只跑短时全流程，不执行两小时稳定性压测。
+模拟 RTSP、事件和黑盒 HTTP/WS 测试可以由 Python 工具独立启动，但 Python 不得成为 supervisor 的子进程或产品网络依赖。测试账号与 root 初始化密钥只在运行时生成，禁止提交或打印秘密。本轮只跑短时全流程，不执行两小时稳定性压测。
 
 ## 标准验收
 

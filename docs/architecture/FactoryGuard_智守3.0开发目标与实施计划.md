@@ -4,7 +4,7 @@
 > 修订日期：2026-11-30
 > 修订说明：冻结纯 C++ 总分拓扑；Python 仅保留模拟器和测试工具；Agent 改为固定快照报告；按已实现、部分实现和未完成记录迁移状态。
 > 产品形态：Ubuntu Linux、Vue 前端、纯 C++ 后端进程组
-> 文档状态：C++ 主链迁移阶段；产品入口和全流程仍待收口
+> 文档状态：纯 C++ 当前基线；主体路由已落地，生命周期和短时全流程仍待收口
 
 ## 1. 项目定位
 
@@ -20,17 +20,17 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 ## 2. 当前事实与目标状态
 
-### 2.1 当前迁移实现
+### 2.1 当前实现
 
 ```text
 factoryguard-supervisor
   └── fg-core / fg-data / fg-device / fg-media / fg-ops / fg-egress
 ```
 
-- 七个独立 C++ 工程均已建立并可独立构建；`fg-core` 已代理登录、频道、设备、HLS、事件/险情和证据主链。
-- 七个产品进程已统一使用 8 字节 typed v2 帧；v1 仅保留为显式兼容测试。
-- `fg-core` 已接入用户写权限、场所范围、运维查询/告警确认/模块重启和七模块聚合 health；`fg-data` 已提供固定 Agent 报告持久化。固定快照 Agent、系统完整性/备份、正式七模块 manifest 和生命周期回收仍在收口。
-- Python Gateway/launcher 只保留为历史回归路径和开发工具，不属于纯 C++ 产品进程树。
+- 七个独立 C++ 工程构成唯一产品后端；`fg-core` 代理登录、频道、设备、HLS、事件/险情和证据主链。
+- 七个产品进程统一使用 8 字节 typed v2 帧；v1 仅保留为显式兼容测试。
+- `fg-core` 已接入用户写权限、场所范围、运维查询/告警确认/模块重启和七模块聚合 health；`fg-data` 已提供固定 Agent 报告持久化。固定快照 Agent/system 路由、权限化 WS 推送、正式七模块 manifest 和生命周期回收为 PARTIAL。
+- Python 只保留模拟器、黑盒测试和开发工具，不属于产品启动链、进程树或网络路径。
 - 当前状态、已验证项和未完成项以 `FactoryGuard_智守3.0_纯C++实现状态.md` 为单一事实来源。
 
 ### 2.2 目标拓扑
@@ -198,14 +198,14 @@ done
 
 | 阶段 | 交付 | 门禁 |
 | --- | --- | --- |
-| M0 | ADR、IPC v2、HTTP v2、Agent 快照、审核和验收边界 | 文档一致，当前 v1 不被误写成 v2 |
+| M0 | ADR、IPC v2、HTTP v2、Agent 快照、审核和验收边界 | 文档统一为纯 C++ 当前基线，历史 Python 明确隔离 |
 | M1 | Qt HTTP/WS 原型 | keep-alive、SPA、HLS 流、Range、背压、慢客户端通过 |
 | M2 | supervisor、fg-core、fg-egress 骨架 | 独立构建、doctor、生命周期测试 |
-| M3 | 四个现有模块适配 v2 星型 IPC | v1 不破坏；SO_PEERCRED 和权限测试 |
+| M3 | fg-data/fg-ops/fg-device/fg-media 完成 v2 星型 IPC | SO_PEERCRED、权限和独立 CTest |
 | M4 | fg-core 完成主业务路由 | 前端逐路由迁移，登录/HLS/险情/证据/权限/运维/WS |
 | M5 | Agent 固定快照 | 删除 tool-call，validator 和规则降级通过 |
-| M6 | 纯 C++ 短时全流程 | 4 路 RTSP、HLS 音视频、事件、MP4、权限、WS、停止回收 |
-| M7 | 删除 Python 产品运行时 | Python 只保留模拟器和黑盒测试 |
+| M6 | 纯 C++ 短时全流程 | 4 路 RTSP、HLS 音视频、事件、MP4、权限、WS、Agent、停止回收 |
+| M7 | Python 退出产品运行时 | 正式启动脚本、进程树和网络路径均不含 Python |
 
 不得跳过 M1 或 M6。M1 失败时先改 ADR；M6 未通过时不得宣称纯 C++ 完成。
 
@@ -251,8 +251,9 @@ done
 
 ## 13. 下一步
 
-1. 完成 `fg-core` 管理 UDS、固定快照 Agent、validator 和 Agent HTTP 主链。
-2. 完成正式七模块 manifest、纯 C++ 启动/停止脚本、依赖 ready 门禁和 typed v2 shutdown。
-3. 启动 supervisor + 六模块，跑四路模拟 RTSP、HLS、事件、险情、MP4、权限、WS、Agent 和回收的短时全流程。
-4. 将实际命令和结果写入验收报告；两小时稳定性、真实摄像头和 Ubuntu 22.04/24.04 回归保持未执行。
-5. 人工审核通过后，才讨论删除历史 Python 回归路径和正式发行。
+1. 完成 `fg-core` 的 system/Provider/固定快照 Agent HTTP 主链和失败收口。
+2. 完成 WebSocket 权限与场所过滤、可信 siteId、`evidence.ready`。
+3. 完成正式七模块 manifest、纯 C++ 启动/停止脚本、依赖 ready 门禁和 typed v2 shutdown。
+4. 启动 supervisor + 六模块，跑四路模拟 RTSP、HLS、事件、险情、MP4、权限、WS、Agent 和回收的短时全流程。
+5. 将实际命令和结果写入验收报告；两小时稳定性、真实摄像头和 Ubuntu 22.04/24.04 回归保持未执行。
+6. 人工审核通过后才讨论正式发行。

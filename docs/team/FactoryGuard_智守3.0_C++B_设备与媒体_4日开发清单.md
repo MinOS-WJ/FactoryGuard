@@ -3,7 +3,7 @@
 > 文档版本：V2.0
 > 修订日期：2026-11-30
 > 角色：设备面协议与媒体文件所有者
-> 当前事实：两模块已有 v1 实现，仍需适配 v2 IPC
+> 当前事实：两模块均使用 typed v2 IPC 并可独立构建；真实媒体矩阵和短时全流程仍待验收
 
 ## 1. 模块职责
 
@@ -22,7 +22,7 @@
 
 ## 2. P0 工作
 
-1. 保留 v1 兼容层，同时实现 IPC v2 JSON/BINARY 帧。
+1. 维持 typed v2 JSON/BINARY 帧；历史 v1 编解码只保留显式兼容测试。
 2. `fg-device` 完成 `device.discover`、`device.health`、媒体票据和事件候选。
 3. `fg-media` 完成 HLS open、分片 transfer、clip enqueue、evidence open、Range/取消。
 4. 二进制块建议 ≤64 KiB，支持慢客户端、背压、取消和不完整传输识别。
