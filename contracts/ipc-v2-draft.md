@@ -228,6 +228,9 @@ supervisor socket 只允许本机管理客户端连接。允许方法：
 
 固定模块集合为 `fg-data`、`fg-ops`、`fg-device`、`fg-media`、`fg-egress`、`fg-core`。正式 manifest 必须完整包含六个子进程；测试 manifest 可以附加 fixture，但 fixture 不得使用核心保留名称。
 
+仓库提交的正式 manifest 模板不得写入开发机绝对路径或秘密。启动脚本必须根据仓库根目录、构建产物位置、`FG_RUN_DIR` 和 `FG_WEB_ROOT` 在运行时生成临时 manifest。
+停止入口只发送目标 supervisor 的 `supervisor.shutdown`，随后等待 PID/PGID 退出并复核 socket 与 PID 文件清理；不得使用 `pkill -f` 或按名称模糊匹配。
+
 ### 6.2 启动顺序与 READY 门禁
 
 启动顺序固定为：

@@ -4,7 +4,7 @@
 - 契约版本：`agent-snapshot/v1`
 - 冻结日期：2026-11-30
 - 关联：`ipc-v2-draft.md`、`http-api-v2-draft.md`
-- 当前事实：`fg-data` 已提供固定报告持久化 selftest，legacy tool/context 方法被拒绝；`fg-core` 已有固定快照、规则报告和 validator selftest，来源采集失败不会生成默认正常事实；HTTP Agent 路由、`fg-egress` LLM 调用和完整黑盒验收仍未完成
+- 当前事实：本契约冻结固定快照、固定提示词、固定 JSON、validator、规则降级和持久化语义。实现状态必须由 CTest、黑盒报告和状态文档单独证明；未执行的 LLM、真实数据源或端到端验证不得写成通过。
 
 ## 1. 设计结论
 
@@ -73,11 +73,13 @@ Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访
 
 约束：
 
-- `snapshotId` 为随机 UUID；`factId` 在单次快照内唯一且稳定。
+- `snapshotId` 由 `fg-core` 在每次 Agent 运行开始时生成一次随机 UUID，之后原样贯穿 `agent.run.begin`、`AgentSnapshot`、`Report`、`agent.report_create` 和 `agent.run.finish`。快照构建器只接收并校验该 ID，不得自行生成第二个 ID。`factId` 在单次快照内唯一且稳定。
 - `siteId` 必须属于请求者已授权场所。
 - `permissionKeys` 是 `fg-core` 根据当前会话计算的授权事实，不是 LLM 可修改的字段。
 - 每个事实只能来自 `fg-data`、`fg-device`、`fg-media`、`fg-ops` 中一个明确来源。
 - `fg-core` 必须为四个业务来源分别传入明确的采集成功标志；未成功采集的来源只写入 `coverage.missingSources`，不得生成 `0` 会话、`0` 设备、`0` 险情或其它默认“正常”事实。
+- 一次运行的 `agent.run.begin` 成功后，任何异常路径都必须尝试 `agent.run.finish` 并记录 `FAILED`，不得留下永久 `RUNNING` 记录。
+- 规则报告与 LLM 报告必须通过同一个 ReportValidator。`generatedBy` 为 `rules` 时同样不得引用快照外事实。
 - `coverage.missingSources` 只使用固定来源名 `fg-data`、`fg-device`、`fg-media`、`fg-ops`；条数截断和快照大小截断写入 `coverage.notes`，同时令 `coverage.complete=false`。
 - 快照不得包含密码、令牌、设备凭据、完整媒体路径、SQL、内部 URL 密钥或未授权对象。
 - 快照总大小上限 512 KiB；超出时按固定优先级截断，在 `coverage.notes` 中显式注明，并令 `coverage.complete=false`。
@@ -202,11 +204,11 @@ agent.schedule_due
 agent.task_upsert
 ```
 
-- `agent.run.begin` 记录快照哈希、报告类型、请求者和开始时间。
-- `agent.run.finish` 记录成功/降级/失败、模型元数据摘要和耗时，不保存秘密或完整提示词。
+- `agent.run.begin` 记录固定 `snapshotId`、报告类型、请求者和开始时间。
+- `agent.run.finish` 记录成功/降级/失败、模型元数据摘要和耗时，不保存秘密或完整提示词；`begin` 成功后不得遗漏 `finish`。
 - `agent.report_create` 保存校验通过的固定结构报告和 citations。
 - `agent.task_upsert` 只允许写 Agent 自身任务、置顶、优先级和运行状态。
-- 不提供 `agent.tool_*` 或 `agent.context.*` 方法。
+- 不提供 `agent.tool_*`、`agent.context.*`、任意 prompt、SQL、URL 或文件查询方法。HTTP 运行入口也只接受固定 `reportType`/`siteId`，请求者由 `fg-core` 注入。
 
 上述方法名是 v1 与 v2 共用的固定持久化契约。legacy `agent.tool_*` 与
 `agent.context.*` 不属于该契约，任何模块都不得转发或兼容这些方法。

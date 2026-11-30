@@ -4,7 +4,7 @@
 - 契约版本：`http/v2`
 - 冻结日期：2026-11-30
 - 提供者：`fg-core`
-- 当前事实：`fg-core` 已实现主要浏览器路由和 UDS 代理；用户写入、场所范围写入、运维聚合和七模块 health 已接入；系统完整性、备份和固定快照 Agent 路由仍待实现。逐项状态见 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`。
+- 当前事实：本文冻结 `fg-core` 的系统、Agent、Provider 和 WebSocket 目标语义；实现完成度必须以 CTest、黑盒报告和 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md` 为准。未执行的验证不得写成通过。
 
 本文冻结 v2 目标，并记录当前迁移中的实现边界。浏览器只访问 `fg-core`，不直接访问任何 C++ 模块、Unix Domain Socket、SQLite、媒体目录或摄像头地址。未实现的条目不得因本文件存在而被视为已通过验收。
 
@@ -131,7 +131,9 @@ HLS 响应：
 {"reportType":"situation","siteId":"site-demo"}
 ```
 
-`reportType` 只能是 `situation` 或固定巡检类型。不接受自由文本对话、history、tool、query、SQL、URL 或用户身份字段。
+`reportType` 只能是 `situation`。请求对象只允许 `reportType`、`siteId` 两个字段；出现任意额外字段（包括 history、tool、query、SQL、URL、requesterUserId、userId 或其他身份字段）一律返回 `400`。请求者身份只能由 `fg-core` 根据当前会话注入，浏览器不得覆盖。
+
+一次运行只生成一个 `snapshotId`，并贯穿 `agent.run.begin`、快照、报告、`agent.report_create` 和 `agent.run.finish`。`fg-core` 在 `agent.run.begin` 成功后必须保证所有退出路径都尝试调用 `agent.run.finish` 并写入 `FAILED`，包括快照构建、持久化和内部异常。
 
 运行接口同步完成一次快照、固定提示词调用/规则降级、校验和持久化，并返回：
 
@@ -150,8 +152,12 @@ HLS 响应：
 
 `/api/agent/situation` 只返回当前会话可见场所的脱敏快照摘要；不得包含密码、
 令牌、设备凭据、真实 RTSP URL、媒体路径、完整提示词或内部 IPC 信息。
+来源采集失败时，快照必须把对应来源放入 `coverage.missingSources` 并令
+`coverage.complete=false`，不得生成“0 险情”“0 会话”等默认正常事实。无 LLM 配置或
+`fg-egress` 不可用时返回确定性的规则报告，`mode`/`generatedBy` 为 `rules`。
 Provider 写入接口只接受固定字段，读取接口只返回配置摘要和“是否已配置密钥”，
-不得回传明文密钥。Provider 测试只验证 allow-list 内的连接和鉴权，不得发送业务数据。
+不得回传明文密钥。`hasApiKey` 表示写入/保留旧密文后的最终持久化状态：未提交新密钥
+但已有旧密文时必须为 `true`。Provider 测试只验证 allow-list 内的连接和鉴权，不得发送业务数据。
 
 v2 删除 `/api/agent/query` 和所有 tool/context API。Agent 细节见 `agent-snapshot-v1.md`。
 
@@ -169,6 +175,11 @@ v2 删除 `/api/agent/query` 和所有 tool/context API。Agent 细节见 `agent
 - 消息必须是服务端主动推送的固定事件类型；不接受任意 IPC 转发。
 - authz version 变化、登出、会话过期或范围撤销时，服务端关闭相关连接。
 - 慢客户端必须有队列上限和断开策略，不得无限缓冲。
+- root 可以接收全部事件；非 root 连接必须按事件类型检查当前权限和场所范围，不能用连接建立时的旧权限作为永久授权。
+- `incident.created`/`incident.updated` 要求 `incident.view`；`evidence.ready` 要求 `evidence.view`；
+  `agent.report.ready` 要求 `agent.report.view`；带 `siteId` 的事件还要求该场所在当前会话范围内。
+  `ops.health.changed` 要求 `ops.server.view`，有场所字段时同时检查场所范围。
+- 权限或范围撤销后，下一条事件不得继续推送给已失去授权的连接；会话失效时必须关闭对应连接。
 
 事件类型至少包括：
 
