@@ -30,7 +30,7 @@ struct IpcReply {
 class IpcClient final {
 public:
     explicit IpcClient(QString module, QString socketPath = {}, int timeoutMs = 10'000,
-                       IpcFrameProtocol protocol = IpcFrameProtocol::V1Length);
+                       IpcFrameProtocol protocol = IpcFrameProtocol::V2Typed);
 
     IpcReply call(const QString& method, const QJsonObject& params = {},
                   const QJsonObject& meta = {}) const;
@@ -46,7 +46,7 @@ private:
     QString module_;
     QString socketPath_;
     int timeoutMs_ = 10'000;
-    IpcFrameProtocol protocol_ = IpcFrameProtocol::V1Length;
+    IpcFrameProtocol protocol_ = IpcFrameProtocol::V2Typed;
 };
 
 } // namespace factoryguard::core

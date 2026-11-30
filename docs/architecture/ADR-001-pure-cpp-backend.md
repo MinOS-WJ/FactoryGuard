@@ -46,7 +46,7 @@ factoryguard-supervisor
 因此：
 
 - `fg-core` 已代理 bootstrap/login、频道、设备、HLS、事件、险情、证据和主要查询路由，均有 CTest 夹具。
-- 四个业务模块仍使用 `contracts/ipc-v1.md` 的兼容帧；supervisor 与 `fg-egress` 管理面使用 typed v2 帧。
+- fg-core、四个业务模块、fg-egress 与 supervisor 已统一使用 typed v2 帧；v1 编解码只在显式兼容测试中保留。
 - `fg-data` 已持久化固定 Agent 报告，并拒绝旧 `agent.tool_*` / `agent.context.*` 请求。
 - Python v1 Gateway/launcher 仍可作为历史回归和工具路径，但不再是纯 C++ 产品验收依据。
 - 用户写入、运维/系统聚合、固定快照 Agent、正式七模块 manifest、依赖就绪和停止顺序仍须收口。
@@ -58,7 +58,7 @@ factoryguard-supervisor
 | M0 文档与契约冻结 | 已建立 | ADR、IPC v2、HTTP v2、Agent Snapshot 契约已建立；按实现进度逐项标记 `IMPLEMENTED / PARTIAL / TARGET`。 |
 | M1 HTTP/WS 与服务边界 | 部分通过 | `fg-core-selftest` 覆盖 health、SPA 路径安全、Keep-Alive、Range/HEAD、分块流和 WebSocket；产品 HLS/MP4 仍需真实短时流程。 |
 | M2 supervisor / fg-egress | 骨架已实现，集成待完成 | 进程组、PID、日志、重启和服务端 CTest 已有；正式七模块 manifest、依赖就绪和业务 shutdown 兼容待完成。Webhook allow-list 已实现，LLM/SMTP/短信仍待门禁。 |
-| M3 四模块协议 | 迁移兼容已实现 | 四模块使用 v1 帧，`fg-core` 使用同名兼容客户端；统一 v2 是后续独立迁移，不在本阶段冒充完成。 |
+| M3 四模块协议 | 已实现 | fg-core 与四个业务模块统一使用 typed v2；fg-media 使用 transfer UUID、BINARY_CHUNK 和 BINARY_END。 |
 | M4-M7 业务迁移与收口 | 部分完成 | login、频道、媒体、险情、证据和事件已有路由；用户写权限、运维/系统、C++ Agent 和停止回收仍在收口。 |
 
 因此当前仓库正处在“C++ 主链可验证、产品入口尚未正式切换”的阶段。任何文档、doctor 或验收报告都必须引用实现状态文档，不得把部分能力写成纯 C++ 全流程已完成。
@@ -174,10 +174,10 @@ v2 使用 Linux Unix Domain Socket：
 
 - 运行目录权限 `0700`。
 - socket 权限 `0600`。
-- 控制帧为 4 字节小端长度 + UTF-8 JSON，最大 1 MiB。
-- 媒体字节使用独立长度帧，不嵌入 JSON，不返回本地文件路径。
+- 控制帧为 8 字节 typed v2 头（类型、flags、reserved、4 字节小端长度）+ UTF-8 JSON，最大 1 MiB。
+- 媒体字节使用 16 字节 transfer UUID + `BINARY_CHUNK`，以 `BINARY_END` 标记完整传输，不嵌入 JSON，不返回本地文件路径。
 - 每次连接检查 `SO_PEERCRED` 的 UID/GID。
-- 所有请求带 `trace_id`、`request_id`、`schema_version`、`idempotency_key`。
+- 所有请求带 `traceId`、`schemaVersion`，需要幂等的方法带 `idempotencyKey`。
 - `doctor.get` 字段与 v1 保持同类语义，但运行模块集合扩展为 v2。
 
 详细消息、方法和媒体流约束见 `contracts/ipc-v2-draft.md`。

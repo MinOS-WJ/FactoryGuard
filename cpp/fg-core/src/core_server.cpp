@@ -226,7 +226,6 @@ void CoreServer::setIpcDirectory(const QString& path) {
     deviceClient_ = std::make_unique<IpcClient>(QStringLiteral("device"), socketPath(QStringLiteral("device")), 10'000);
     mediaClient_ = std::make_unique<IpcClient>(QStringLiteral("media"), socketPath(QStringLiteral("media")), 90'000);
     opsClient_ = std::make_unique<IpcClient>(QStringLiteral("ops"), socketPath(QStringLiteral("ops")), 10'000);
-    agentClient_ = std::make_unique<IpcClient>(QStringLiteral("agent"), socketPath(QStringLiteral("agent")), 60'000);
 }
 
 void CoreServer::setCookieSecure(bool enabled) {

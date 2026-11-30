@@ -23,6 +23,7 @@
 #include <QTimer>
 #include <QThread>
 #include <QUrl>
+#include <QUuid>
 #include <QWebSocket>
 
 #include <optional>
@@ -100,6 +101,56 @@ QByteArray statusLine(const QByteArray& response) {
     return response.left(response.indexOf("\r\n"));
 }
 
+struct TestIpcFrame {
+    quint8 type = 0;
+    QByteArray payload;
+};
+
+QByteArray readExactFromSocket(QLocalSocket& socket, qsizetype size, int timeoutMs = 5000) {
+    QByteArray data;
+    while (data.size() < size) {
+        if (socket.bytesAvailable() <= 0 && !socket.waitForReadyRead(timeoutMs)) return {};
+        data.append(socket.read(size - data.size()));
+    }
+    return data;
+}
+
+bool readV2Frame(QLocalSocket& socket, qint64 maxSize, TestIpcFrame& frame) {
+    const QByteArray header = readExactFromSocket(socket, 8);
+    if (header.size() != 8 || static_cast<quint8>(header[0]) != 0x01
+        || static_cast<quint8>(header[1]) != 0 || static_cast<quint8>(header[2]) != 0
+        || static_cast<quint8>(header[3]) != 0) {
+        return false;
+    }
+    const quint32 size = static_cast<quint8>(header[4])
+        | (static_cast<quint32>(static_cast<quint8>(header[5])) << 8)
+        | (static_cast<quint32>(static_cast<quint8>(header[6])) << 16)
+        | (static_cast<quint32>(static_cast<quint8>(header[7])) << 24);
+    if (size == 0 || static_cast<qint64>(size) > maxSize) return false;
+    frame.type = 0x01;
+    frame.payload = readExactFromSocket(socket, size);
+    return frame.payload.size() == static_cast<qsizetype>(size);
+}
+
+QByteArray v2Frame(const QByteArray& payload, quint8 type = 0x01) {
+    const quint32 size = static_cast<quint32>(payload.size());
+    QByteArray frame(8, Qt::Uninitialized);
+    frame[0] = static_cast<char>(type);
+    frame[1] = '\0';
+    frame[2] = '\0';
+    frame[3] = '\0';
+    frame[4] = static_cast<char>(size & 0xff);
+    frame[5] = static_cast<char>((size >> 8) & 0xff);
+    frame[6] = static_cast<char>((size >> 16) & 0xff);
+    frame[7] = static_cast<char>((size >> 24) & 0xff);
+    return frame + payload;
+}
+
+bool writeV2Frame(QLocalSocket& socket, const QByteArray& payload, quint8 type = 0x01) {
+    if (socket.write(v2Frame(payload, type)) < 0) return false;
+    return socket.bytesToWrite() == 0 || socket.waitForBytesWritten(5000);
+}
+
 class OneShotIpcServer final : public QThread {
 public:
     OneShotIpcServer(QString socketPath, QJsonObject result, QByteArray binary = {},
@@ -134,44 +185,36 @@ protected:
             failure = QStringLiteral("no pending IPC connection");
             return;
         }
-        auto readFrame = [&](qint64 maxSize) -> QByteArray {
-            QByteArray header;
-            while (header.size() < 4) {
-                if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
-                header.append(socket->read(4 - header.size()));
-            }
-            const quint32 size = static_cast<quint8>(header[0])
-                | (static_cast<quint32>(static_cast<quint8>(header[1])) << 8)
-                | (static_cast<quint32>(static_cast<quint8>(header[2])) << 16)
-                | (static_cast<quint32>(static_cast<quint8>(header[3])) << 24);
-            if (size == 0 || static_cast<qint64>(size) > maxSize) return {};
-            QByteArray payload;
-            while (payload.size() < static_cast<qsizetype>(size)) {
-                if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
-                payload.append(socket->read(size - payload.size()));
-            }
-            return payload;
-        };
-        auto writeFrame = [&](const QByteArray& payload) {
-            const quint32 size = static_cast<quint32>(payload.size());
-            QByteArray frame;
-            frame.append(static_cast<char>(size & 0xff));
-            frame.append(static_cast<char>((size >> 8) & 0xff));
-            frame.append(static_cast<char>((size >> 16) & 0xff));
-            frame.append(static_cast<char>((size >> 24) & 0xff));
-            frame.append(payload);
-            socket->write(frame);
-            if (socket->bytesToWrite() > 0) socket->waitForBytesWritten(5000);
-        };
-        request = QJsonDocument::fromJson(readFrame(1024 * 1024)).object();
-        if (!binary_.isEmpty()) result_.insert(QStringLiteral("binaryLength"), binary_.size());
+        TestIpcFrame requestFrame;
+        if (!readV2Frame(*socket, 1024 * 1024, requestFrame)) {
+            failure = QStringLiteral("invalid v2 request frame");
+            return;
+        }
+        request = QJsonDocument::fromJson(requestFrame.payload).object();
         const QJsonObject response{{"jsonrpc", QStringLiteral("2.0")},
                                    {"id", request.value(QStringLiteral("id"))},
                                    {"result", error_.isEmpty() ? QJsonValue(result_) : QJsonValue(QJsonValue::Null)},
                                    {"error", error_.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error_)}};
-        writeFrame(QJsonDocument(response).toJson(QJsonDocument::Compact));
-        if (!error_.isEmpty() || binary_.isEmpty()) return;
-        writeFrame(binary_);
+        const bool needsBinary = error_.isEmpty() && !binary_.isEmpty();
+        if (!needsBinary) {
+            writeV2Frame(*socket, QJsonDocument(response).toJson(QJsonDocument::Compact));
+            return;
+        }
+        QJsonObject result = result_;
+        const QUuid transferId = QUuid::createUuid();
+        const QByteArray transferBytes = transferId.toRfc4122();
+        result.insert(QStringLiteral("binaryLength"), static_cast<int>(binary_.size()));
+        result.insert(QStringLiteral("transferId"), transferId.toString(QUuid::WithoutBraces));
+        const QJsonObject binaryResponse{{"jsonrpc", QStringLiteral("2.0")},
+                                         {"id", request.value(QStringLiteral("id"))},
+                                         {"result", result},
+                                         {"error", QJsonValue(QJsonValue::Null)}};
+        writeV2Frame(*socket, QJsonDocument(binaryResponse).toJson(QJsonDocument::Compact));
+        constexpr qsizetype chunkSize = 64 * 1024;
+        for (qsizetype offset = 0; offset < binary_.size(); offset += chunkSize) {
+            writeV2Frame(*socket, transferBytes + binary_.mid(offset, chunkSize), 0x02);
+        }
+        writeV2Frame(*socket, transferBytes, 0x03);
     }
 
 private:
@@ -221,37 +264,13 @@ protected:
                 failure = QStringLiteral("no pending IPC connection: %1").arg(entry.method);
                 return;
             }
-            const auto findFrame = [&](qint64 maxSize) -> QByteArray {
-                QByteArray header;
-                while (header.size() < 4) {
-                    if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
-                    header.append(socket->read(4 - header.size()));
-                }
-                const quint32 size = static_cast<quint8>(header[0])
-                    | (static_cast<quint32>(static_cast<quint8>(header[1])) << 8)
-                    | (static_cast<quint32>(static_cast<quint8>(header[2])) << 16)
-                    | (static_cast<quint32>(static_cast<quint8>(header[3])) << 24);
-                if (size == 0 || static_cast<qint64>(size) > maxSize) return {};
-                QByteArray payload;
-                while (payload.size() < static_cast<qsizetype>(size)) {
-                    if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
-                    payload.append(socket->read(size - payload.size()));
-                }
-                return payload;
-            };
-            const auto writeFrame = [&](const QByteArray& payload) {
-                const quint32 size = static_cast<quint32>(payload.size());
-                QByteArray frame;
-                frame.append(static_cast<char>(size & 0xff));
-                frame.append(static_cast<char>((size >> 8) & 0xff));
-                frame.append(static_cast<char>((size >> 16) & 0xff));
-                frame.append(static_cast<char>((size >> 24) & 0xff));
-                frame.append(payload);
-                socket->write(frame);
-                if (socket->bytesToWrite() > 0) socket->waitForBytesWritten(5000);
-            };
-
-            const QJsonObject request = QJsonDocument::fromJson(findFrame(1024 * 1024)).object();
+            TestIpcFrame requestFrame;
+            if (!readV2Frame(*socket, 1024 * 1024, requestFrame)) {
+                failure = QStringLiteral("invalid v2 request frame: %1").arg(entry.method);
+                socket->deleteLater();
+                return;
+            }
+            const QJsonObject request = QJsonDocument::fromJson(requestFrame.payload).object();
             const QString method = request.value(QStringLiteral("method")).toString();
             methods.append(method);
             requests.append(request);
@@ -262,14 +281,31 @@ protected:
                 return;
             }
             QJsonObject result = entry.result;
-            if (!entry.binary.isEmpty()) result.insert(QStringLiteral("binaryLength"), entry.binary.size());
-            const QJsonObject response{
-                {"jsonrpc", QStringLiteral("2.0")},
-                {"id", request.value(QStringLiteral("id"))},
-                {"result", entry.error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
-                {"error", entry.error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(entry.error)}};
-            writeFrame(QJsonDocument(response).toJson(QJsonDocument::Compact));
-            if (entry.error.isEmpty() && !entry.binary.isEmpty()) writeFrame(entry.binary);
+            const bool needsBinary = entry.error.isEmpty() && !entry.binary.isEmpty();
+            if (needsBinary) {
+                const QUuid transferId = QUuid::createUuid();
+                const QByteArray transferBytes = transferId.toRfc4122();
+                result.insert(QStringLiteral("binaryLength"), static_cast<int>(entry.binary.size()));
+                result.insert(QStringLiteral("transferId"), transferId.toString(QUuid::WithoutBraces));
+                const QJsonObject response{
+                    {"jsonrpc", QStringLiteral("2.0")},
+                    {"id", request.value(QStringLiteral("id"))},
+                    {"result", result},
+                    {"error", QJsonValue(QJsonValue::Null)}};
+                writeV2Frame(*socket, QJsonDocument(response).toJson(QJsonDocument::Compact));
+                constexpr qsizetype chunkSize = 64 * 1024;
+                for (qsizetype offset = 0; offset < entry.binary.size(); offset += chunkSize) {
+                    writeV2Frame(*socket, transferBytes + entry.binary.mid(offset, chunkSize), 0x02);
+                }
+                writeV2Frame(*socket, transferBytes, 0x03);
+            } else {
+                const QJsonObject response{
+                    {"jsonrpc", QStringLiteral("2.0")},
+                    {"id", request.value(QStringLiteral("id"))},
+                    {"result", entry.error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
+                    {"error", entry.error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(entry.error)}};
+                writeV2Frame(*socket, QJsonDocument(response).toJson(QJsonDocument::Compact));
+            }
             socket->disconnectFromServer();
             socket->deleteLater();
         }

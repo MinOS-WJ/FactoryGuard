@@ -36,13 +36,13 @@ factoryguard-supervisor
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 部分实现 | 已有查询接口；用户创建、权限写入和场所范围写入尚未接入 HTTP |
 | fg-core 运维 API | 未接入 | fg-ops 已有 `ops.status`/`ops.snapshot.pull` 等 UDS 方法，但 fg-core 尚未暴露 `/api/ops/*` |
-| C++ 固定快照 Agent | 未接入 | 当前 fg-core 仍保留 `agentClient_` 过渡指针；固定快照、规则报告和 HTTP 路由需要迁入 fg-core |
+| C++ 固定快照 Agent | 未接入 | 无效的 `agentClient_` 过渡指针已删除；固定快照、规则报告、validator 和 HTTP 路由仍需迁入 fg-core |
 | fg-egress 外部发送 | 部分实现 | Webhook allow-list 发送已实现并有 selftest；LLM/SMTP/短信仍需最终门禁 |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
 | fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；与 fg-core 的聚合健康尚未完成 |
-| 统一 v2 帧协议 | 未完成 | supervisor/fg-egress 管理层使用 8 字节 v2 帧；fg-core 与业务模块当前仍兼容 4 字节长度前缀，必须统一或明确分层后才能宣称 v2 IPC 完成 |
+| 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 未完成 | Python v1 Gateway/launcher 仍可作为历史回归路径；正式启动脚本尚未完全切换到 supervisor |
 
 状态含义：
@@ -118,7 +118,7 @@ PUT  /api/agent/provider
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 未知键、未知用户、未知场所和越权请求返回明确错误 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | 七模块 health 可观测；告警确认不静默成功 |
 | 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 无 LLM 时可生成规则报告；不存在 tool-call/自主查询路径 |
-| 生命周期 | supervisor 正式七模块 manifest、依赖就绪、启动/停止顺序、v1 兼容 shutdown | 停止后 PID、PGID、socket、临时文件全部回收 |
+| 生命周期 | supervisor 正式七模块 manifest、依赖就绪、启动/停止顺序、v2 shutdown | 停止后 PID、PGID、socket、临时文件全部回收 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
 
 ### 3.2 Agent 的最小语义
@@ -136,9 +136,9 @@ PUT  /api/agent/provider
 
 当前代码的事实：
 
-- fg-core 的 `IpcClient` 与 fg-data/fg-device/fg-media/fg-ops 的请求处理使用 4 字节小端长度前缀。
-- supervisor 与 fg-egress 的管理面使用 8 字节 v2 帧头。
-- 因此“业务帧协议已经冻结为 v2”是错误表述。
+- fg-core 的 `IpcClient` 默认使用 8 字节 typed v2 帧；fg-data/fg-device/fg-media/fg-ops 的请求处理只接受 v2 JSON 控制帧。
+- fg-media 的 HLS/证据字节使用 transfer UUID、64 KiB 以内的 `BINARY_CHUNK`，并以 `BINARY_END` 标记完整传输。
+- supervisor 与 fg-egress 同样使用 typed v2；v1 编解码只作为显式兼容测试保留。
 
 迁移完成前必须选定一种实现：
 
@@ -147,7 +147,7 @@ PUT  /api/agent/provider
 
 在未完成统一前，supervisor 对业务模块的 `shutdown` 请求不得被声称为可靠完成；仍需依赖 SIGTERM 回退并保留测试证据。
 
-本阶段采用第 2 种迁移策略：supervisor 管理面保持 typed v2，业务模块继续使用显式 v1 长度前缀；supervisor 的停止路径必须同时兼容两种帧或安全回退到信号，并以 PID/PGID 回收测试为准确认。以后若要统一，必须单独提交协议迁移，不得把兼容层写成“v2 已完成”。
+产品模块已统一到第 1 种策略。正式 manifest 必须声明 `protocol: v2`；supervisor 的 v1 编解码只供显式兼容测试。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。
 
 ## 5. 已验证与未验证
 
@@ -164,7 +164,6 @@ PUT  /api/agent/provider
 - 七模块正式 manifest 的完整启动、依赖就绪、停止和重复重启。
 - 真实 `fg-core` 主链的 4 路 RTSP、HLS 音视频、事件到 MP4、Range、SHA-256 和 WebSocket 全流程。
 - fg-core 的运维、用户写权限、系统完整性和 C++ Agent 路由。
-- 统一 v2 IPC 帧协议及 supervisor 的正常 shutdown 握手。
 - 两小时稳定性测试。
 - 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
 - Ubuntu 22.04/24.04 独立回归。

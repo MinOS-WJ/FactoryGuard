@@ -100,7 +100,6 @@ private:
     std::unique_ptr<IpcClient> deviceClient_;
     std::unique_ptr<IpcClient> mediaClient_;
     std::unique_ptr<IpcClient> opsClient_;
-    std::unique_ptr<IpcClient> agentClient_;
     QThread* outboxThread_ = nullptr;
     class OutboxWorker* outboxWorker_ = nullptr;
     bool outboxEnabled_ = false;

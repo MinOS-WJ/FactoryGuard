@@ -22,13 +22,17 @@ static QByteArray responseJson(const QJsonValue& id, const QJsonObject& result, 
     return QJsonDocument(out).toJson(QJsonDocument::Compact);
 }
 
-static QByteArray framed(const QByteArray& payload) {
+static QByteArray framed(const QByteArray& payload, quint8 frameType = 0x01) {
     const quint32 length = static_cast<quint32>(payload.size());
-    QByteArray out(4, Qt::Uninitialized);
-    out[0] = static_cast<char>(length & 0xff);
-    out[1] = static_cast<char>((length >> 8) & 0xff);
-    out[2] = static_cast<char>((length >> 16) & 0xff);
-    out[3] = static_cast<char>((length >> 24) & 0xff);
+    QByteArray out(8, Qt::Uninitialized);
+    out[0] = static_cast<char>(frameType);
+    out[1] = '\0';
+    out[2] = '\0';
+    out[3] = '\0';
+    out[4] = static_cast<char>(length & 0xff);
+    out[5] = static_cast<char>((length >> 8) & 0xff);
+    out[6] = static_cast<char>((length >> 16) & 0xff);
+    out[7] = static_cast<char>((length >> 24) & 0xff);
     return out + payload;
 }
 
@@ -107,14 +111,37 @@ int main(int argc, char** argv) {
             auto* buffer = new QByteArray;
             QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer] {
                 buffer->append(socket->readAll());
-                if (buffer->size() < 4) return;
-                const quint32 length = static_cast<quint32>(static_cast<unsigned char>((*buffer)[0]))
-                    | (static_cast<quint32>(static_cast<unsigned char>((*buffer)[1])) << 8)
-                    | (static_cast<quint32>(static_cast<unsigned char>((*buffer)[2])) << 16)
-                    | (static_cast<quint32>(static_cast<unsigned char>((*buffer)[3])) << 24);
-                if (length == 0 || length > 1024 * 1024 || buffer->size() < static_cast<int>(4 + length)) return;
-                const QByteArray frame = buffer->mid(4, length);
-                buffer->clear();
+                if (buffer->size() < 8) return;
+                const quint8 frameType = static_cast<quint8>((*buffer)[0]);
+                const quint8 flags = static_cast<quint8>((*buffer)[1]);
+                const quint16 reserved = static_cast<quint8>((*buffer)[2])
+                    | (static_cast<quint16>(static_cast<quint8>((*buffer)[3])) << 8);
+                const quint32 length = static_cast<quint32>(static_cast<quint8>((*buffer)[4]))
+                    | (static_cast<quint32>(static_cast<quint8>((*buffer)[5])) << 8)
+                    | (static_cast<quint32>(static_cast<quint8>((*buffer)[6])) << 16)
+                    | (static_cast<quint32>(static_cast<quint8>((*buffer)[7])) << 24);
+                const auto rejectFrame = [&](const QString& message) {
+                    ProjectError error;
+                    error.code = "BAD_REQUEST";
+                    error.message = message;
+                    socket->write(framed(responseJson(QJsonValue(QJsonValue::Null), {}, error)));
+                    socket->flush();
+                    socket->waitForBytesWritten(1000);
+                    socket->disconnectFromServer();
+                };
+                if (frameType != 0x01 || flags != 0 || reserved != 0) {
+                    buffer->clear();
+                    rejectFrame("invalid IPC v2 JSON frame header");
+                    return;
+                }
+                if (length == 0 || length > 1024 * 1024) {
+                    buffer->clear();
+                    rejectFrame("invalid IPC v2 JSON frame size");
+                    return;
+                }
+                if (buffer->size() < static_cast<qsizetype>(8 + length)) return;
+                const QByteArray frame = buffer->mid(8, length);
+                buffer->remove(0, static_cast<qsizetype>(8 + length));
                 QJsonParseError parse;
                 const QJsonDocument doc = QJsonDocument::fromJson(frame, &parse);
                 QJsonValue id(QJsonValue::Null);

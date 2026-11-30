@@ -88,10 +88,10 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
     QVERIFY2(QFileInfo(fixtureExecutable()).isExecutable(), qPrintable(fixtureExecutable()));
     const QString record = QDir(temp.path()).filePath("events.log");
     const QJsonArray modules{
-        module("fg-data", "v1", {}, record),
-        module("fg-ops", "v1", {"fg-data"}, record),
-        module("fg-device", "v1", {"fg-data"}, record),
-        module("fg-media", "v1", {"fg-data", "fg-device"}, record),
+        module("fg-data", "v2", {}, record),
+        module("fg-ops", "v2", {"fg-data"}, record),
+        module("fg-device", "v2", {"fg-data"}, record),
+        module("fg-media", "v2", {"fg-data", "fg-device"}, record),
         module("fg-egress", "v2", {"fg-data"}, record),
         module("fg-core", "v2", {"fg-data", "fg-ops", "fg-device", "fg-media", "fg-egress"}, record)};
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
@@ -159,7 +159,7 @@ void SupervisorSelftest::readyGateFailureRollsBack() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
     const QString record = QDir(temp.path()).filePath("events.log");
-    const QJsonArray modules{module("fg-data", "v1", {}, record),
+    const QJsonArray modules{module("fg-data", "v2", {}, record),
                              module("fg-core", "v2", {"fg-data"}, record,
                                     QStringLiteral("DEGRADED"))};
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");

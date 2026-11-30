@@ -1,10 +1,10 @@
 # FactoryGuard IPC v2 Draft
 
-- 状态：`PARTIAL IMPLEMENTATION / DRAFT`
+- 状态：`IMPLEMENTED FOR PRODUCT RUNTIME FRAMES / DRAFT METHODS`
 - 契约版本：`ipc/v2`
 - 冻结日期：2026-11-30
 - 适用范围：纯 C++ v2 产品运行时
-- 当前事实：supervisor 与 `fg-egress` 的管理面使用本文的 typed v2 帧；四个业务模块与 `fg-core` 仍使用 `ipc-v1.md` 的 4 字节长度前缀。本阶段不把混用协议宣称为统一 v2 完成。
+- 当前事实：`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress` 与 supervisor 已使用本文的 8 字节 typed v2 帧。v1 编码仅作为 supervisor/客户端的显式兼容测试能力保留，不是产品默认协议；正式 manifest 必须选择 `v2`。
 
 本文冻结 v2 的目标接口，不代表这些 socket、方法或二进制流已经实现。实现进度必须由 CTest、doctor 和黑盒验收报告单独证明。
 
@@ -197,7 +197,7 @@ supervisor socket 只允许本机管理客户端连接。允许方法：
       "arguments": [],
       "workingDirectory": "/opt/factoryguard",
       "environment": {"FG_RUN_DIR": "/run/factoryguard"},
-      "protocol": "v1",
+      "protocol": "v2",
       "dependsOn": [],
       "autoStart": true,
       "startupTimeoutMs": 10000,
@@ -218,7 +218,7 @@ supervisor socket 只允许本机管理客户端连接。允许方法：
 | `arguments` | 字符串数组，按原样传给 `QProcess`，不经过 shell |
 | `workingDirectory` | 可省略；存在时必须是绝对目录 |
 | `environment` | 可省略；只允许字符串键值，不继承 manifest 外的隐式秘密 |
-| `protocol` | 只能是 `v1` 或 `v2`；决定 `doctor.get` 与 `shutdown` 的帧格式 |
+| `protocol` | 产品 manifest 必须为 `v2`；`v1` 只保留给显式兼容测试，不得作为正式部署配置 |
 | `dependsOn` | 必须引用 manifest 中已存在模块，且依赖图无环 |
 | `autoStart` | 默认 `true`；固定核心模块不得关闭 |
 | `startupTimeoutMs` | 进程启动和首次 doctor 门禁的总期限，范围 `200..30000` |
@@ -250,7 +250,7 @@ fg-data -> fg-ops -> fg-device -> fg-media -> fg-egress -> fg-core
 - `v1`：4 字节小端 payload 长度 + UTF-8 JSON。
 - `v2`：本文第 3 节的 8 字节头 + UTF-8 JSON。
 
-混合协议是当前迁移事实，不表示统一 v2 已完成。supervisor 必须分别编码和解析，不能把 v2 帧写给 v1 模块。
+产品运行时的所有模块使用 `v2`。supervisor 的 `v1` 编解码只用于迁移兼容测试；不能把 v2 帧写给显式声明为 v1 的测试夹具。
 
 ### 6.3 停止顺序与协议兼容
 
