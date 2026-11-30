@@ -101,7 +101,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
         <div class="panel-head"><div><span>运行状态</span><small>5 秒刷新</small></div></div>
         <template v-if="ops">
           <div class="meter-row"><span>CPU</span><el-progress :percentage="Math.round(ops.host.cpuPercent)" :show-text="false" /><b>{{ ops.host.cpuPercent.toFixed(1) }}%</b></div>
-          <div class="meter-row"><span>内存</span><el-progress :percentage="ops.host.memoryPercent" :show-text="false" /><b>{{ ops.host.memoryPercent }}%</b></div>
+          <div class="meter-row"><span>内存</span><el-progress :percentage="Math.round(ops.host.memoryPercent)" :show-text="false" /><b>{{ ops.host.memoryPercent.toFixed(1) }}%</b></div>
           <div class="module-list">
             <span v-for="module in ops.moduleDoctors" :key="module.name" :class="module.status"><i />{{ module.name }}</span>
           </div>

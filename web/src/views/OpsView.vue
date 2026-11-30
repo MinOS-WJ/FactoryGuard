@@ -10,6 +10,8 @@ const auth = useAuthStore()
 const data = ref<OpsStatus | null>(null)
 const loading = ref(true)
 const restarting = ref('')
+const refreshing = ref(false)
+let refreshTimer: number | undefined
 
 const diskPercent = computed(() => {
   if (!data.value) return 0
@@ -31,15 +33,22 @@ function moduleStatusType(status: string) {
   return 'danger'
 }
 
-async function load() {
-  loading.value = true
+async function load(background = false) {
+  if (refreshing.value) return
+  refreshing.value = true
+  if (!background) loading.value = true
   try {
     data.value = await api<OpsStatus>('/api/ops/status')
   } catch (error) {
-    ElMessage.error(errorMessage(error))
+    if (!background) ElMessage.error(errorMessage(error))
   } finally {
-    loading.value = false
+    refreshing.value = false
+    if (!background) loading.value = false
   }
+}
+
+function refresh() {
+  void load(true)
 }
 
 async function restart(name: string) {
@@ -56,22 +65,26 @@ async function restart(name: string) {
 }
 
 onMounted(() => {
-  load()
-  window.addEventListener('fg:event', load)
+  void load()
+  refreshTimer = window.setInterval(refresh, 1000)
+  window.addEventListener('fg:event', refresh)
 })
-onBeforeUnmount(() => window.removeEventListener('fg:event', load))
+onBeforeUnmount(() => {
+  if (refreshTimer) window.clearInterval(refreshTimer)
+  window.removeEventListener('fg:event', refresh)
+})
 </script>
 
 <template>
   <div v-loading="loading" class="page-stack">
     <section class="section-toolbar">
-      <p>主机指标与模块健康快照，每 5 秒刷新；服务器状态权限不参与媒体预览授权。</p>
+      <p>主机指标与模块健康每 1 秒实时刷新；服务器状态权限不参与媒体预览授权。</p>
       <el-button :icon="Refresh" @click="load">刷新快照</el-button>
     </section>
 
     <section v-if="data?.host" class="metric-grid">
       <article class="metric-card"><div class="metric-icon"><el-icon><Cpu /></el-icon></div><span>CPU</span><b>{{ data.host.cpuPercent.toFixed(1) }}%</b><el-progress :percentage="Math.round(data.host.cpuPercent)" :show-text="false" /></article>
-      <article class="metric-card"><span>内存</span><b>{{ data.host.memoryPercent }}%</b><el-progress :percentage="data.host.memoryPercent" :show-text="false" /></article>
+      <article class="metric-card"><span>内存</span><b>{{ data.host.memoryPercent.toFixed(1) }}%</b><el-progress :percentage="Math.round(data.host.memoryPercent)" :show-text="false" /></article>
       <article class="metric-card"><span>磁盘</span><b>{{ diskPercent }}%</b><el-progress :percentage="diskPercent" :show-text="false" /></article>
       <article class="metric-card"><span>句柄</span><b>{{ data.host.handleCount }}</b><small>进程 {{ data.host.processId }}</small></article>
     </section>
