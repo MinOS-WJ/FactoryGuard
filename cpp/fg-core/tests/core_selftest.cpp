@@ -1,4 +1,5 @@
 #include "core_server.h"
+#include "ipc_client.h"
 
 #include <QDir>
 #include <QEventLoop>
@@ -7,20 +8,26 @@
 #include <QHttpHeaders>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSignalSpy>
+#include <QSemaphore>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QThread>
 #include <QUrl>
 #include <QWebSocket>
 
 #include <optional>
 
 using factoryguard::core::CoreServer;
+using factoryguard::core::IpcClient;
+using factoryguard::core::IpcClientError;
 
 namespace {
 
@@ -90,6 +97,88 @@ QByteArray statusLine(const QByteArray& response) {
     return response.left(response.indexOf("\r\n"));
 }
 
+class OneShotIpcServer final : public QThread {
+public:
+    OneShotIpcServer(QString socketPath, QJsonObject result, QByteArray binary = {},
+                     QJsonObject error = {})
+        : socketPath_(std::move(socketPath)),
+          result_(std::move(result)),
+          binary_(std::move(binary)),
+          error_(std::move(error)) {}
+
+    QJsonObject request;
+    QString failure;
+
+    bool waitUntilReady(int timeoutMs = 5000) { return ready_.tryAcquire(1, timeoutMs); }
+
+protected:
+    void run() override {
+        QFile::remove(socketPath_);
+        QLocalServer server;
+        if (!server.listen(socketPath_)) {
+            failure = server.errorString();
+            ready_.release();
+            return;
+        }
+        ready_.release();
+        QLocalSocket* socket = nullptr;
+        if (!server.waitForNewConnection(5000)) {
+            failure = QStringLiteral("timed out waiting for IPC client");
+            return;
+        }
+        socket = server.nextPendingConnection();
+        if (!socket) {
+            failure = QStringLiteral("no pending IPC connection");
+            return;
+        }
+        auto readFrame = [&](qint64 maxSize) -> QByteArray {
+            QByteArray header;
+            while (header.size() < 4) {
+                if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
+                header.append(socket->read(4 - header.size()));
+            }
+            const quint32 size = static_cast<quint8>(header[0])
+                | (static_cast<quint32>(static_cast<quint8>(header[1])) << 8)
+                | (static_cast<quint32>(static_cast<quint8>(header[2])) << 16)
+                | (static_cast<quint32>(static_cast<quint8>(header[3])) << 24);
+            if (size == 0 || static_cast<qint64>(size) > maxSize) return {};
+            QByteArray payload;
+            while (payload.size() < static_cast<qsizetype>(size)) {
+                if (socket->bytesAvailable() <= 0 && !socket->waitForReadyRead(5000)) return {};
+                payload.append(socket->read(size - payload.size()));
+            }
+            return payload;
+        };
+        auto writeFrame = [&](const QByteArray& payload) {
+            const quint32 size = static_cast<quint32>(payload.size());
+            QByteArray frame;
+            frame.append(static_cast<char>(size & 0xff));
+            frame.append(static_cast<char>((size >> 8) & 0xff));
+            frame.append(static_cast<char>((size >> 16) & 0xff));
+            frame.append(static_cast<char>((size >> 24) & 0xff));
+            frame.append(payload);
+            socket->write(frame);
+            if (socket->bytesToWrite() > 0) socket->waitForBytesWritten(5000);
+        };
+        request = QJsonDocument::fromJson(readFrame(1024 * 1024)).object();
+        if (!binary_.isEmpty()) result_.insert(QStringLiteral("binaryLength"), binary_.size());
+        const QJsonObject response{{"jsonrpc", QStringLiteral("2.0")},
+                                   {"id", request.value(QStringLiteral("id"))},
+                                   {"result", error_.isEmpty() ? QJsonValue(result_) : QJsonValue(QJsonValue::Null)},
+                                   {"error", error_.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error_)}};
+        writeFrame(QJsonDocument(response).toJson(QJsonDocument::Compact));
+        if (!error_.isEmpty() || binary_.isEmpty()) return;
+        writeFrame(binary_);
+    }
+
+private:
+    QString socketPath_;
+    QJsonObject result_;
+    QByteArray binary_;
+    QJsonObject error_;
+    QSemaphore ready_;
+};
+
 } // namespace
 
 class CoreSelftest final : public QObject {
@@ -103,6 +192,7 @@ private slots:
     void rangeAndHead();
     void chunkedStreamingDoesNotBlockOtherClients();
     void websocketHelloAndPing();
+    void ipcClientRoundTrip();
     void cleanupTestCase();
 
 private:
@@ -289,6 +379,53 @@ void CoreSelftest::websocketHelloAndPing() {
     QCOMPARE(pong.value(QStringLiteral("type")).toString(), QStringLiteral("pong"));
     QVERIFY(!pong.value(QStringLiteral("serverTime")).toString().isEmpty());
     socket.close();
+}
+
+void CoreSelftest::ipcClientRoundTrip() {
+    const QString socketPath = tempDir_.filePath(QStringLiteral("ipc-success.sock"));
+    OneShotIpcServer server(socketPath, QJsonObject{{"ok", true}},
+                            QByteArray::fromHex("00010203ff"));
+    server.start();
+    QVERIFY(server.waitUntilReady());
+    const IpcClient client(QStringLiteral("data"), socketPath, 5000);
+    std::optional<factoryguard::core::IpcReply> reply;
+    QString callError;
+    try {
+        reply = client.call(QStringLiteral("probe.echo"),
+                            QJsonObject{{"value", QStringLiteral("测试")}});
+    } catch (const IpcClientError& error) {
+        callError = error.message;
+    }
+    QVERIFY2(server.wait(6000), "IPC fixture did not stop");
+    QVERIFY2(server.failure.isEmpty(), qPrintable(server.failure));
+    QVERIFY2(callError.isEmpty(), qPrintable(callError));
+    QVERIFY(reply.has_value());
+    QVERIFY(reply->result.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(reply->binary, QByteArray::fromHex("00010203ff"));
+    QCOMPARE(server.request.value(QStringLiteral("jsonrpc")).toString(), QStringLiteral("2.0"));
+    QCOMPARE(server.request.value(QStringLiteral("method")).toString(), QStringLiteral("probe.echo"));
+    QCOMPARE(server.request.value(QStringLiteral("params")).toObject()
+                 .value(QStringLiteral("value")).toString(),
+             QStringLiteral("测试"));
+
+    const QString errorPath = tempDir_.filePath(QStringLiteral("ipc-error.sock"));
+    OneShotIpcServer errorServer(errorPath, {}, {},
+                                 QJsonObject{{"code", QStringLiteral("FORBIDDEN")},
+                                             {"message", QStringLiteral("denied")},
+                                             {"retryable", false}});
+    errorServer.start();
+    QVERIFY(errorServer.waitUntilReady());
+    const IpcClient errorClient(QStringLiteral("data"), errorPath, 5000);
+    bool rejected = false;
+    try {
+        errorClient.call(QStringLiteral("probe.error"));
+    } catch (const IpcClientError& error) {
+        rejected = error.code == QStringLiteral("FORBIDDEN")
+            && error.message == QStringLiteral("denied") && !error.retryable;
+    }
+    QVERIFY2(errorServer.wait(6000), "IPC error fixture did not stop");
+    QVERIFY2(errorServer.failure.isEmpty(), qPrintable(errorServer.failure));
+    QVERIFY(rejected);
 }
 
 void CoreSelftest::cleanupTestCase() {

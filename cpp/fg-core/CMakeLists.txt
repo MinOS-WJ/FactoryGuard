@@ -9,6 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network HttpServer WebSockets Test)
 
 add_library(fg_core_runtime STATIC
   src/core_server.cpp
+  src/ipc_client.cpp
 )
 target_include_directories(fg_core_runtime PUBLIC include PRIVATE src)
 target_link_libraries(fg_core_runtime PUBLIC Qt6::Core Qt6::Network Qt6::HttpServer Qt6::WebSockets)
