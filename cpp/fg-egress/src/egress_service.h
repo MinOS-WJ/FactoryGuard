@@ -6,6 +6,8 @@
 #include <QStringList>
 #include <QUrl>
 
+class QNetworkAccessManager;
+
 class QLocalServer;
 class QLocalSocket;
 
@@ -37,6 +39,7 @@ private:
                       const QJsonObject& error);
 
     QSet<QString> allowedOrigins_;
+    QNetworkAccessManager* network_ = nullptr;
     QLocalServer* server_ = nullptr;
     QString runtimeDirectory_;
     QString startedAt_;

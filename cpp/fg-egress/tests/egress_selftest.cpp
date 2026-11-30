@@ -2,6 +2,7 @@
 #include "fg_egress.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -11,7 +12,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QMessageAuthenticationCode>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
@@ -73,6 +77,7 @@ class EgressSelftest final : public QObject {
 
 private slots:
     void protocolAllowlistAndPermissions();
+    void webhookTransport();
     void malformedFrameIsRejected();
 };
 
@@ -121,7 +126,7 @@ void EgressSelftest::protocolAllowlistAndPermissions() {
     QCOMPARE(response.value("result").toObject().value("allowed").toBool(), false);
 
     response = call(socket, "egress.webhook.send", {{"url", "https://api.example.com/hook"}});
-    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("NOT_IMPLEMENTED"));
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
 
     QSignalSpy shutdownSpy(&service, &EgressService::shutdownRequested);
     response = call(socket, "shutdown");
@@ -129,6 +134,103 @@ void EgressSelftest::protocolAllowlistAndPermissions() {
     QTRY_COMPARE_WITH_TIMEOUT(shutdownSpy.count(), 1, 2000);
     QCOMPARE(service.doctor().value("status").toString(), QStringLiteral("STOPPING"));
     QVERIFY(!QFileInfo::exists(service.socketPath()));
+}
+
+void EgressSelftest::webhookTransport() {
+    QTcpServer http;
+    QVERIFY2(http.listen(QHostAddress::LocalHost, 0), qPrintable(http.errorString()));
+    const quint16 port = http.serverPort();
+    QByteArray captured;
+    int nextStatus = 204;
+    QByteArray nextLocation;
+    QObject::connect(&http, &QTcpServer::newConnection, &http, [&] {
+        while (QTcpSocket* peer = http.nextPendingConnection()) {
+            auto* request = new QByteArray;
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer, request] {
+                request->append(peer->readAll());
+                const qsizetype headerEnd = request->indexOf("\r\n\r\n");
+                if (headerEnd < 0) return;
+                qsizetype bodyLength = 0;
+                for (const QByteArray& line : request->left(headerEnd).split('\n')) {
+                    const QByteArray trimmed = line.trimmed();
+                    if (trimmed.toLower().startsWith("content-length:")) {
+                        bodyLength = trimmed.mid(trimmed.indexOf(':') + 1).trimmed().toLongLong();
+                    }
+                }
+                if (request->size() < headerEnd + 4 + bodyLength) return;
+                captured = *request;
+                QByteArray response = "HTTP/1.1 " + QByteArray::number(nextStatus) + " Test\r\n";
+                if (!nextLocation.isEmpty()) response += "Location: " + nextLocation + "\r\n";
+                response += "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                peer->write(response);
+                peer->disconnectFromHost();
+                request->clear();
+            });
+            QObject::connect(peer, &QTcpSocket::disconnected, peer, [peer, request] {
+                delete request;
+                peer->deleteLater();
+            });
+        }
+    });
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    EgressService service;
+    QString error;
+    QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port)}, &error),
+             qPrintable(error));
+    QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
+    QLocalSocket socket;
+    socket.connectToServer(service.socketPath());
+    QVERIFY2(socket.waitForConnected(2000), qPrintable(socket.errorString()));
+
+    const QString target = QStringLiteral("http://127.0.0.1:%1/hook").arg(port);
+    const QJsonObject payload{{"type", "incident.created"}, {"incidentId", "incident-1"}};
+    QJsonObject response = call(socket, "egress.webhook.send",
+                                {{"url", target},
+                                 {"payload", payload},
+                                 {"secret", "top-secret"},
+                                 {"idempotencyKey", "evidence:123"},
+                                 {"eventType", "incident.created"}});
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QCOMPARE(response.value("result").toObject().value("sent").toBool(), true);
+    QCOMPARE(response.value("result").toObject().value("statusCode").toInt(), 204);
+    const QByteArray normalizedHeaders = captured.toLower();
+    QVERIFY(captured.startsWith("POST /hook HTTP/1.1\r\n"));
+    QVERIFY(normalizedHeaders.contains("content-type: application/json\r\n"));
+    QVERIFY(normalizedHeaders.contains("idempotency-key: evidence:123\r\n"));
+    QVERIFY(normalizedHeaders.contains("x-factoryguard-event: incident.created\r\n"));
+    QMessageAuthenticationCode mac(QCryptographicHash::Sha256);
+    mac.setKey(QByteArray("top-secret"));
+    mac.addData(QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    QVERIFY(normalizedHeaders.contains("x-factoryguard-signature: sha256=" + mac.result().toHex()
+                                       + "\r\n"));
+
+    response = call(socket, "egress.webhook.send",
+                    {{"url", "http://127.0.0.1:1/hook"}, {"payload", payload}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("FORBIDDEN"));
+
+    response = call(socket, "egress.webhook.send", {{"url", target}, {"payload", QJsonArray{}}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    response = call(socket, "egress.webhook.send",
+                    {{"url", target},
+                     {"payload", QJsonObject{{"value", QString(300 * 1024, QLatin1Char('x'))}}}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    nextStatus = 500;
+    response = call(socket, "egress.webhook.send", {{"url", target}, {"payload", payload}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REJECTED"));
+
+    nextStatus = 302;
+    nextLocation = "/must-not-follow";
+    response = call(socket, "egress.webhook.send", {{"url", target}, {"payload", payload}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REDIRECT_REJECTED"));
+
+    response = call(socket, "shutdown");
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
 }
 
 void EgressSelftest::malformedFrameIsRejected() {

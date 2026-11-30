@@ -3,6 +3,7 @@
 #include "fg_egress.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -11,6 +12,12 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMessageAuthenticationCode>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRegularExpression>
+#include <QEventLoop>
 #include <QTimer>
 #include <QUuid>
 
@@ -26,6 +33,9 @@ namespace factoryguard::egress {
 namespace {
 
 constexpr quint8 kJsonFrame = 0x01;
+constexpr qsizetype kMaxWebhookPayloadBytes = 256 * 1024;
+constexpr qsizetype kMaxWebhookResponseBytes = 4096;
+constexpr int kWebhookTimeoutMs = 10'000;
 
 QJsonObject ipcError(const QString& code, const QString& message, bool retryable = false) {
     return QJsonObject{{"code", code}, {"message", message}, {"retryable", retryable}, {"details", QJsonObject{}}};
@@ -109,7 +119,8 @@ QString normalizedOrigin(const QUrl& url, bool* valid) {
 
 } // namespace
 
-EgressService::EgressService(QObject* parent) : QObject(parent) {}
+EgressService::EgressService(QObject* parent)
+    : QObject(parent), network_(new QNetworkAccessManager(this)) {}
 
 bool EgressService::setAllowedOrigins(const QStringList& origins, QString* errorMessage) {
     QSet<QString> parsed;
@@ -303,8 +314,108 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
                      {});
         return;
     }
-    if (method == "egress.llm.complete" || method == "egress.webhook.send"
-        || method == "egress.smtp.send" || method == "egress.sms.send") {
+    if (method == "egress.webhook.send") {
+        const QUrl target(params.value("url").toString(), QUrl::StrictMode);
+        if (!isAllowed(target)) {
+            sendResponse(socket, id, {}, ipcError("FORBIDDEN", "webhook origin is not allowed"));
+            return;
+        }
+        if (!params.value("payload").isObject()) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "webhook payload must be a JSON object"));
+            return;
+        }
+        const QByteArray body = QJsonDocument(params.value("payload").toObject())
+                                    .toJson(QJsonDocument::Compact);
+        if (body.isEmpty() || body.size() > kMaxWebhookPayloadBytes) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "webhook payload exceeds the limit"));
+            return;
+        }
+        const QString secret = params.value("secret").toString();
+        if (secret.size() > 4096) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "webhook secret is too large"));
+            return;
+        }
+
+        QNetworkRequest request(target);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::ManualRedirectPolicy);
+        request.setTransferTimeout(kWebhookTimeoutMs);
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        request.setRawHeader("Accept", "application/json");
+        request.setRawHeader("User-Agent", "FactoryGuard-egress/0.1");
+        const QString idempotencyKey = params.value("idempotencyKey").toString();
+        if (!idempotencyKey.isEmpty()) {
+            static const QRegularExpression keyPattern(QStringLiteral("^[A-Za-z0-9._:-]{1,128}$"));
+            if (!keyPattern.match(idempotencyKey).hasMatch()) {
+                sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid idempotencyKey"));
+                return;
+            }
+            request.setRawHeader("Idempotency-Key", idempotencyKey.toLatin1());
+        }
+        const QString eventType = params.value("eventType").toString();
+        if (!eventType.isEmpty()) {
+            static const QRegularExpression eventPattern(QStringLiteral("^[A-Za-z0-9._:-]{1,64}$"));
+            if (!eventPattern.match(eventType).hasMatch()) {
+                sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid eventType"));
+                return;
+            }
+            request.setRawHeader("X-FactoryGuard-Event", eventType.toLatin1());
+        }
+        if (!secret.isEmpty()) {
+            QMessageAuthenticationCode mac(QCryptographicHash::Sha256);
+            mac.setKey(secret.toUtf8());
+            mac.addData(body);
+            request.setRawHeader("X-FactoryGuard-Signature",
+                                 "sha256=" + mac.result().toHex());
+        }
+
+        QNetworkReply* reply = network_->post(request, body);
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        if (!reply->isFinished()) {
+            timeout.start(kWebhookTimeoutMs + 1000);
+            loop.exec();
+        }
+        if (!reply->isFinished()) {
+            reply->abort();
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("TIMEOUT", "webhook request timed out", true));
+            return;
+        }
+
+        const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const qint64 responseBytes = reply->bytesAvailable();
+        if (responseBytes > kMaxWebhookResponseBytes) {
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("UPSTREAM_REJECTED", "webhook response exceeds the limit"));
+            return;
+        }
+        const QNetworkReply::NetworkError networkError = reply->error();
+        if (networkError != QNetworkReply::NoError && statusCode == 0) {
+            const QString message = reply->errorString();
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("UNAVAILABLE", message, true));
+            return;
+        }
+        reply->deleteLater();
+        if (statusCode >= 300 && statusCode < 400) {
+            sendResponse(socket, id, {}, ipcError("UPSTREAM_REDIRECT_REJECTED",
+                                                 "webhook redirects are not allowed"));
+            return;
+        }
+        if (statusCode < 200 || statusCode >= 300) {
+            sendResponse(socket, id, {}, ipcError("UPSTREAM_REJECTED",
+                                                 "webhook endpoint returned a non-2xx status"));
+            return;
+        }
+        sendResponse(socket, id, QJsonObject{{"sent", true}, {"statusCode", statusCode}}, {});
+        return;
+    }
+    if (method == "egress.llm.complete" || method == "egress.smtp.send"
+        || method == "egress.sms.send") {
         sendResponse(socket, id, {},
                      ipcError("NOT_IMPLEMENTED",
                               "provider transport is not enabled until secret handoff and fixed payload validation exist"));
