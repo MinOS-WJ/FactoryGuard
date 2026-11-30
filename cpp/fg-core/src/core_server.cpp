@@ -114,6 +114,35 @@ QJsonObject parseJsonObject(const QHttpServerRequest& request) {
     return document.object();
 }
 
+QJsonValue redactOperationalValue(const QJsonValue& value) {
+    static const QSet<QString> sensitiveKeys{
+        QStringLiteral("hostname"), QStringLiteral("host_name"), QStringLiteral("path"),
+        QStringLiteral("filepath"), QStringLiteral("file_path"), QStringLiteral("command"),
+        QStringLiteral("commandline"), QStringLiteral("command_line"), QStringLiteral("cmdline"),
+        QStringLiteral("pid"), QStringLiteral("ppid"), QStringLiteral("processid"),
+        QStringLiteral("executable"), QStringLiteral("exe"), QStringLiteral("username"),
+        QStringLiteral("user"), QStringLiteral("address"), QStringLiteral("deviceurl"),
+        QStringLiteral("device_url")
+    };
+    if (value.isObject()) {
+        QJsonObject output;
+        const QJsonObject object = value.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            if (sensitiveKeys.contains(it.key().toLower())) continue;
+            output.insert(it.key(), redactOperationalValue(it.value()));
+        }
+        return output;
+    }
+    if (value.isArray()) {
+        QJsonArray output;
+        for (const QJsonValue& item : value.toArray()) {
+            output.append(redactOperationalValue(item));
+        }
+        return output;
+    }
+    return value;
+}
+
 QString cookieAttributes(bool secure) {
     return QStringLiteral("; Path=/; SameSite=Lax") + (secure ? QStringLiteral("; Secure") : QString());
 }
@@ -354,6 +383,20 @@ void CoreServer::registerCommonRoutes() {
                   });
     server_.route(QStringLiteral("/api/audit"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return audit(request); });
+    server_.route(QStringLiteral("/api/ops/status"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return opsStatus(request); });
+    server_.route(QStringLiteral("/api/ops/metrics"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return opsMetrics(request); });
+    server_.route(QStringLiteral("/api/ops/alerts"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return opsAlerts(request); });
+    server_.route(QStringLiteral("/api/ops/alerts/<arg>/ack"), QHttpServerRequest::Method::Post,
+                  [this](const QString& alertId, const QHttpServerRequest& request) {
+                      return acknowledgeOpsAlert(request, alertId);
+                  });
+    server_.route(QStringLiteral("/api/ops/modules/<arg>/restart"), QHttpServerRequest::Method::Post,
+                  [this](const QString& moduleName, const QHttpServerRequest& request) {
+                      return restartModule(request, moduleName);
+                  });
     server_.route(QStringLiteral("/api/hls/<arg>/index.m3u8"), QHttpServerRequest::Method::Get,
                   [this](const QString& sessionId, const QHttpServerRequest& request) {
                       return hlsPlaylist(request, sessionId);
@@ -1446,18 +1489,13 @@ QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& reque
     }
 }
 
-QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
-                                         const QString& method, const QJsonObject& params,
-                                         const QString& permission, bool rootOnly) {
+QHttpServerResponse CoreServer::opsStatus(const QHttpServerRequest& request) {
     try {
         const QJsonObject context = requireSession(request);
-        if (rootOnly) requireRoot(context);
-        else if (!permission.isEmpty()) requirePermission(context, permission);
-        QJsonObject callParams = params;
-        callParams.insert(QStringLiteral("requesterUserId"),
-                          context.value(QStringLiteral("user")).toObject()
-                              .value(QStringLiteral("id")).toString());
-        return jsonResponse(callData(method, callParams).result);
+        requirePermission(context, QStringLiteral("ops.server.view"));
+        const QJsonObject snapshot = callOps(QStringLiteral("ops.status")).result;
+        const bool detail = hasPermission(context, QStringLiteral("ops.server.detail"));
+        return jsonResponse(detail ? snapshot : redactOperationalValue(snapshot).toObject());
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -1465,12 +1503,89 @@ QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
     }
 }
 
-QHttpServerResponse CoreServer::dataWrite(const QHttpServerRequest& request,
-                                          const QString& method, const QJsonObject& params,
-                                          const QString& permission, bool rootOnly) {
+QHttpServerResponse CoreServer::opsMetrics(const QHttpServerRequest& request) {
+    const QUrlQuery query(request.url());
+    const int limit = qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded).toInt(), 1000);
+    QJsonObject params{{"limit", limit}};
+    const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
+    if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
+    return dataRead(request, QStringLiteral("ops.metrics.query"), params,
+                    QStringLiteral("ops.server.view"));
+}
+
+QHttpServerResponse CoreServer::opsAlerts(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, QStringLiteral("ops.server.view"));
+        requirePermission(context, QStringLiteral("ops.alert.view"));
+        const QUrlQuery query(request.url());
+        QJsonObject params{{"limit", qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded).toInt(), 200)}};
+        const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
+        if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
+        params.insert(QStringLiteral("requesterUserId"),
+                      context.value(QStringLiteral("user")).toObject()
+                          .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(QStringLiteral("ops.alerts.list"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::acknowledgeOpsAlert(const QHttpServerRequest& request,
+                                                    const QString& alertId) {
+    try {
+        if (alertId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "alert not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requirePermission(context, QStringLiteral("ops.server.view"));
+        requirePermission(context, QStringLiteral("ops.alert.ack"));
+        const QJsonObject result = callData(
+            QStringLiteral("ops.alert.ack"),
+            QJsonObject{{"requesterUserId", context.value(QStringLiteral("user")).toObject()
+                                               .value(QStringLiteral("id")).toString()},
+                        {"alertId", alertId}}).result;
+        return jsonResponse(result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::restartModule(const QHttpServerRequest& request,
+                                              const QString& moduleName) {
     try {
         const QJsonObject context = requireSession(request);
         requireCsrf(request);
+        requireRoot(context);
+        static const QSet<QString> restartable{
+            QStringLiteral("fg-data"), QStringLiteral("fg-device"), QStringLiteral("fg-media"),
+            QStringLiteral("fg-ops"), QStringLiteral("fg-egress")
+        };
+        if (!restartable.contains(moduleName)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "module not found"};
+        }
+        const QJsonObject result = callSupervisor(
+            QStringLiteral("supervisor.process.restart"), QJsonObject{{"name", moduleName}}).result;
+        return jsonResponse(result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,
+                                         const QString& method, const QJsonObject& params,
+                                         const QString& permission, bool rootOnly) {
+    try {
+        const QJsonObject context = requireSession(request);
         if (rootOnly) requireRoot(context);
         else if (!permission.isEmpty()) requirePermission(context, permission);
         QJsonObject callParams = params;

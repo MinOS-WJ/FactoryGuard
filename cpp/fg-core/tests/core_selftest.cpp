@@ -337,6 +337,7 @@ private slots:
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
     void userAdministrationRoutes();
+    void opsRoutes();
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
     void hlsProxyFlow();
@@ -934,6 +935,173 @@ void CoreSelftest::userAdministrationRoutes() {
     QCOMPARE(scopeParams.value(QStringLiteral("userId")).toString(), QStringLiteral("user-new"));
     QCOMPARE(scopeParams.value(QStringLiteral("requesterUserId")).toString(),
              QStringLiteral("user-root"));
+}
+
+void CoreSelftest::opsRoutes() {
+    const QJsonObject rootUser{{"id", QStringLiteral("user-root")},
+                               {"username", QStringLiteral("root")},
+                               {"displayName", QStringLiteral("Root")},
+                               {"isRoot", true}};
+    const QJsonObject rootContext{{"user", rootUser},
+                                  {"permissions", QJsonArray{}},
+                                  {"siteIds", QJsonArray{}},
+                                  {"authzVersion", 1}};
+    const QJsonObject operatorUser{{"id", QStringLiteral("user-op")},
+                                   {"username", QStringLiteral("operator")},
+                                   {"displayName", QStringLiteral("Operator")},
+                                   {"isRoot", false}};
+    const QJsonObject operatorContext{
+        {"user", operatorUser},
+        {"permissions", QJsonArray{QStringLiteral("ops.server.view"),
+                                   QStringLiteral("ops.alert.view"),
+                                   QStringLiteral("ops.alert.ack")}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"authzVersion", 3}};
+    const auto validateRoot = IpcScriptEntry{QStringLiteral("auth.validate"), rootContext, {}, {}};
+    const auto validateOperator =
+        IpcScriptEntry{QStringLiteral("auth.validate"), operatorContext, {}, {}};
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        validateOperator,
+        validateOperator,
+        {QStringLiteral("ops.metrics.query"),
+         QJsonObject{{"samples", QJsonArray{QJsonObject{{"sampledAt", "2026-11-30T10:00:00Z"},
+                                                       {"metricGroup", "host"}}}}}, {}, {}},
+        validateOperator,
+        {QStringLiteral("ops.alerts.list"),
+         QJsonObject{{"alerts", QJsonArray{QJsonObject{{"id", "alert-1"},
+                                                       {"siteId", "site-a"},
+                                                       {"status", "OPEN"}}}}}, {}, {}},
+        validateOperator,
+        {QStringLiteral("ops.alert.ack"),
+         QJsonObject{{"acknowledged", true}, {"alertId", "alert-1"},
+                     {"status", "ACKNOWLEDGED"}}, {}, {}},
+        validateOperator,
+        IpcScriptEntry{QStringLiteral("ops.alert.ack"), QJsonObject{},
+                       QJsonObject{{"code", "NOT_FOUND"},
+                                   {"message", "alert not found"},
+                                   {"retryable", false}},
+                       {}},
+        validateRoot,
+        validateOperator,
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    const QString opsSocket = tempDir_.filePath(QStringLiteral("factoryguard-ops.sock"));
+    ScriptedIpcServer opsServer(opsSocket, {
+        {QStringLiteral("ops.status"),
+         QJsonObject{{"status", "READY"},
+                     {"host", QJsonObject{{"hostname", "secret-host"},
+                                          {"cpuPercent", 12.5},
+                                          {"processId", 77},
+                                          {"commandLine", "/usr/bin/fg-ops"}}},
+                     {"modules", QJsonArray{QJsonObject{{"module", "fg-data"},
+                                                        {"status", "READY"},
+                                                        {"pid", 88}}}}}, {}, {}},
+    });
+    opsServer.start();
+    QVERIFY(opsServer.waitUntilReady());
+
+    const QString supervisorSocket =
+        tempDir_.filePath(QStringLiteral("factoryguard-supervisor.sock"));
+    ScriptedIpcServer supervisorServer(supervisorSocket, {
+        {QStringLiteral("supervisor.process.restart"),
+         QJsonObject{{"name", "fg-data"}, {"state", "RUNNING"}}, {}, {}},
+    });
+    supervisorServer.start();
+    QVERIFY(supervisorServer.waitUntilReady());
+
+    CoreServer opsServerUnderTest;
+    opsServerUnderTest.setStaticRoot(tempDir_.path());
+    opsServerUnderTest.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(opsServerUnderTest.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 opsPort = opsServerUnderTest.port();
+    const QList<QPair<QByteArray, QByteArray>> getHeaders{
+        {"Cookie", "fg_session=session-token"}
+    };
+    const QList<QPair<QByteArray, QByteArray>> postHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}
+    };
+
+    const HttpResult status = request("GET", QStringLiteral("/api/ops/status"),
+                                      getHeaders, {}, opsPort);
+    QCOMPARE(status.status, 200);
+    const QJsonObject statusBody = QJsonDocument::fromJson(status.body).object();
+    QVERIFY(!statusBody.value(QStringLiteral("host")).toObject()
+                 .contains(QStringLiteral("hostname")));
+    QVERIFY(!statusBody.value(QStringLiteral("host")).toObject()
+                 .contains(QStringLiteral("processId")));
+    QVERIFY(!statusBody.value(QStringLiteral("host")).toObject()
+                 .contains(QStringLiteral("commandLine")));
+    QVERIFY(!statusBody.value(QStringLiteral("modules")).toArray().first().toObject()
+                 .contains(QStringLiteral("pid")));
+
+    const HttpResult metrics = request(
+        "GET", QStringLiteral("/api/ops/metrics?limit=9999&siteId=site-a"), getHeaders, {}, opsPort);
+    QCOMPARE(metrics.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(metrics.body).object()
+                 .value(QStringLiteral("samples")).toArray().size(), 1);
+
+    const HttpResult alerts = request(
+        "GET", QStringLiteral("/api/ops/alerts?limit=500&siteId=site-a"), getHeaders, {}, opsPort);
+    QCOMPARE(alerts.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(alerts.body).object()
+                 .value(QStringLiteral("alerts")).toArray().size(), 1);
+
+    const HttpResult ack = request(
+        "POST", QStringLiteral("/api/ops/alerts/alert-1/ack"), postHeaders, {}, opsPort);
+    QCOMPARE(ack.status, 200);
+    QVERIFY(QJsonDocument::fromJson(ack.body).object()
+                .value(QStringLiteral("acknowledged")).toBool());
+
+    const HttpResult missingAck = request(
+        "POST", QStringLiteral("/api/ops/alerts/missing-alert/ack"), postHeaders, {}, opsPort);
+    QCOMPARE(missingAck.status, 404);
+
+    const HttpResult restarted = request(
+        "POST", QStringLiteral("/api/ops/modules/fg-data/restart"), postHeaders, {}, opsPort);
+    QCOMPARE(restarted.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(restarted.body).object()
+                 .value(QStringLiteral("state")).toString(), QStringLiteral("RUNNING"));
+
+    const HttpResult nonRootRestart = request(
+        "POST", QStringLiteral("/api/ops/modules/fg-data/restart"), postHeaders, {}, opsPort);
+    QCOMPARE(nonRootRestart.status, 403);
+
+    QVERIFY2(dataServer.wait(10000), "scripted data IPC server did not stop");
+    QVERIFY2(opsServer.wait(6000), "scripted ops IPC server did not stop");
+    QVERIFY2(supervisorServer.wait(6000), "scripted supervisor IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QVERIFY2(opsServer.failure.isEmpty(), qPrintable(opsServer.failure));
+    QVERIFY2(supervisorServer.failure.isEmpty(), qPrintable(supervisorServer.failure));
+    QCOMPARE(opsServer.methods, QStringList({QStringLiteral("ops.status")}));
+    QCOMPARE(supervisorServer.methods,
+             QStringList({QStringLiteral("supervisor.process.restart")}));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("ops.metrics.query"), QStringLiteral("auth.validate"),
+                          QStringLiteral("ops.alerts.list"), QStringLiteral("auth.validate"),
+                          QStringLiteral("ops.alert.ack"), QStringLiteral("auth.validate"),
+                          QStringLiteral("ops.alert.ack"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.validate")}));
+
+    const QJsonObject metricsParams = dataServer.requests.at(2)
+                                          .value(QStringLiteral("params")).toObject();
+    QCOMPARE(metricsParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-op"));
+    QCOMPARE(metricsParams.value(QStringLiteral("limit")).toInt(), 1000);
+    QCOMPARE(metricsParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-a"));
+    const QJsonObject alertsParams = dataServer.requests.at(4)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(alertsParams.value(QStringLiteral("limit")).toInt(), 200);
+    const QJsonObject restartParams = supervisorServer.requests.at(0)
+                                          .value(QStringLiteral("params")).toObject();
+    QCOMPARE(restartParams.value(QStringLiteral("name")).toString(), QStringLiteral("fg-data"));
 }
 
 void CoreSelftest::readOnlyBusinessRoutes() {
