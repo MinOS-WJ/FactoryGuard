@@ -234,6 +234,7 @@ Agent 固定快照持久化：
 
 - `data.ops.ingest_batch`
 - `data.ops.metrics.query`
+- `data.ops.alerts.list`
 - `data.ops.alert.ack`
 - `data.ops.alert_rule.command`
 - `data.provider.config.get`

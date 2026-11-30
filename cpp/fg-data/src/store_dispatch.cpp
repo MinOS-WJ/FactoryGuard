@@ -103,7 +103,7 @@ bool DataStore::selftest(QString* error){
     if(rootOnlyPermissionError.code!="BAD_REQUEST"){if(error)*error="root-only permission was granted";return false;}
     ProjectError permissionError;
     methodUsers("user.permission.set",QJsonObject{
-        {"requesterUserId","user-root"},{"userId",operatorId},{"permissionKeys",QJsonArray{"incident.view","ops.server.view"}}
+        {"requesterUserId","user-root"},{"userId",operatorId},{"permissionKeys",QJsonArray{"incident.view","ops.server.view","ops.alert.view","ops.alert.ack"}}
     },permissionError);
     if(permissionError.isError()){if(error)*error="permission grant failed: "+permissionError.message;return false;}
     ProjectError invalidScopeError;
@@ -139,10 +139,42 @@ bool DataStore::selftest(QString* error){
     sqlite3_bind_text(alertInsert,1,alertTs.toUtf8().constData(),-1,SQLITE_TRANSIENT);
     const bool alertInserted=sqlite3_step(alertInsert)==SQLITE_DONE;sqlite3_finalize(alertInsert);
     if(!alertInserted){if(error)*error="alert selftest insert failed";return false;}
+    ProjectError alertListError;
+    const QJsonObject openAlerts=methodOps("ops.alerts.list",QJsonObject{{"requesterUserId",operatorId}},alertListError);
+    const QJsonArray openAlertRows=openAlerts.value("alerts").toArray();
+    if(alertListError.isError()||openAlertRows.size()!=1||openAlertRows.first().toObject().value("status").toString()!="OPEN"){
+        if(error)*error="scoped open alert list failed: "+alertListError.message;return false;
+    }
+    ProjectError outsiderCreateError;
+    const QJsonObject outsiderCreated=methodUsers("user.create",QJsonObject{
+        {"requesterUserId","user-root"},{"username","selftest-outsider"},{"displayName","Selftest outsider"},
+        {"password","StrongOutsiderPassword1!"}
+    },outsiderCreateError);
+    const QString outsiderId=outsiderCreated.value("user").toObject().value("id").toString();
+    if(outsiderCreateError.isError()||outsiderId.isEmpty()){if(error)*error="outsider create failed: "+outsiderCreateError.message;return false;}
+    ProjectError outsiderPermissionError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",outsiderId},
+        {"permissionKeys",QJsonArray{"ops.server.view","ops.alert.view","ops.alert.ack"}}
+    },outsiderPermissionError);
+    if(outsiderPermissionError.isError()){if(error)*error="outsider permission grant failed: "+outsiderPermissionError.message;return false;}
+    ProjectError outsiderListError;
+    methodOps("ops.alerts.list",QJsonObject{{"requesterUserId",outsiderId}},outsiderListError);
+    if(outsiderListError.code!="FORBIDDEN"){if(error)*error="unscoped alert list was accepted";return false;}
+    ProjectError outsiderAckError;
+    methodOps("ops.alert.ack",QJsonObject{{"requesterUserId",outsiderId},{"alertId","alert-selftest"}},outsiderAckError);
+    if(outsiderAckError.code!="FORBIDDEN"){if(error)*error="unscoped alert acknowledgement was accepted";return false;}
     ProjectError alertAckError;
-    const QJsonObject acknowledged=methodOps("ops.alert.ack",QJsonObject{{"requesterUserId","user-root"},{"alertId","alert-selftest"}},alertAckError);
+    const QJsonObject acknowledged=methodOps("ops.alert.ack",QJsonObject{{"requesterUserId",operatorId},{"alertId","alert-selftest"}},alertAckError);
     if(alertAckError.isError()||acknowledged.value("status").toString()!="ACKNOWLEDGED"){
         if(error)*error="alert acknowledgement failed: "+alertAckError.message;return false;
+    }
+    ProjectError acknowledgedListError;
+    const QJsonObject acknowledgedAlerts=methodOps("ops.alerts.list",QJsonObject{{"requesterUserId",operatorId}},acknowledgedListError);
+    const QJsonArray acknowledgedAlertRows=acknowledgedAlerts.value("alerts").toArray();
+    if(acknowledgedListError.isError()||acknowledgedAlertRows.size()!=1||
+       acknowledgedAlertRows.first().toObject().value("status").toString()!="ACKNOWLEDGED"){
+        if(error)*error="acknowledged alert list failed: "+acknowledgedListError.message;return false;
     }
     ProjectError duplicateAckError;
     methodOps("ops.alert.ack",QJsonObject{{"requesterUserId","user-root"},{"alertId","alert-selftest"}},duplicateAckError);
