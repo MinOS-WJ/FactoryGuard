@@ -7,6 +7,8 @@ PYTHON="${PYTHON:-python3}"
 CMAKE="${CMAKE:-cmake}"
 MEDIAMTX_BIN="${MEDIAMTX_BIN:-$ROOT/.tools/mediamtx/mediamtx-linux-x86_64}"
 FFMPEG_BIN="${FFMPEG_BIN:-$(command -v ffmpeg || true)}"
+MEDIAMTX_CONFIG="${MEDIAMTX_CONFIG:-$(dirname "$MEDIAMTX_BIN")/mediamtx.yml}"
+MEDIAMTX_LICENSE="${MEDIAMTX_LICENSE:-$(dirname "$MEDIAMTX_BIN")/LICENSE}"
 
 if [[ ! -x "$MEDIAMTX_BIN" ]]; then
   echo "MediaMTX Linux binary not found: $MEDIAMTX_BIN" >&2
@@ -45,17 +47,19 @@ cp -a "$ROOT/web/dist/." "$TARGET/web/dist/"
   --collect-submodules starlette --collect-submodules pydantic --collect-submodules anyio \
   --collect-submodules websockets --collect-submodules httpx --collect-submodules httpcore \
   --collect-submodules dotenv --hidden-import simulators.rtsp_source \
+  --hidden-import tkinter --hidden-import tkinter.ttk \
   "$ROOT/python/launcher.py"
 cp -a "$ROOT/python/build/pyinstaller/factoryguard/." "$TARGET/"
 
 cp "$MEDIAMTX_BIN" "$TARGET/tools/mediamtx"
 chmod +x "$TARGET/tools/mediamtx"
-cp "$ROOT/.tools/mediamtx/mediamtx.yml" "$TARGET/tools/mediamtx.yml"
-cp "$ROOT/.tools/mediamtx/LICENSE" "$TARGET/tools/mediamtx-LICENSE.txt" 2>/dev/null || true
+cp "$MEDIAMTX_CONFIG" "$TARGET/tools/mediamtx.yml"
+cp "$MEDIAMTX_LICENSE" "$TARGET/tools/mediamtx-LICENSE.txt" 2>/dev/null || true
 if [[ -d "$ROOT/videos-for-test" ]]; then cp -a "$ROOT/videos-for-test" "$TARGET/"; fi
 cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$TARGET/"
 
-ROOT_PASSWORD="$("$PYTHON" -c 'import secrets; print(secrets.token_urlsafe(24))')"
+BOOTSTRAP_KEY="$("$PYTHON" -c 'import secrets; print(secrets.token_hex(16))')"
+BOOTSTRAP_KEY_HASH="$("$PYTHON" -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$BOOTSTRAP_KEY")"
 OPERATOR_PASSWORD="$("$PYTHON" -c 'import secrets; print(secrets.token_urlsafe(24))')"
 SIMULATOR_TOKEN="$("$PYTHON" -c 'import secrets; print(secrets.token_hex(16))')"
 cat >"$TARGET/.env" <<ENV
@@ -64,7 +68,8 @@ FG_PORT=9995
 FG_LOG_LEVEL=info
 FG_COOKIE_SECURE=false
 FG_LLM_ALLOWED_HOSTS=100.79.152.48
-FG_ROOT_PASSWORD=$ROOT_PASSWORD
+FG_BOOTSTRAP_KEY_HASH=$BOOTSTRAP_KEY_HASH
+FG_DEVICE_SIMULATOR_FALLBACK=1
 FG_OPERATOR_PASSWORD=$OPERATOR_PASSWORD
 FG_SIMULATOR_TOKEN=$SIMULATOR_TOKEN
 FG_FFMPEG=$FFMPEG_BIN
@@ -72,8 +77,9 @@ FG_MEDIAMTX=tools/mediamtx
 FG_VIDEO_DIR=videos-for-test
 FG_SECRET_KEY_FILE=data/.factoryguard.key
 ENV
-printf 'root=%s\noperator=%s\nsimulatorToken=%s\n' "$ROOT_PASSWORD" "$OPERATOR_PASSWORD" "$SIMULATOR_TOKEN" >"$TARGET/data/test-credentials.txt"
-chmod 600 "$TARGET/data/test-credentials.txt" "$TARGET/.env"
+printf 'root=create on first launch\noperator=%s\nsimulatorToken=%s\n' "$OPERATOR_PASSWORD" "$SIMULATOR_TOKEN" >"$TARGET/data/test-credentials.txt"
+printf 'FactoryGuard 128-bit root initialization key\n\nKEY=%s\n\nDistribute this key separately. Delete this file after root initialization.\n' "$BOOTSTRAP_KEY" >"$TARGET/INITIAL-ROOT-KEY.txt"
+chmod 600 "$TARGET/data/test-credentials.txt" "$TARGET/INITIAL-ROOT-KEY.txt" "$TARGET/.env"
 
 cat >"$TARGET/config/test-provider.json" <<'JSON'
 {

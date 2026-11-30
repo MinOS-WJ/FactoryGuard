@@ -16,7 +16,7 @@ chmod 700 "$FG_IPC_DIR"
 "$EXE" --simulator >"$LOGS/simulator.out.log" 2>"$LOGS/simulator.err.log" &
 SIM_PID=$!
 sleep 3
-"$EXE" >"$LOGS/launcher.out.log" 2>"$LOGS/launcher.err.log" &
+"$EXE" --service >"$LOGS/launcher.out.log" 2>"$LOGS/launcher.err.log" &
 APP_PID=$!
 printf '%s\n' "$APP_PID" >"$LOGS/launcher.pid"
 printf '%s\n' "$SIM_PID" >"$LOGS/simulator.pid"
