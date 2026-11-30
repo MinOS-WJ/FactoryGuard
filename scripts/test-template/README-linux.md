@@ -6,7 +6,8 @@
 - Accounts: `data/test-credentials.txt`
 - Root initialization key: `INITIAL-ROOT-KEY.txt`
 - Videos: `videos-for-test/` when supplied; otherwise synthetic testsrc2 sources are used
-- LLM metadata: `config/test-provider.json`
+- Optional LLM metadata: `config/test-provider.json` is generated only when
+  `TEST_LLM_BASE_URL` and `TEST_LLM_MODEL` are supplied to the bundle builder.
 - GUI: run `./factoryguard --launcher` in a desktop or Xvfb session
 
 Requirements:
@@ -17,5 +18,6 @@ Requirements:
 - OpenSSL 3 runtime
 - `curl`
 
-IPC uses Unix Domain Sockets under `$XDG_RUNTIME_DIR/factoryguard-$UID`.
+IPC uses Unix Domain Sockets in `$FG_IPC_DIR` when set, otherwise
+`$XDG_RUNTIME_DIR/factoryguard`, and otherwise `/tmp/factoryguard-$UID`.
 Provider and integration secrets are encrypted by `fg-data` with a 0600 local master key.

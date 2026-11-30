@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Ubuntu 22.04/24.04/26.04 的 NVR、险情处置和安全态势平台。当前仓库已建立可运行的 Linux 主链：
+FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态势平台。当前验收基线为 Ubuntu 26.04.1 LTS；Ubuntu 22.04/24.04 尚未独立回归。
 
 ```text
 launcher / service manager
@@ -41,11 +41,11 @@ docs/            架构、团队任务、审核清单与测试说明
 
 ## 环境
 
-- Ubuntu 22.04/24.04/26.04 x64；Ubuntu 26.04.1 LTS 已完成实机验证
-- Python 3.12+；当前 Linux 验证环境为 Python 3.14
-- Qt 6 Base/Network
-- 系统 FFmpeg/libav、OpenSSL 3、CMake、Ninja、Node/npm、Git
-- 前端使用系统 Node/npm
+- Ubuntu 26.04.1 LTS x64 已完成实机验证；22.04/24.04 仅作为后续兼容目标
+- Python 3.12+；当前 Linux 验证环境为 Python 3.14.4
+- GCC/G++ 15.2、CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1
+- 系统 Qt 6.10.2 Base/Network、FFmpeg/libav 8.0.1、OpenSSL 3.5.5
+- Node/npm 使用 Ubuntu 或 Linux 原生安装；不得使用 Windows 便携目录
 
 安装依赖：
 
@@ -68,6 +68,23 @@ export FG_SIMULATOR_TOKEN='<本地随机测试令牌>'
 ```
 
 root 不再预置，也不自动生成 root 密码。首次启动通过对应的一次性密钥手工创建一个 root；其他账号由该 root 逐项授权。
+
+## 编译器与第三方库
+
+本项目不使用 MinGW 或 Windows 交叉编译器。四个 C++ 模块均由 Ubuntu
+`build-essential` 提供原生 GCC/G++ 15.2 编译；Qt、OpenSSL 和 libav 来自同一
+Ubuntu 系统，分别通过 `find_package(Qt6)`、`find_package(OpenSSL)` 和
+`pkg-config` 使用，避免 Windows DLL/import library ABI 混用。
+
+`fg-data` 是唯一链接 SQLite 的模块，使用仓库内 SQLite amalgamation。
+`fg-media` 的 CMake 直接执行：
+
+```cmake
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+  libavformat libavcodec libavutil libswscale libswresample)
+```
+
+FFmpeg CLI (`/usr/bin/ffmpeg`) 只用于模拟器、测试素材生成和人工排障，不是产品媒体主路径。第三方版本、来源和许可证见 `THIRD_PARTY_NOTICES.md`。
 
 ## 构建 C++ 模块
 
@@ -108,6 +125,10 @@ cd python
 export MEDIAMTX_BIN=/path/to/mediamtx
 export FFMPEG_BIN=/usr/bin/ffmpeg
 export PYTHON=/path/to/FactoryGuard/.venv/bin/python
+# 可选：仅当需要测试 LLM Provider 时设置；不要把私有地址写入仓库。
+export TEST_LLM_BASE_URL=http://127.0.0.1:9931/v1
+export TEST_LLM_MODEL=<model-id>
+export TEST_LLM_ALLOWED_HOSTS=127.0.0.1,localhost
 bash scripts/build_test_bundle_linux.sh
 ```
 
@@ -133,15 +154,15 @@ cd testbuild-linux
 ./stop.sh
 ```
 
-`start.sh` 以无界面服务模式启动 Gateway、四个 C++ 模块、Agent 和模拟 RTSP 源。需要图形启动器时，在 Linux 桌面或 Xvfb 会话中执行：
+`start.sh` 以无界面服务模式启动 Gateway、四个 C++ 模块、Agent 和模拟 RTSP 源。测试账号与 root 初始化密钥只在构建时随机生成到 `testbuild-linux/`，不得提交。需要图形启动器时，在 Linux 桌面或 Xvfb 会话中执行：
 
 ```bash
 ./factoryguard --launcher
 ```
 
-## 使用 VS Code Remote SSH
+## 远程开发
 
-推荐使用 VS Code Remote SSH 连接 Ubuntu；项目目录为本仓库根目录。仓库中的 `.venv/bin/python` 为 Python 解释器。
+推荐从 Linux/macOS 终端通过 SSH 连接 Ubuntu；所有检查、修改、构建和测试都在服务器工作区完成。仓库中的 `.venv/bin/python` 为 Python 解释器。
 
 ```bash
 ssh user@ubuntu-host
@@ -185,4 +206,4 @@ Ubuntu 26.04.1 实机完整主链测试结果：
 
 ## 许可
 
-项目自有源码使用根目录 MIT 许可。`fg-media` 直接链接并随二进制分发 GPL shared FFmpeg 时，相关分发部分按 GPL/version3 合规；第三方清单见 `THIRD_PARTY_NOTICES.md`。
+项目自有源码使用根目录 MIT 许可。`fg-media` 链接 Ubuntu 系统 shared libav；FFmpeg/libav、Qt、OpenSSL 等第三方组件按各自许可证处理。正式发行或重新打包前必须复核最终分发组合，并随附许可证、版本、来源和需要时的对应源码获取方式；具体记录见 `THIRD_PARTY_NOTICES.md`。

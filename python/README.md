@@ -18,9 +18,18 @@ Python 不导入 SQLite、不读取媒体/证据文件、不调用 FFmpeg CLI �
 
 启动：
 
-```powershell
-$env:FG_OPERATOR_PASSWORD='<local strong password>'
-$env:FG_BOOTSTRAP_KEY_HASH='<SHA-256 of the 128-bit initialization key>'
-$env:FG_SIMULATOR_TOKEN='<local test token>'
-python launcher.py --launcher
+```bash
+export FG_OPERATOR_PASSWORD='<local strong password>'
+export FG_BOOTSTRAP_KEY_HASH='<SHA-256 of the 128-bit initialization key>'
+export FG_SIMULATOR_TOKEN='<local test token>'
+../.venv/bin/python launcher.py --launcher
+```
+
+检查命令：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard/python
+../.venv/bin/python -m ruff check .
+../.venv/bin/python -m mypy app launcher.py
+../.venv/bin/python -m pytest -q
 ```

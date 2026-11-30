@@ -1,13 +1,11 @@
 # Download Cache
 
-本目录用于存放不进入 Git 历史的固定外部依赖。
+本目录用于存放不进入 Git 历史的固定外部下载。
 
-当前需要：
+Ubuntu 构建不下载或解压 FFmpeg 开发包。`fg-media` 使用 Ubuntu 系统
+`libav*-dev` 和 `pkg-config`；运行库由系统包管理。FFmpeg CLI 仅用于测试。
 
-- `ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip`
-  - SHA-256：`9761E7E5099D3E33503D2075C9EDA8DC6A7C297C6044E6F61D59952381C1BC49`
-
-手工校验 SHA-256 后解压到 `cpp/fg-media/ffmpeg/`。
+MediaMTX Linux x86_64 可执行文件放在仓库外或 `.tools/mediamtx/`，该目录不提交。
 
 - `sqlite-amalgamation-3540100.zip`
   - SQLite 3.54.1，来源 https://www.sqlite.org/download.html

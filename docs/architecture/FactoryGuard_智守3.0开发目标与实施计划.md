@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 开发目标与实施计划
 
-> 文档版本：V3.6
-> 修订日期：2026-11-28
-> 修订说明：应用层网络全部由 Python 承载；C++ 收敛为 4 个 IO 模块；数据库加密和软件 RAID 完全移出 3.0 应用范围。
+> 文档版本：V3.7
+> 修订日期：2026-11-30
+> 修订说明：完成 Linux-only 运行时清理；C++ 使用 Ubuntu 原生工具链，Qt/OpenSSL/libav 使用系统包与 pkg-config；删除 Windows 打包和运行时基线。
 > 项目周期：2026-11-24 至 2026-12-15
 > 产品形态：Ubuntu Linux 上的 Python 业务服务 + 4 个独立 C++ 模块 + Python Agent
 > 文档状态：开发实施基线
@@ -38,7 +38,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 7. Python 与 C++、C++ 模块之间不通过 TCP/UDP 通信；Python 与 C++ 使用独立本机 IPC（本机 IPC；Ubuntu Unix Domain Socket），C++ 模块之间不直接调用。
 8. `fg-data` 管理 `factoryguard.db` 和独立文件 `agent_scheduler.db`。两者逻辑隔离，但同属唯一数据库模块。
 9. FFmpeg 由 `fg-media` 直接链接 libavformat、libavcodec、libavutil、libswscale、libswresample，不以 FFmpeg CLI 作为主媒体路径。
-10. FFmpeg 固定使用 GPL shared 9.0 包；项目自有源码优先 MIT，无法 MIT 的直接链接或分发部分按 GPL/version3 合规处理。
+10. `fg-media` 直接链接 Ubuntu 系统 libav 开发包，由 `pkg-config` 发现并链接；项目自有源码优先 MIT，libav 链接和分发按 Ubuntu 包许可证要求处理。
 11. 实时预览固定使用 HLS，目标端到端延迟不超过 15 秒；事件提供可下载 MP4 证据。
 12. GB/T 28181、ONVIF、RTSP 和通用事件按完整业务接口实现，首版验收使用外部独立 Python 模拟脚本覆盖视频、事件和控制信令。
 13. Python Agent 是独立 Python 进程，由业务层控制和调度；只读取 C++ 只读工具，只输出态势、风险和建议。
@@ -47,7 +47,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 16. 不建立角色表、角色模板或身份预设。一般管理员只是对已获得部分管理权限的非 root 账号的展示标签，不参与鉴权。
 17. 录像保留期、证据保留期、磁盘配额和 LLM 参数由 root 或被授予相应权限的账号配置。
 18. 数据库加密和软件 RAID 不属于 3.0 应用范围；3.0 不配置、不管理、不监控、不验收这两项。部署环境可使用何种磁盘或卷方案由运维独立决定。
-19. 最终使用 PyInstaller 单目录交付，再由 NSIS 制作带许可证清单的安装包；开发阶段先不处理正式安装包。
+19. 当前使用 PyInstaller 生成 Linux 单目录测试包；Linux 正式安装包、服务单元和升级方案尚未开始，不纳入本阶段。
 
 ### 2.1 语言与组件结论
 
@@ -56,7 +56,7 @@ FactoryGuard 智守 3.0 是在 2.0 基础上完成的业务与架构全面升级
 | 是否继续使用 Python | 继续 | Python 负责全部应用层网络、业务编排和 Agent，适合低带宽但调度复杂的网络流程 |
 | 是否改用 C++ 处理 IO | 使用 C++ | C++ 承担重但简单的设备面与本地 I/O：摄像头协议、媒体、文件、SQLite、主机指标 |
 | SQLite 如何便携交付 | 编译进 `fg-data` | 使用 SQLite amalgamation，不依赖外部数据库服务；数据库文件随部署目录管理 |
-| FFmpeg 如何调用 | 直接链接 libav* | `fg-media` 使用固定 shared 包的 import library，并把运行 DLL 带入发布目录 |
+| FFmpeg 如何调用 | 直接链接系统 libav* | `fg-media` 通过 `pkg-config` 使用 Ubuntu 系统 libav 开发包；FFmpeg CLI 只用于模拟器和排障 |
 | 为什么不让 Python 接数据库 | 不采用 | Python 只做网络和调度；数据库事务、文件和设备 I/O 留给 C++，降低状态耦合 |
 | 是否需要单一 C++ 核心进程 | 不需要 | 多个独立模块由 Python 编排，单模块可独立重启 |
 
@@ -205,7 +205,7 @@ flowchart LR
 
 - 拥有独立 `CMakeLists.txt`；
 - 拥有独立 `include/`、`src/`、`tests/`；
-- 可单独执行 `cmake -S cpp/<module> -B build/<module> -G Ninja`；
+- 可单独执行 `cmake -S cpp/<module> -B cpp/<module>/build -G Ninja`；
 - 不通过相对路径包含其他模块源码；
 - 不链接其他模块内部 target；
 - 拥有自己的进程入口、Unix Domain Socket、协议版本、日志目录和 `doctor`；
@@ -218,10 +218,12 @@ flowchart LR
 
 | 模块 | 主要职责 | 数据库权限 | 独立 IPC |
 | --- | --- | --- | --- |
-| `fg-device` | GB/T 28181 SIP、ONVIF、RTSP 设备发现/配置、事件和控制信令 | 无 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock` |
-| `fg-media` | RTSP 媒体接入、libav*、录像、HLS、MP4 证据、缩略图和文件校验 | 无 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock` |
-| `fg-data` | 唯一 SQLite 模块，管理 `factoryguard.db`、`agent_scheduler.db`、迁移、事务、备份和查询 | 唯一数据库所有者 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock` |
-| `fg-ops` | CPU、内存、磁盘、网络、数据库健康、媒体健康、模块健康与阈值判断 | 无，快照交 Python 编排 | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock` |
+| `fg-device` | GB/T 28181 SIP、ONVIF、RTSP 设备发现/配置、事件和控制信令 | 无 | `<IPC_DIR>/factoryguard-device.sock` |
+| `fg-media` | RTSP 媒体接入、libav*、录像、HLS、MP4 证据、缩略图和文件校验 | 无 | `<IPC_DIR>/factoryguard-media.sock` |
+| `fg-data` | 唯一 SQLite 模块，管理 `factoryguard.db`、`agent_scheduler.db`、迁移、事务、备份和查询 | 唯一数据库所有者 | `<IPC_DIR>/factoryguard-data.sock` |
+| `fg-ops` | CPU、内存、磁盘、网络、数据库健康、媒体健康、模块健康与阈值判断 | 无，快照交 Python 编排 | `<IPC_DIR>/factoryguard-ops.sock` |
+
+IPC 目录 `<IPC_DIR>` 按顺序解析：`$FG_IPC_DIR`；未设置时 `$XDG_RUNTIME_DIR/factoryguard`；若 `XDG_RUNTIME_DIR` 也未设置则为 `/tmp/factoryguard-$UID`。
 
 首版不再设置独立 Agent 存储模块。Agent 调度数据库仍然存在且保持独立文件，但由 `fg-data` 独占管理，避免出现第二个数据库模块。
 
@@ -280,9 +282,9 @@ root 或被授予 `agent.provider.manage` 的账号配置 `provider_mode`、`bas
 
 ## 7. 媒体与录像
 
-### 7.1 FFmpeg 直接链接
+### 7.1 FFmpeg 直接链接系统 libav
 
-`fg-media` 直接链接：
+当前 Ubuntu 26.04.1 验证环境使用系统 FFmpeg 8.0.1，`fg-media` 直接链接：
 
 - `libavformat`
 - `libavcodec`
@@ -290,24 +292,17 @@ root 或被授予 `agent.provider.manage` 的账号配置 `provider_mode`、`bas
 - `libswscale`
 - `libswresample`
 
-FFmpeg 固定使用以下 shared 包：
+依赖通过 Ubuntu `libav*-dev` 包和 `pkg-config` 解析，不下载预编译 FFmpeg 包，不维护私有头文件/库目录。`fg-media/CMakeLists.txt` 使用：
 
-```text
-vendor/downloads/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
-SHA256: 9761E7E5099D3E33503D2075C9EDA8DC6A7C297C6044E6F61D59952381C1BC49
+```cmake
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+  libavformat libavcodec libavutil libswscale libswresample)
+find_package(OpenSSL REQUIRED)
+target_link_libraries(fg-media PRIVATE PkgConfig::FFMPEG OpenSSL::Crypto)
 ```
 
-解压到：
-
-```text
-cpp/fg-media/ffmpeg/
-├── include/
-├── lib/
-├── bin/
-└── LICENSE
-```
-
-`fg-media` 的 CMake 使用 `FFMPEG_ROOT` 和 imported targets，并复制所需运行 DLL。许可证策略为：项目自有源码优先 MIT；直接链接 GPL shared libav 的 `fg-media` 分发二进制按 GPL/version3 合规处理；安装包附带 GPL 许可证、FFmpeg 来源、修改说明和对应源码获取方式。该策略不是对整个安装包作单一许可证声明。
+FFmpeg CLI 只允许用于外部模拟推流、测试素材生成和人工排障，不是产品媒体主路径。许可证策略为：项目自有源码优先 MIT；第三方组件按各自许可证处理，`fg-media` 分发时按最终链接的 Ubuntu libav 包复核并附带许可证、版本、来源、构建配置和适用时的对应源码获取方式；本条不构成法务确认。
 
 ### 7.2 录制与证据
 
@@ -391,52 +386,38 @@ cpp/fg-media/ffmpeg/
 
 | 层 | 方案 |
 | --- | --- |
-| Python 环境 | `C:\Users\13871\miniconda3\envs\factoryguard` |
-| Python | 3.13.16（当前环境） |
+| Python 环境 | `/home/fgdev/workspace/FactoryGuard/.venv` |
+| Python | 3.14.4（当前 Linux 验证环境） |
 | C++ 标准 | C++20 |
-| 编译器 | `C:\Qt\Tools\mingw1310_64\bin\g++.exe`，GCC 13.1.0 |
-| CMake | `C:\Qt\Tools\CMake_64\bin\cmake.exe`，3.30.5 |
-| Ninja | `C:\Qt\Tools\Ninja\ninja.exe`，1.12.1 |
-| Qt | `C:\Qt\6.8.3\mingw_64`，可选 Qt Core/Network，不作为业务架构依赖 |
-| 数据库 | SQLite 3.54.1 amalgamation，编译进 `fg-data` |
-| FFmpeg | GPL shared，直接链接 libav* |
+| 编译器 | Ubuntu 原生 GCC/G++ 15.2.0（`build-essential`） |
+| CMake | 4.2.3 |
+| Ninja | 1.13.2 |
+| Qt | Ubuntu 系统 Qt 6.10.2 Core/Network，通过 `find_package(Qt6)` |
+| 数据库 | SQLite 3.54.1 amalgamation，仅编译进 `fg-data` |
+| FFmpeg | Ubuntu 系统 libav 8.0.1，通过 `pkg-config` 直接链接 |
 | 前端 | Vue 3 + TypeScript + Vite |
-| Python Gateway | FastAPI、Uvicorn、Pydantic、httpx、websockets、pywin32、aiosmtplib |
+| Python Gateway | FastAPI、Uvicorn、Pydantic、httpx、websockets |
 | Agent | 独立 Python 模块 + Python httpx + OpenAI Responses/Chat Completions 兼容 API |
-| 部署 | PyInstaller 单目录包 + NSIS 安装包，开发阶段后置 |
+| 部署 | PyInstaller Linux 单目录测试包；正式安装和服务化方案尚未开始 |
 
-### 10.1 Python 依赖检查基线（2026-11-27）
+### 10.1 Python 依赖检查基线（2026-11-30）
 
-当前 `factoryguard` 环境已安装：
+当前 Linux 工作区使用 `/home/fgdev/workspace/FactoryGuard/.venv`，解释器版本为 Python 3.14.4。运行时和开发依赖由 `python/requirements.txt` 声明，Linux 解析结果记录在 `python/requirements.lock`。
 
-- Python 3.13.16；
-- pytest 9.1.1；
-- PyInstaller 6.22.3；
-- numpy 2.5.4；
-- onnxruntime 1.31.0；
-- scipy 1.16.2；
-- scikit-learn 1.7.2；
-- PySide6 6.12.0。
+重新创建和安装：
 
-当前缺少 3.0 Gateway 所需库：
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+python3 -m venv .venv
+.venv/bin/python -m pip install -r python/requirements.txt
+```
 
-- fastapi；
-- uvicorn；
-- pydantic；
-- httpx；
-- websockets；
-- pywin32；
-- aiosmtplib（通知邮件，可选）；
-- ruff；
-- mypy。
+边界：
 
-处理建议：
-
-1. 在开始 Python Gateway 编码前生成并锁定 `requirements.txt` 或 `pyproject.toml`。
-2. 不引入 SQLAlchemy/Alembic，Python 不连接数据库，迁移由 `fg-data` 管理。
-3. PySide6、ONNX、SciPy 和 scikit-learn 不是 3.0 运行时必需依赖，PyInstaller 打包时显式排除。
-4. 开发环境可以保留现有包，发布验证应使用干净虚拟环境复现。
-
+1. Python 依赖中不引入 SQLite、SQLAlchemy 或 Alembic；数据库迁移由 `fg-data` 管理。
+2. LLM、Webhook、SMTP 和短信网络适配由 Python 实现；密钥加密和持久化由 `fg-data` 负责。
+3. 发布验证必须使用干净 Linux 虚拟环境重新安装锁定依赖，复用当前 `.venv` 只用于开发验证。
+4. Python 包不包含 Windows 专用运行时依赖。
 ## 11. 团队分工与接口对齐
 
 团队按“三小一大”组织：
@@ -520,7 +501,7 @@ cpp/fg-media/ffmpeg/
 - Agent 只读 Tool API、任务字段校验、超时和降级测试。
 - Agent 无法通过任何工具修改业务数据、设备或模块生命周期。
 - 未配置 LLM 时，规则巡检仍可生成报告。
-- NSIS 安装包在最终阶段验证。
+- Linux 正式安装包和服务化方案在后续阶段验证；本阶段不宣称已完成。
 
 ### 13.1 两小时稳定性测试
 
@@ -544,8 +525,8 @@ cpp/fg-media/ffmpeg/
 | 仅用模拟器验收协议 | 真实设备兼容性不足 | 明确首版验收边界，保留真实设备兼容矩阵 |
 | `fg-media` 同时承担接入、录像、HLS 和切片 | 单模块复杂度高 | 优先 RTSP/HLS/证据主链路，能力开关隔离，外部模拟源 |
 | 三小一大团队容量 | 任务并行不足 | 模块责任人明确，Agent 和前端功能裁剪，优先主闭环 |
-| FFmpeg GPL shared 直接链接 | 分发合规风险 | 固定版本和哈希，`fg-media` 单独 GPL 合规，发布前复核 |
-| FFmpeg MinGW ABI 不匹配 | 链接或运行失败 | 固定工具链，第一天完成最小链接冒烟 |
+| Ubuntu 系统 libav 的许可证和分发组合 | 发行合规风险 | 记录 Ubuntu 包版本、来源和 pkg-config 链接方式；发布前复核最终分发组合、许可证和 GPL 对应源码获取方式 |
+| 系统 libav 与编译工具链不匹配 | 链接或运行失败 | 统一使用 Ubuntu 系统 GCC、libav 与 pkg-config，第一天完成最小链接冒烟 |
 | HLS 延迟 | 预览体验不达标 | 2 秒切片、有限播放列表、端到端测量 |
 | `fg-ops` 与 `fg-data` 编排过多 | 指标写入延迟 | 5 秒批量快照，当前状态内存返回，历史批量写库 |
 | Agent 产生错误建议 | 业务风险 | 只读工具、引用、数据时间、置信度、纯文字建议 |
@@ -558,11 +539,11 @@ cpp/fg-media/ffmpeg/
 - 4 个 C++ 模块源码、独立 CMake 工程、公开头文件和 CTest。
 - 每个模块的 IPC 协议、版本说明和 `doctor` 契约。
 - `factoryguard.db` 与 `agent_scheduler.db` schema、迁移和备份工具。
-- FFmpeg GPL shared 依赖、许可证和来源说明。
+- Ubuntu 系统 libav 版本、来源、`pkg-config` 链接方式和许可证说明。
 - Python 协议模拟器：GB/T 28181、ONVIF、RTSP、事件和控制信令。
 - Vue 前端和 HLS 播放器。
 - 用户手册、部署手册、许可证清单、测试报告和答辩材料。
-- 最终阶段的 PyInstaller 单目录包和 NSIS 安装包。
+- 当前阶段可复现的 PyInstaller Linux 单目录测试包；正式安装方案另行设计。
 
 ## 16. 已确定的开发决策
 
@@ -574,14 +555,14 @@ cpp/fg-media/ffmpeg/
 6. launcher 只启动 Python 业务层，不设置开机自启；Python 崩溃后人工重启。
 7. Python 业务层负责启停和独立重启 C++ 模块；首版不热更新。
 8. Agent 是独立 Python 模块，由业务层控制；对监控数据只读，仅允许受校验写入自身任务、置顶和运行状态。
-9. FFmpeg 固定使用 `ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip`，C++ 直接链接 libav*。
-10. 项目自有源码优先 MIT；GPL 链接/分发部分按 GPL/version3 合规处理。
+9. `fg-media` 直接链接 Ubuntu 系统 libav*，通过 `pkg-config` 解析；FFmpeg CLI 只用于测试和排障。
+10. 项目自有源码优先 MIT；第三方组件按各自许可证处理。Ubuntu 默认 FFmpeg/libav 包包含 GPL 组件，最终发行组合必须在发布前复核许可证、版本、来源和 GPL 对应源码获取方式。
 11. 实时预览 HLS，延迟不超过 15 秒；事件证据提供 MP4 下载。
 12. GB/T 28181、ONVIF、RTSP 完整接口实现，首版通过外部 Python 模拟测试。
 13. 系统只有一个应用 root；非 root 账号逐用户逐条授权，无角色和模板。
 14. 一般管理员是展示标签，不产生隐式权限，也不能给其他账号授权。
 15. 保留期、配额和 LLM 参数可配置；数据库加密和软件 RAID 不在 3.0 范围。
-16. 最终阶段使用 PyInstaller 单目录加 NSIS 安装包，开发阶段不处理正式打包。
+16. 当前阶段使用 PyInstaller Linux 单目录测试包；正式 Linux 安装包和服务化方案留待后续。
 17. Agent 的 LLM API 支持 OpenAI Responses 或 Chat Completions 兼容接口；Python 发起 HTTP，密钥由 `fg-data` 加密保存并在请求时临时取用。
 
 ## 17. 团队待确认事项与建议
@@ -596,8 +577,8 @@ cpp/fg-media/ffmpeg/
 | `fg-ops` 指标持久化 | Python 批量编排到 `fg-data` | 保持唯一数据库模块，5 秒批量可接受 |
 | LLM Provider 配置归属 | `fg-data` 保存加密配置，Python 负责 HTTP 调用 | 满足网络由 Python 承载，本地密钥持久化由 C++ 负责 |
 | HLS 参数 | 2 秒切片、4～6 个分片，实测不超过 15 秒 | 平衡延迟和播放稳定性 |
-| 安装工具 | NSIS | 使用标准 NSIS 制作安装包 |
-| 发布环境 | 干净 Python 3.13 环境重新安装锁定依赖 | 当前开发环境含非运行时包 |
+| 安装方案 | 尚未开始 | 先用 Linux 单目录测试包验证主链，正式安装方案后续评审 |
+| 发布环境 | 干净 Linux Python 3.12+ 虚拟环境重新安装锁定依赖 | 当前 `.venv` 只作为开发验证环境 |
 | Agent 调度触发 | Python 读取到期计划并启动 Agent | `fg-data` 只存计划，不负责拉起进程 |
 | Outbox 执行 | Python 领取到期任务，网络通知由 Python 直接发送，媒体任务派发给 `fg-media` | 禁止 C++ 模块之间直接调用 |
 | Agent Tool 身份 | 各目标模块签发短期、单模块上下文令牌，LLM 不能指定用户或场所 | 避免跨模块共享签名密钥，防止提示词篡改授权身份 |
@@ -606,7 +587,7 @@ cpp/fg-media/ffmpeg/
 ## 18. 下一步启动事项
 
 1. 冻结 4 个模块 IPC 规范和 `doctor` 字段。
-2. 解压固定 FFmpeg 包到 `cpp/fg-media/ffmpeg/`，完成 libav 最小链接冒烟测试。
+2. 用 Ubuntu `libav*-dev` 和 `pkg-config` 完成 `fg-media` 最小链接冒烟测试，并记录系统包版本。
 3. 建立 `fg-device`、`fg-media`、`fg-data`、`fg-ops` 独立 CMake 工程。
 4. 建立 launcher、Python 常驻进程和模块启停接口。
 5. 完成 RTSP 模拟接入和 HLS 第一闭环。

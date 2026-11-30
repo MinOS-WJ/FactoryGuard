@@ -1,11 +1,15 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜C++ A（fg-data / fg-ops）
 
-> 文档版本：V1.3
+> 文档版本：V1.4
 > 编写日期：2026-11-28
+> 修订日期：2026-11-30
 > 执行周期：2026-11-28 至 2026-12-01（D1～D4）
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
+> 工作目录：`/home/fgdev/workspace/FactoryGuard`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.7、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.6
 > 角色定位：C++ 数据和运维小头，负责唯一 SQLite 模块和当前运维快照模块
+> 平台基线：Ubuntu 26.04.1 x64；不使用 Windows 工具链或运行时。
+
+> 执行状态说明：本清单保留四日开发目标，不表示其中的两小时稳定性测试已在本轮重新执行。当前 Linux-only 清理轮次只执行可重复的构建、静态检查和最小测试。
 
 ## 1. 四天结果定义
 
@@ -49,28 +53,33 @@ D4 结束前 `fg-data` 和 `fg-ops` 都必须能独立编译、独立启动、�
 
 ## 3. 开发环境要求
 
-### 3.1 通用 C++ 工具链
+### 3.1 Ubuntu 原生 C++ 工具链
 
 ```text
-CMake：C:\Qt\Tools\CMake_64\bin\cmake.exe，3.30.5
-Ninja：C:\Qt\Tools\Ninja\ninja.exe，1.12.1
-GCC：C:\Qt\Tools\mingw1310_64\bin\g++.exe，13.1.0
-Qt：C:\Qt\6.8.3\mingw_64，Qt 6.8.3
+系统：Ubuntu 26.04.1 x64
+GCC/G++：15.2
+CMake：4.2.3
+Ninja：1.13.2
+pkg-config：2.5.1
+Qt：6.10.2（Ubuntu 系统包）
+OpenSSL：3.5.5（Ubuntu 系统包）
 标准：C++20
 ```
 
 建议两个模块均只依赖 Qt Core/Concurrent 和 Linux 系统开发库；不创建共享 C++ 基础库。
 
-```powershell
-$env:CMAKE_PREFIX_PATH='C:\Qt\6.8.3\mingw_64'
-$env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Ninja;' + $env:PATH
+```bash
+sudo apt install -y build-essential cmake ninja-build pkg-config \
+  qt6-base-dev libssl-dev
 ```
 
-### 3.2 SQLite 便携组件
+Qt 和 OpenSSL 分别由 `find_package(Qt6)`、`find_package(OpenSSL)` 从 Ubuntu 系统目录解析；不要设置指向 Windows SDK 的 `CMAKE_PREFIX_PATH`。
+
+### 3.2 SQLite amalgamation
 
 当前开发阶段明确不启用应用层 SQLite 加密，不引入 SQLCipher。
 
-使用标准 SQLite 3.54.1 amalgamation：
+使用仓库内固定的 SQLite 3.54.1 amalgamation：
 
 ```text
 cpp/fg-data/
@@ -85,7 +94,8 @@ cpp/fg-data/
 要求：
 
 - 已固定 SQLite 3.54.1，来源包 SHA256 为 `0A9C8E34352DAD46006AA82836D5383BFF9DC6BC9CE5A60553C05AA30E6AD1F9`。
-- 不使用系统 PATH 中不确定版本的 sqlite3.dll。
+- 只有 `fg-data` 编译并使用该 amalgamation；不使用系统 libsqlite、SQLCipher 或 SQLite CLI 作为产品路径。
+- 其他 C++ 模块和 Python 不得链接、打开或持有 SQLite。
 
 ### 3.3 密码和外部服务密钥
 
@@ -108,8 +118,10 @@ cpp/fg-data/
 
 ### 4.1 Unix Domain Socket 和消息
 
-- `fg-data`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock`
-- `fg-ops`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock`
+IPC 目录 `<IPC_DIR>` 按顺序解析：`$FG_IPC_DIR`；未设置时 `$XDG_RUNTIME_DIR/factoryguard`；若 `XDG_RUNTIME_DIR` 也未设置则为 `/tmp/factoryguard-$UID`。
+
+- `fg-data`：`<IPC_DIR>/factoryguard-data.sock`
+- `fg-ops`：`<IPC_DIR>/factoryguard-ops.sock`
 - 控制帧：4 字节 little-endian 长度 + UTF-8 JSON。
 - 每模块实现：`ping`、`version.get`、`doctor.get`、`shutdown`。
 
@@ -205,13 +217,13 @@ assistant_conversation, assistant_message, assistant_citation
 
 D1 验收：
 
-```powershell
-cmake -S cpp/fg-data -B build/fg-data -G Ninja
-cmake --build build/fg-data
-ctest --test-dir build/fg-data --output-on-failure
-cmake -S cpp/fg-ops -B build/fg-ops -G Ninja
-cmake --build build/fg-ops
-ctest --test-dir build/fg-ops --output-on-failure
+```bash
+cmake -S cpp/fg-data -B cpp/fg-data/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/fg-data/build
+ctest --test-dir cpp/fg-data/build --output-on-failure
+cmake -S cpp/fg-ops -B cpp/fg-ops/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/fg-ops/build
+ctest --test-dir cpp/fg-ops/build --output-on-failure
 ```
 
 - 两个模块都有 READY doctor。
@@ -305,18 +317,19 @@ D4 通过条件：
 
 ## 9. 个人验收命令
 
-```powershell
+```bash
 # 独立编译
-cmake -S cpp/fg-data -B build/fg-data -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
-cmake --build build/fg-data
-ctest --test-dir build/fg-data --output-on-failure
+cmake -S cpp/fg-data -B cpp/fg-data/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/fg-data/build
+ctest --test-dir cpp/fg-data/build --output-on-failure
 
-# 启动模块（具体参数按接口契约）
-.\build\fg-data\fg-data.exe --pipe factoryguard-data --config .\config\fg-data.local.json
+# 模块自检（正式启动参数按接口契约）
+FG_BOOTSTRAP_KEY_HASH='<32 位十六进制初始化密钥的 SHA-256>' \
+  cpp/fg-data/build/fg-data --selftest --data-dir /tmp/fg-data-manual-selftest
 
-# 数据库完整性
-sqlite3 .\data\factoryguard.db "PRAGMA integrity_check;"
-sqlite3 .\data\agent_scheduler.db "PRAGMA integrity_check;"
+# 数据库完整性：只能通过 fg-data 高层接口或运行中的 Python API 检查
+curl -fsS -b /tmp/factoryguard-review.cookies \
+  http://127.0.0.1:9995/api/system/integrity
 ```
 
 ## 10. 四天纪律

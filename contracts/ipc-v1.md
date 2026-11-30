@@ -5,11 +5,12 @@ Status: frozen for the four-day mainchain.
 ## Transport
 
 - Local IPC only; no TCP/UDP control channel. C++ services and Python communicate only through Unix Domain Sockets protected by the runtime directory permissions.
-- `fg-device`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock`
-- `fg-media`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock`
-- `fg-data`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock`
-- `fg-ops`: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock`
-- Python Agent chat control: `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-agent.sock`
+- IPC directory resolution is ordered: use `$FG_IPC_DIR` when set; otherwise use `$XDG_RUNTIME_DIR/factoryguard`; if `XDG_RUNTIME_DIR` is also unset, use `/tmp/factoryguard-$UID`.
+- `fg-device`: `<IPC_DIR>/factoryguard-device.sock`
+- `fg-media`: `<IPC_DIR>/factoryguard-media.sock`
+- `fg-data`: `<IPC_DIR>/factoryguard-data.sock`
+- `fg-ops`: `<IPC_DIR>/factoryguard-ops.sock`
+- Python Agent chat control: `<IPC_DIR>/factoryguard-agent.sock`
 - Control frame: 4-byte little-endian unsigned length, then UTF-8 JSON. Maximum JSON frame is 1 MiB.
 - The Python Gateway to independent Python Agent chat channel uses the same local frame contract; it never exposes business write tools.
 - A method that returns media bytes writes the normal JSON response first, whose result contains `binaryLength`, then writes a second 4-byte length and the raw bytes. Media bytes never appear in JSON.

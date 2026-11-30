@@ -1,11 +1,15 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜队长（Python / Agent / 应用网络）
 
-> 文档版本：V1.2
+> 文档版本：V1.3
 > 编写日期：2026-11-28
+> 修订日期：2026-11-30
 > 执行周期：2026-11-28 至 2026-12-01（D1～D4）
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
+> 工作目录：`/home/fgdev/workspace/FactoryGuard`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.7、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.6
 > 角色定位：Python 大头、应用层网络、接口冻结、跨模块集成和 Agent
+> 平台基线：Ubuntu 26.04.1 x64；不使用 Windows Python、`pywin32`、Miniconda 或 NSIS。
+
+> 执行状态说明：本清单保留四日开发目标，不表示其中的两小时稳定性测试已在本轮重新执行。当前 Linux-only 清理轮次只执行可重复的构建、静态检查和最小测试。
 
 ## 1. 四天结果定义
 
@@ -50,7 +54,7 @@ D4 结束前必须完成 4 路模拟源连续 2 小时稳定性测试和完整�
 
 - 复杂日报、班次长文、SOP 知识库。
 - 多智能体、自动处置、动作确认单。
-- 正式 NSIS 安装包、完整离线打包。
+- 正式 Linux 安装包、systemd 服务化和完整离线打包。
 - 真实摄像头兼容认证。
 - 额外数据库迁移工具。
 
@@ -59,49 +63,43 @@ D4 结束前必须完成 4 路模拟源连续 2 小时稳定性测试和完整�
 ### 3.1 Python 环境
 
 ```text
-解释器：C:\Users\13871\miniconda3\envs\factoryguard\python.exe
-版本：Python 3.13.16
+解释器：/home/fgdev/workspace/FactoryGuard/.venv/bin/python
+版本：Python 3.14.4（项目要求 Python 3.12+）
 ```
 
-当前环境已安装：pytest、PyInstaller、numpy、onnxruntime、scipy、scikit-learn、PySide6。
-当前缺少：fastapi、uvicorn、pydantic、httpx、websockets、aiosmtplib、ruff、mypy、pywin32、pytest-asyncio。
+创建或复用仓库虚拟环境并安装锁定依赖：
 
-建议安装：
-
-```powershell
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m pip install fastapi "uvicorn[standard]" pydantic httpx websockets aiosmtplib pywin32 pytest-asyncio ruff mypy
-```
-
-安装后必须生成本地锁定文件：
-
-```powershell
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m pip freeze | Set-Content -Encoding utf8 requirements.lock
+```bash
+python3 -m venv /home/fgdev/workspace/FactoryGuard/.venv
+/home/fgdev/workspace/FactoryGuard/.venv/bin/pip install \
+  -r /home/fgdev/workspace/FactoryGuard/python/requirements.txt
 ```
 
 环境检查：
 
-```powershell
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -c "import fastapi,uvicorn,pydantic,httpx,websockets,win32pipe; print('python-deps-ok')"
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+.venv/bin/python -c "import fastapi,uvicorn,pydantic,httpx,websockets; print('python-deps-ok')"
 ```
 
-发布验证必须使用干净环境；PySide6、ONNX、SciPy、scikit-learn 不作为 3.0 运行时依赖，PyInstaller 打包时排除。
+发布验证必须使用干净 Linux 环境；当前运行时不包含 `pywin32`，也不依赖 PySide6、ONNX、SciPy 或 scikit-learn。
 
 ### 3.2 C++ 工具链（用于总集成和验证 C++ 模块）
 
 ```text
-CMake：C:\Qt\Tools\CMake_64\bin\cmake.exe，3.30.5
-Ninja：C:\Qt\Tools\Ninja\ninja.exe，1.12.1
-GCC：C:\Qt\Tools\mingw1310_64\bin\g++.exe，13.1.0
-Qt：C:\Qt\6.8.3\mingw_64，Qt 6.8.3
+系统：Ubuntu 26.04.1 x64
+GCC/G++：15.2
+CMake：4.2.3
+Ninja：1.13.2
+pkg-config：2.5.1
+Qt：6.10.2（Ubuntu 系统包）
 标准：C++20
 ```
 
-建议使用 Qt Core/Network 加快 JSON、Unix Domain Socket 和 HTTP 开发，但不创建共享封装库。
-环境变量：
+建议使用 Qt Core/Network 加快 JSON 和 Unix Domain Socket 开发，但不创建共享封装库。Qt 由 `find_package(Qt6)` 从 Ubuntu 系统目录解析，不需要手工设置 Windows SDK 路径。
 
-```powershell
-$env:CMAKE_PREFIX_PATH='C:\Qt\6.8.3\mingw_64'
-$env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Ninja;' + $env:PATH
+```bash
+sudo apt install -y build-essential cmake ninja-build pkg-config qt6-base-dev
 ```
 
 ### 3.3 目录所有权
@@ -119,12 +117,14 @@ $env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Nin
 
 ### 4.1 Unix Domain Socket
 
+IPC 目录 `<IPC_DIR>` 按顺序解析：`$FG_IPC_DIR`；未设置时 `$XDG_RUNTIME_DIR/factoryguard`；若 `XDG_RUNTIME_DIR` 也未设置则为 `/tmp/factoryguard-$UID`。
+
 | 模块 | Unix Domain Socket |
 | --- | --- |
-| `fg-device` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock` |
-| `fg-media` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock` |
-| `fg-data` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-data.sock` |
-| `fg-ops` | `${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-ops.sock` |
+| `fg-device` | `<IPC_DIR>/factoryguard-device.sock` |
+| `fg-media` | `<IPC_DIR>/factoryguard-media.sock` |
+| `fg-data` | `<IPC_DIR>/factoryguard-data.sock` |
+| `fg-ops` | `<IPC_DIR>/factoryguard-ops.sock` |
 
 ### 4.2 消息帧
 
@@ -271,7 +271,7 @@ D3 验收：
 - [ ] 执行 4 路模拟频道、1 路录像、1 路 HLS、1 次事件切片。
 - [ ] 执行连续 2 小时稳定性测试，记录 CPU、内存、句柄、IPC 错误和重连次数。
 - [ ] 准备演示脚本、测试报告、接口清单和已知问题清单。
-- [ ] 只做基础 PyInstaller 冒烟，不在四天内投入正式 NSIS 打包。
+- [ ] 只做基础 PyInstaller Linux 单目录冒烟，不在四天内投入正式 Linux 安装包或 systemd 服务化。
 
 D4 通过条件：
 
@@ -302,21 +302,26 @@ D4 通过条件：
 
 ## 8. 个人验收命令
 
-```powershell
+```bash
 # 1. 启动 Python 及子模块
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m python.launcher
+cd /home/fgdev/workspace/FactoryGuard/python
+../.venv/bin/python launcher.py --launcher
 
 # 2. 健康检查
-Invoke-RestMethod http://127.0.0.1:9995/health
+curl -fsS http://127.0.0.1:9995/health
 
 # 3. 登录
-Invoke-RestMethod -Method Post http://127.0.0.1:9995/api/auth/login -Body '{"username":"root","password":"..."}' -ContentType 'application/json'
+curl -fsS -X POST http://127.0.0.1:9995/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"root","password":"<运行时口令>"}'
 
 # 4. 查看频道
-Invoke-RestMethod http://127.0.0.1:9995/api/channels
+curl -fsS http://127.0.0.1:9995/api/channels
 
 # 5. 运行 Python 测试
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m pytest
+../.venv/bin/python -m ruff check .
+../.venv/bin/python -m mypy app launcher.py
+../.venv/bin/python -m pytest -q
 ```
 
 ## 9. 四天纪律

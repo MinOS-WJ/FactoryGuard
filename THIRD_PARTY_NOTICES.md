@@ -4,12 +4,27 @@
 
 ## FFmpeg
 
-- 固定包：`vendor/downloads/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip`
-- SHA-256：`9761E7E5099D3E33503D2075C9EDA8DC6A7C297C6044E6F61D59952381C1BC49`
-- `fg-media` 直接链接 GPL shared libav。
-- `fg-media` 的二进制分发及相关组合按 GPL/version3 合规处理。
-- 发布时必须附带 FFmpeg 许可证、来源、版本、修改说明和对应源码获取方式。
-- FFmpeg 压缩包和解压目录不提交到 Git 历史。
+- 当前 Ubuntu 26.04.1 验证版本：FFmpeg `7:8.0.1-3ubuntu2`。
+- 系统库版本：libavformat `62.3.100`、libavcodec `62.11.100`、libavutil `60.8.100`、libswscale `9.1.100`、libswresample `6.1.100`。
+- 来源：Ubuntu 官方 `ffmpeg` 源包及 `libav*-dev` 系统开发包；上游为 https://ffmpeg.org。
+- `fg-media` 通过 `pkg-config` 直接链接系统 shared libav，不下载或提交 Windows FFmpeg 包。
+- Ubuntu 包的版权与构建说明记录：默认包包含 GPL 组件，结果二进制为 GPL v2+；链接 Apache-2.0 外部库的 libavcodec/libavfilter 变体为 GPL v3+。此条是技术性发行提示，不替代法务确认。
+- `fg-media` 二进制分发时，发布方必须附带 FFmpeg 许可证、Ubuntu 源码包来源、版本、构建配置、修改说明和对应源码获取方式。
+- FFmpeg CLI 仅在模拟器和排障时使用，不是产品媒体主路径。
+
+## Qt
+
+- 当前 Ubuntu 26.04.1 验证版本：`qt6-base-dev` `6.10.2+dfsg-7`。
+- 来源：Ubuntu 官方源包与系统开发包；上游为 https://www.qt.io/。
+- C++ 模块通过 `find_package(Qt6 REQUIRED COMPONENTS Core Network)` 链接 Ubuntu 系统 shared Qt 库。
+- Ubuntu 包版权文件列出 LGPL-3 或 GPL-2 等许可选项；不同 Qt 子模块可能采用不同条款。发布前必须按最终链接模块复核许可证和通知要求。
+
+## OpenSSL
+
+- 当前 Ubuntu 26.04.1 验证版本：`libssl-dev` `3.5.5-1ubuntu3.7`。
+- 来源：Ubuntu 官方源包与系统开发包；上游为 https://www.openssl.org/。
+- C++ 模块通过 `find_package(OpenSSL REQUIRED)` 链接 Ubuntu 系统 shared OpenSSL。
+- Ubuntu 包版权文件标注 Apache-2.0；发布时仍需保留对应许可证和来源信息。
 
 ## SQLite
 
@@ -23,6 +38,7 @@
 ## 其他依赖
 
 新增任何第三方库时，必须更新本文件，记录名称、版本、许可证、来源和 SHA-256。
+Linux 发行或重新打包前必须复核最终分发组合，并随附许可证、版本、来源和需要时的对应源码获取方式；当前记录不构成法务确认。
 
 ## Python runtime
 
@@ -31,6 +47,7 @@
 - Pydantic 2.14.4 — MIT
 - HTTPX 0.29.0 — BSD-3-Clause
 - websockets 17.4 — BSD-3-Clause
+- python-dotenv 1.2.4 — BSD-3-Clause
 - pytest 9.1.1 — MIT
 - pytest-asyncio 1.5.0 — Apache-2.0
 - Ruff 0.17.6 — MIT
@@ -44,10 +61,12 @@
 - Pinia 3.0.4 — MIT
 - Element Plus 2.13.2 — MIT
 - hls.js 1.6.15 — Apache-2.0
+- Axios 1.13.2 — MIT
+- markdown-it 1.14.x — MIT
 - Vite 7.3.1 — MIT
-- Node.js 24.22.3（仅构建工具，便携目录不提交）— MIT
+- Node.js 仅作为 Linux 构建工具；Ubuntu 26.04.1 系统包为 22.22.1，当前开发 shell 可使用 Linux fnm 版本。Node 便携目录不提交。
 
 ## Test-only tools
 
-- MediaMTX 1.21.4 — MIT。仅作为外部 RTSP 测试服务器，不进入产品安装包，也不作为 FactoryGuard 运行依赖。
+- MediaMTX 1.21.4（如使用）— MIT。仅作为外部 RTSP 测试服务器，不进入产品安装包，也不作为 FactoryGuard 运行依赖。
 - FFmpeg CLI — 仅在模拟器生成测试画面或人工排障时调用；产品媒体主路径由 `fg-media` 直接链接 libav。

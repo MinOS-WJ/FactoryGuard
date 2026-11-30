@@ -1,11 +1,15 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜C++ B（fg-device / fg-media）
 
-> 文档版本：V1.2
+> 文档版本：V1.3
 > 编写日期：2026-11-28
+> 修订日期：2026-11-30
 > 执行周期：2026-11-28 至 2026-12-01（D1～D4）
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
+> 工作目录：`/home/fgdev/workspace/FactoryGuard`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.7、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.6
 > 角色定位：C++ 设备和媒体小头，负责协议接入、libav、录像、HLS、MP4 证据和外部模拟器
+> 平台基线：Ubuntu 26.04.1 x64；不使用 Windows 工具链、FFmpeg ZIP 或 DLL。
+
+> 执行状态说明：本清单保留四日开发目标，不表示其中的两小时稳定性测试已在本轮重新执行。当前 Linux-only 清理轮次只执行可重复的构建、静态检查和最小测试。
 
 ## 1. 四天结果定义
 
@@ -49,13 +53,16 @@ D4 12:00 前必须支持 4 路模拟源、1 次事件切片和 2 小时稳定性
 
 ## 3. 开发环境要求
 
-### 3.1 C++ 工具链
+### 3.1 Ubuntu 原生 C++ 工具链
 
 ```text
-CMake：C:\Qt\Tools\CMake_64\bin\cmake.exe，3.30.5
-Ninja：C:\Qt\Tools\Ninja\ninja.exe，1.12.1
-GCC：C:\Qt\Tools\mingw1310_64\bin\g++.exe，13.1.0
-Qt：C:\Qt\6.8.3\mingw_64，Qt 6.8.3
+系统：Ubuntu 26.04.1 x64
+GCC/G++：15.2
+CMake：4.2.3
+Ninja：1.13.2
+pkg-config：2.5.1
+Qt：6.10.2（Ubuntu 系统包）
+OpenSSL：3.5.5（Ubuntu 系统包）
 标准：C++20
 ```
 
@@ -63,42 +70,42 @@ Qt：C:\Qt\6.8.3\mingw_64，Qt 6.8.3
 
 注意：C++ B 只处理摄像头设备面和媒体网络的低层 IO；LLM、Webhook、SMTP、短信和浏览器业务网络全部由 Python 承载。
 
-```powershell
-$env:CMAKE_PREFIX_PATH='C:\Qt\6.8.3\mingw_64'
-$env:PATH='C:\Qt\6.8.3\mingw_64\bin;C:\Qt\Tools\mingw1310_64\bin;C:\Qt\Tools\Ninja;' + $env:PATH
+```bash
+sudo apt install -y build-essential cmake ninja-build pkg-config \
+  qt6-base-dev libssl-dev \
+  libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+  ffmpeg
 ```
 
-### 3.2 FFmpeg 固定包
+### 3.2 Ubuntu 系统 libav 与 FFmpeg CLI
 
 ```text
-压缩包：vendor/downloads/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
-SHA256：9761E7E5099D3E33503D2075C9EDA8DC6A7C297C6044E6F61D59952381C1BC49
-解压目录：cpp\fg-media\ffmpeg\
+验证版本：FFmpeg 7:8.0.1-3ubuntu2
+开发包：libavformat-dev、libavcodec-dev、libavutil-dev、libswscale-dev、libswresample-dev
+系统库：libavformat 62.3.100、libavcodec 62.11.100、libavutil 60.8.100、libswscale 9.1.100、libswresample 6.1.100
 ```
 
-解压后必须有：
+`fg-media` 直接链接：`libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
+CMake 使用 `find_package(PkgConfig REQUIRED)` 和以下声明从 Ubuntu 系统目录解析共享库：
 
-```text
-cpp/fg-media/ffmpeg/
-  include/
-  lib/
-  bin/
-  LICENSE
+```cmake
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+  libavformat libavcodec libavutil libswscale libswresample)
 ```
 
-`fg-media` 直接链接：`avformat`、`avcodec`、`avutil`、`swscale`、`swresample`。
-CMake 使用 `FFMPEG_ROOT` 和 imported targets，运行目录必须能找到 FFmpeg DLL。
-FFmpeg CLI 只允许用于测试素材生成、模拟源和人工排障，不能成为业务媒体路径。
+- 不使用 `FFMPEG_ROOT`、Windows FFmpeg ZIP、DLL 或 import library。
+- 不创建 `cpp/fg-media/ffmpeg/` 私有依赖目录。
+- `/usr/bin/ffmpeg` 只允许用于测试素材生成、模拟器和人工排障，不是业务媒体路径。
 
 ### 3.3 外部模拟器环境
 
-- Python 使用 `C:\Users\13871\miniconda3\envs\factoryguard\python.exe`。
+- Python 使用仓库 Linux 虚拟环境 `/home/fgdev/workspace/FactoryGuard/.venv/bin/python`（当前为 Python 3.14.4）。
 - 模拟器使用标准库优先；需要 RTSP 服务器时允许使用 MediaMTX 作为外部测试工具，但核心功能验收必须由外部 Python 脚本启动和控制。
 - 需要生成测试视频时使用固定 FFmpeg CLI：
 
-```powershell
-& 'C:\Users\13871\Desktop\FG3.0\cpp\fg-media\ffmpeg\bin\ffmpeg.exe' -version
-& 'C:\Users\13871\Desktop\FG3.0\cpp\fg-media\ffmpeg\bin\ffprobe.exe' -version
+```bash
+/usr/bin/ffmpeg -version
+/usr/bin/ffprobe -version
 ```
 
 - 测试端口建议：RTSP 8554、GB28181 5060/5061、媒体接收 20000-20100、ONVIF HTTP 8080。
@@ -119,8 +126,10 @@ FFmpeg CLI 只允许用于测试素材生成、模拟源和人工排障，不能
 
 ### 4.1 Unix Domain Socket
 
-- `fg-device`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-device.sock`
-- `fg-media`：`${FG_IPC_DIR:-$XDG_RUNTIME_DIR/factoryguard}/factoryguard-media.sock`
+IPC 目录 `<IPC_DIR>` 按顺序解析：`$FG_IPC_DIR`；未设置时 `$XDG_RUNTIME_DIR/factoryguard`；若 `XDG_RUNTIME_DIR` 也未设置则为 `/tmp/factoryguard-$UID`。
+
+- `fg-device`：`<IPC_DIR>/factoryguard-device.sock`
+- `fg-media`：`<IPC_DIR>/factoryguard-media.sock`
 - 4 字节 little-endian 长度 + UTF-8 JSON 控制帧。
 - 媒体/HLS 使用独立会话 ID 和二进制分片帧。
 
@@ -174,7 +183,7 @@ FFmpeg CLI 只允许用于测试素材生成、模拟源和人工排障，不能
 
 目标：先把 `fg-media` 用本地 MP4 跑通，再接触 RTSP，降低 FFmpeg 链接风险。
 
-- [ ] 解压固定 FFmpeg 包到 `cpp/fg-media/ffmpeg/`，验证 include/lib/bin/LICENSE 存在。
+- [ ] 安装 Ubuntu libav 开发包，使用 `pkg-config --modversion` 验证五个系统库可被解析。
 - [ ] 编写最小 C++ 程序直接调用 `avformat_open_input`、`avformat_find_stream_info` 等测试，证明 libav 链接成功。
 - [ ] 建立 `cpp/fg-device/`、`cpp/fg-media/` 独立 CMake 工程。
 - [ ] 两模块实现 Unix Domain Socket、JSON 帧、`ping/version.get/doctor.get/shutdown`。
@@ -238,7 +247,7 @@ D3 验收：
 - [ ] 修复媒体会话泄漏、错误句柄、线程退出和端口占用。
 - [ ] 校验 `fg-device`/`fg-media` 的协议端口只绑定测试网卡，其余模块无监听端口。
 - [ ] 模块独立重启后，正在运行的 HLS/录像会话能清理，新的会话可建立。
-- [ ] 生成 FFmpeg 依赖清单、DLL 清单、许可证说明和模拟器启动说明。
+- [ ] 生成 `pkg-config`/`ldd` 系统 libav 依赖清单、许可证说明和模拟器启动说明。
 - [ ] 12:00 功能冻结，14:00-16:00 执行 2 小时稳定性测试。
 
 D4 通过条件：
@@ -262,28 +271,33 @@ D4 通过条件：
 
 - `cpp/fg-device/` 源码、CMake、公开接口、测试。
 - `cpp/fg-media/` 源码、CMake、公开接口、测试。
-- `cpp/fg-media/ffmpeg/` 固定依赖目录和许可证。
+- Ubuntu 系统 libav 依赖清单、版本、来源和许可证说明。
 - `simulators/` 外部 Python 协议和媒体模拟器。
 - HLS、录像、证据切片的测试样例。
 - 4 路模拟源启动和两小时稳定性测试记录。
 
 ## 9. 个人验收命令
 
-```powershell
+```bash
 # FFmpeg 版本
-& 'C:\Users\13871\Desktop\FG3.0\cpp\fg-media\ffmpeg\bin\ffmpeg.exe' -version
+/usr/bin/ffmpeg -version
 
-# 生成测试素材
-& 'C:\Users\13871\Desktop\FG3.0\cpp\fg-media\ffmpeg\bin\ffmpeg.exe' -f lavfi -i testsrc=size=1280x720:rate=25 -f lavfi -i sine=frequency=1000 -t 30 -c:v libx264 -pix_fmt yuv420p -c:a aac .\simulators\media\sample.mp4
+# 生成测试素材（仅测试路径）
+/usr/bin/ffmpeg -y -f lavfi -i testsrc=size=1280x720:rate=25 \
+  -f lavfi -i sine=frequency=1000 -t 30 -c:v libx264 -pix_fmt yuv420p \
+  -c:a aac simulators/media/sample.mp4
 
 # 独立编译
-cmake -S cpp/fg-device -B build/fg-device -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
-cmake --build build/fg-device
-ctest --test-dir build/fg-device --output-on-failure
+cmake -S cpp/fg-device -B cpp/fg-device/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/fg-device/build
+ctest --test-dir cpp/fg-device/build --output-on-failure
 
-cmake -S cpp/fg-media -B build/fg-media -G Ninja -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 -DFFMPEG_ROOT=C:/Users/13871/Desktop/FG3.0/cpp/fg-media/ffmpeg
-cmake --build build/fg-media
-ctest --test-dir build/fg-media --output-on-failure
+cmake -S cpp/fg-media -B cpp/fg-media/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp/fg-media/build
+ctest --test-dir cpp/fg-media/build --output-on-failure
+
+# 验证最终二进制使用 Ubuntu shared libav
+ldd cpp/fg-media/build/fg-media | rg 'libav(format|codec|util)|libsw(scale|resample)'
 ```
 
 ## 10. 四天纪律

@@ -44,10 +44,10 @@ launcher
 8. Agent 只读业务数据，只可写自身任务、置顶、优先级、运行状态和报告。
 9. 系统唯一 root 逐用户、逐条授权，无角色模板。
 10. 不新增 `fg-integration`、C++ LLM/Webhook/SMTP 模块或集中式 C++ 核心。
-11. FFmpeg 固定包直接链接 libav，不用 FFmpeg CLI 作为产品媒体主路径。
+11. `fg-media` 通过 Ubuntu 系统 libav 和 `pkg-config` 直接链接，不用 FFmpeg CLI 作为产品媒体主路径。
 12. 实时预览固定 HLS，目标延迟 ≤ 15 秒。
 13. 默认后置 30 秒规则的 MP4 证据在事件后 ≤ 60 秒可用。
-14. 水印/许可证边界不得混淆：根目录 MIT，`fg-media` 的 GPL 分发部分按 GPL/version3 合规。
+14. 许可证边界不得混淆：根目录 MIT；第三方组件按各自许可证处理，正式发行前复核最终分发组合和对应源码获取方式。
 
 ## 工作方式
 

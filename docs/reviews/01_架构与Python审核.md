@@ -12,31 +12,35 @@
 
 ## 重点审核
 
-1. Python 是否承载全部应用层网络：浏览器、HLS、LLM、Webhook、SMTP、短信。
-2. Python 是否直接打开 SQLite、读取媒体文件、链接 FFmpeg 或接摄像头协议。
-3. Python 与 C++ 是否只通过 Unix Domain Socket；是否存在另一种业务网络 IPC。
-4. LLM Provider 配置和密钥是否由 `fg-data` 加密保存；Python 是否只在请求期间临时取用且不记录。
-5. Webhook HMAC、WebSocket 鉴权、CSRF、SSRF 白名单、超时和重试。
-6. Agent 是否只有 6 个只读业务工具，是否存在业务写工具或确认后执行路径。
-7. Agent 任务写入是否受 `agent_owner`、Schema、范围、状态机和幂等校验。
-8. 风险报告是否按查看者权限二次脱敏。
-9. 唯一 root、逐用户逐条授权、无角色模板是否被破坏。
-10. Linux 进程组、launcher 手动启动、不自动拉起、不热更新。
+1. Python 是否承载全部应用层网络：浏览器 HTTP/WebSocket、HLS 代理、LLM、Webhook、SMTP、短信。
+2. Python 是否直接打开 SQLite、读取媒体/证据文件、链接 FFmpeg、调用 FFmpeg CLI 或接摄像头协议。
+3. Python 与 C++ 是否只通过受权限保护的 Unix Domain Socket；是否存在 TCP/UDP 业务 IPC。
+4. IPC 目录是否按顺序解析：`$FG_IPC_DIR`；否则 `$XDG_RUNTIME_DIR/factoryguard`；否则 `/tmp/factoryguard-$UID`。
+5. LLM Provider 配置和密钥是否由 `fg-data` 加密保存；Python 是否只在请求期间临时取用且不记录。
+6. Webhook HMAC、WebSocket 鉴权、CSRF、SSRF 白名单、超时和重试。
+7. Agent 是否只有 6 个只读业务工具，是否存在业务写工具或确认后执行路径。
+8. Agent 任务写入是否受 `agent_owner`、Schema、范围、状态机和幂等校验。
+9. 风险报告是否按查看者权限二次脱敏。
+10. 唯一 root、逐用户逐条授权、无角色模板是否被破坏。
+11. Linux 进程组、launcher 手动启动、不自动拉起、不热更新。
 
 ## 必须执行的检查
 
-```powershell
-# Python 测试
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m pytest
-
-# 静态检查
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m ruff check python
-& 'C:\Users\13871\miniconda3\envs\factoryguard\python.exe' -m mypy python
-
-# 搜索越界
-rg "sqlite3|sqlalchemy|avformat|ffmpeg" python
-rg "fg-integration|role_template|agent.action_confirm" .
+```bash
+cd /home/fgdev/workspace/FactoryGuard/python
+../.venv/bin/python -m ruff check .
+../.venv/bin/python -m mypy app launcher.py
+../.venv/bin/python -m pytest -q
 ```
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" python
+rg -n "fg-integration|role_template|agent\.action_confirm" .
+rg -n "FG_IPC_DIR|XDG_RUNTIME_DIR|/tmp/factoryguard" python cpp contracts
+```
+
+注意：两小时稳定性测试本阶段未执行，不得据现有短时结果宣称通过。
 
 ## 审核结论
 

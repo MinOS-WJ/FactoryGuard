@@ -1,11 +1,15 @@
 # FactoryGuard 智守 3.0 四日开发任务书｜前端成员
 
-> 文档版本：V1.1
+> 文档版本：V1.2
 > 编写日期：2026-11-28
+> 修订日期：2026-11-30
 > 执行周期：2026-11-28 至 2026-12-01（D1～D4）
-> 工作目录：`C:\Users\13871\Desktop\FG3.0`
-> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.3、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.2
+> 工作目录：`/home/fgdev/workspace/FactoryGuard`
+> 上游依据：`FactoryGuard_智守3.0开发目标与实施计划.md` V3.7、`FactoryGuard_智守3.0_数据流与业务设计.md` V2.6
 > 角色定位：Web 控制台、HLS 播放器、权限配置、运维页、Agent 页和端到端联调
+> 平台基线：Ubuntu 26.04.1 x64；使用 Linux 原生 Node/npm 和 `npm ci`。
+
+> 执行状态说明：本清单保留四日开发目标，不表示其中的两小时页面观察已在本轮重新执行。当前 Linux-only 清理轮次只执行生产构建和可重复检查。
 
 ## 1. 四天结果定义
 
@@ -19,6 +23,8 @@ D4：联调、修复、静态构建、两小时观察和演示
 ```
 
 前端只调用 Python API，不直接访问 C++ 模块、Unix Domain Socket、SQLite、媒体文件或设备地址。
+
+后端 IPC 目录 `<IPC_DIR>` 按顺序解析：`$FG_IPC_DIR`；未设置时 `$XDG_RUNTIME_DIR/factoryguard`；若 `XDG_RUNTIME_DIR` 也未设置则为 `/tmp/factoryguard-$UID`。前端不感知该目录。
 
 ## 2. 优先级和冻结范围
 
@@ -50,23 +56,18 @@ D4：联调、修复、静态构建、两小时观察和演示
 
 ## 3. 开发环境要求
 
-### 3.1 当前环境检查和阻塞项
+### 3.1 Node/npm 环境
 
-当前机器已检测到 `node v24.22.3`，但 `npm` 不在 PATH 中；这是 D1 的第一阻塞项，必须在 09:30 前解决。
+Ubuntu 26.04.1 已确认可使用 Linux 原生 Node/npm。当前默认开发 shell 为 Node `26.13.1`、npm `11.20.0`，系统包为 Node `22.22.1`、npm `9.2.0`。统一使用 `package-lock.json` 和 `npm ci`，不要混用 Windows 便携目录。
 
-优先方案：
+验证：
 
-1. 安装 Node.js 24 LTS 官方安装包，包含 npm。
-2. 重新打开 Bash 和 Codex。
-3. 验证：
-
-```powershell
+```bash
 node --version
 npm --version
 ```
 
-建议版本：Node.js 24 LTS、npm 11+。
-如果团队已统一使用 pnpm，也可使用 pnpm，但不得同时混用两套锁文件。
+如 Node/npm 缺失，使用 Ubuntu 系统包安装；项目不在仓库中保存 Node 便携运行时。
 
 ### 3.2 前端技术栈
 
@@ -80,14 +81,14 @@ hls.js
 
 安装命令在 `web/` 内执行：
 
-```powershell
-npm install
+```bash
+npm ci
 npm run dev
 ```
 
 生产构建：
 
-```powershell
+```bash
 npm run build
 ```
 
@@ -97,7 +98,7 @@ npm run build
 - Python API：`http://127.0.0.1:9995`
 - Vite 代理 `/api`、`/ws` 到 Python，避免开发期跨域。
 - 生产构建的 `dist/` 由 FastAPI 静态托管。
-- 浏览器使用 Edge 或 Chrome；HLS 使用 `hls.js`，不依赖浏览器原生 HLS。
+- 浏览器使用 Ubuntu 上的 Chromium 或 Chrome；HLS 使用 `hls.js`，不依赖浏览器原生 HLS。
 
 ### 3.4 目录所有权
 
@@ -159,11 +160,11 @@ npm run build
 
 ## 6. 四日工作清单
 
-### D1：修复 npm、搭骨架、登录和 mock
+### D1：搭骨架、登录和 mock
 
 目标：18:00 前本地页面能打开，登录流程和路由骨架可用。
 
-- [ ] 修复 `npm` 环境并锁定 Node LTS。
+- [ ] 使用 Linux 原生 Node/npm 与现有 `package-lock.json` 安装依赖。
 - [ ] 在 `web/` 创建 Vue 3 + TypeScript + Vite 工程。
 - [ ] 配置 Vue Router、Pinia、Axios、Element Plus、hls.js。
 - [ ] 建立主布局：顶部栏、左侧导航、内容区、全局消息。
@@ -265,11 +266,11 @@ D4 通过条件：
 
 ## 9. 个人验收命令
 
-```powershell
-cd C:\Users\13871\Desktop\FG3.0\web
+```bash
+cd /home/fgdev/workspace/FactoryGuard/web
 node --version
 npm --version
-npm install
+npm ci
 npm run dev
 npm run build
 ```
