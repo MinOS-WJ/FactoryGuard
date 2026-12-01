@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="${FG_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="${FG_ENV_FILE:-$SCRIPT_ROOT/.env}"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+
+ROOT="${FG_REPO_ROOT:-$SCRIPT_ROOT}"
 RUN_DIR="${FG_RUN_DIR:-$ROOT/.run}"
-SUPERVISOR="$ROOT/cpp/factoryguard-supervisor/build/factoryguard-supervisor"
+BIN_DIR="${FG_BIN_DIR:-${FG_BUILD_DIR:-}}"
+if [[ -n "$BIN_DIR" ]]; then
+  SUPERVISOR="$BIN_DIR/factoryguard-supervisor"
+elif [[ -d "$ROOT/bin" ]]; then
+  SUPERVISOR="$ROOT/bin/factoryguard-supervisor"
+else
+  SUPERVISOR="$ROOT/cpp/factoryguard-supervisor/build/factoryguard-supervisor"
+fi
 
 if [[ ! -x "$SUPERVISOR" ]]; then
   echo "missing executable: $SUPERVISOR" >&2

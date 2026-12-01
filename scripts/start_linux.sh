@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="${FG_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+umask 077
+
+SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="${FG_ENV_FILE:-$SCRIPT_ROOT/.env}"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+
+ROOT="${FG_REPO_ROOT:-$SCRIPT_ROOT}"
 DATA_DIR="${FG_DATA_DIR:-$ROOT/data}"
 RUN_DIR="${FG_RUN_DIR:-$ROOT/.run}"
+BIN_DIR="${FG_BIN_DIR:-${FG_BUILD_DIR:-}}"
 HOST="${FG_HOST:-127.0.0.1}"
 PORT="${FG_PORT:-9995}"
 WEB_ROOT="${FG_WEB_ROOT:-$ROOT/web/dist}"
 COOKIE_SECURE="${FG_COOKIE_SECURE:-false}"
-umask 077
 
 if [[ -z "$ROOT" || ! -d "$ROOT" ]]; then
   echo "FactoryGuard repository root is invalid: $ROOT" >&2
@@ -29,7 +40,13 @@ chmod 700 "$DATA_DIR" "$RUN_DIR"
 
 bin_for() {
   local module="$1"
-  printf '%s/cpp/%s/build/%s\n' "$ROOT" "$module" "$module"
+  if [[ -n "$BIN_DIR" ]]; then
+    printf '%s/%s\n' "$BIN_DIR" "$module"
+  elif [[ -d "$ROOT/bin" ]]; then
+    printf '%s/bin/%s\n' "$ROOT" "$module"
+  else
+    printf '%s/cpp/%s/build/%s\n' "$ROOT" "$module" "$module"
+  fi
 }
 
 SUPERVISOR="$(bin_for factoryguard-supervisor)"
