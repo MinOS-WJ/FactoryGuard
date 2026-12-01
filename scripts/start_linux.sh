@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="${FG_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+DATA_DIR="${FG_DATA_DIR:-$ROOT/data}"
+RUN_DIR="${FG_RUN_DIR:-$ROOT/.run}"
+HOST="${FG_HOST:-127.0.0.1}"
+PORT="${FG_PORT:-9995}"
+WEB_ROOT="${FG_WEB_ROOT:-$ROOT/web/dist}"
+COOKIE_SECURE="${FG_COOKIE_SECURE:-false}"
+umask 077
+
+if [[ -z "$ROOT" || ! -d "$ROOT" ]]; then
+  echo "FactoryGuard repository root is invalid: $ROOT" >&2
+  exit 2
+fi
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || ((PORT < 1 || PORT > 65535)); then
+  echo "FG_PORT must be an integer between 1 and 65535" >&2
+  exit 2
+fi
+if [[ ! -f "$WEB_ROOT/index.html" ]]; then
+  echo "web production build is missing: $WEB_ROOT/index.html" >&2
+  echo "run the Vue production build before starting the Linux runtime" >&2
+  exit 2
+fi
+
+mkdir -p "$DATA_DIR" "$RUN_DIR"
+chmod 700 "$DATA_DIR" "$RUN_DIR"
+
+bin_for() {
+  local module="$1"
+  printf '%s/cpp/%s/build/%s\n' "$ROOT" "$module" "$module"
+}
+
+SUPERVISOR="$(bin_for factoryguard-supervisor)"
+for module in fg-data fg-ops fg-device fg-media fg-egress fg-core; do
+  executable="$(bin_for "$module")"
+  if [[ ! -x "$executable" ]]; then
+    echo "missing executable: $executable" >&2
+    echo "build all seven C++ projects first (see README.md)" >&2
+    exit 2
+  fi
+done
+if [[ ! -x "$SUPERVISOR" ]]; then
+  echo "missing executable: $SUPERVISOR" >&2
+  echo "build factoryguard-supervisor first (see README.md)" >&2
+  exit 2
+fi
+
+if [[ -f "$RUN_DIR/supervisor.pid" ]]; then
+  existing_pid="$(tr -d '[:space:]' < "$RUN_DIR/supervisor.pid")"
+  if [[ "$existing_pid" =~ ^[0-9]+$ ]] && kill -0 "$existing_pid" 2>/dev/null; then
+    echo "FactoryGuard supervisor is already running with PID $existing_pid" >&2
+    exit 3
+  fi
+fi
+
+# Bootstrap and simulator credentials are generated only in the runtime data
+# directory. They are never written into the manifest or printed by this script.
+if [[ -z "${FG_BOOTSTRAP_KEY_HASH:-}" ]]; then
+  bootstrap_key_file="$DATA_DIR/.bootstrap-key"
+  if [[ -f "$bootstrap_key_file" ]]; then
+    bootstrap_key="$(tr -d '[:space:]' < "$bootstrap_key_file")"
+  else
+    bootstrap_key="$(openssl rand -hex 16)"
+    printf '%s\n' "$bootstrap_key" > "$bootstrap_key_file"
+    chmod 600 "$bootstrap_key_file"
+  fi
+  if ! [[ "$bootstrap_key" =~ ^[0-9a-fA-F]{32}$ ]]; then
+    echo "invalid runtime bootstrap key file" >&2
+    exit 2
+  fi
+  FG_BOOTSTRAP_KEY_HASH="$(printf '%s' "$bootstrap_key" | sha256sum | awk '{print $1}')"
+fi
+export FG_BOOTSTRAP_KEY_HASH
+
+if [[ -z "${FG_SIMULATOR_TOKEN:-}" ]]; then
+  simulator_token_file="$DATA_DIR/.simulator-token"
+  if [[ -f "$simulator_token_file" ]]; then
+    FG_SIMULATOR_TOKEN="$(tr -d '[:space:]' < "$simulator_token_file")"
+  else
+    FG_SIMULATOR_TOKEN="$(openssl rand -hex 24)"
+    printf '%s\n' "$FG_SIMULATOR_TOKEN" > "$simulator_token_file"
+    chmod 600 "$simulator_token_file"
+  fi
+fi
+export FG_SIMULATOR_TOKEN
+export FG_DATA_DIR="$DATA_DIR"
+export FG_RUN_DIR="$RUN_DIR"
+export FG_IPC_DIR="$RUN_DIR"
+export FG_COOKIE_SECURE
+
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+json_string() {
+  printf '"%s"' "$(json_escape "$1")"
+}
+
+module_json() {
+  local name="$1" executable="$2" arguments="$3" depends="$4"
+  printf '{"name":%s,"executable":%s,"arguments":%s,"workingDirectory":%s,"protocol":"v2","dependsOn":%s,"autoStart":true,"startupTimeoutMs":15000,"doctorTimeoutMs":3000,"shutdownTimeoutMs":5000,"termTimeoutMs":5000}' \
+    "$(json_string "$name")" "$(json_string "$executable")" "$arguments" "$(json_string "$ROOT")" "$depends"
+}
+
+manifest="$RUN_DIR/manifest.json"
+cat > "$manifest" <<JSON
+{
+  "schemaVersion": "2.0",
+  "modules": [
+    $(module_json fg-data "$(bin_for fg-data)" "[$(json_string --data-dir),$(json_string "$DATA_DIR")]" "[]"),
+    $(module_json fg-ops "$(bin_for fg-ops)" "[]" "[]"),
+    $(module_json fg-device "$(bin_for fg-device)" "[]" "[]"),
+    $(module_json fg-media "$(bin_for fg-media)" "[$(json_string --data-dir),$(json_string "$DATA_DIR/media")]" "[$(json_string fg-data),$(json_string fg-device)]"),
+    $(module_json fg-egress "$(bin_for fg-egress)" "[$(json_string --allow-origin),$(json_string "http://$HOST:$PORT")]" "[$(json_string fg-data)]"),
+    $(module_json fg-core "$(bin_for fg-core)" "[$(json_string --host),$(json_string "$HOST"),$(json_string --port),$(json_string "$PORT"),$(json_string --web-root),$(json_string "$WEB_ROOT"),$(json_string --ipc-dir),$(json_string "$RUN_DIR"),$(json_string --run-dir),$(json_string "$RUN_DIR")]" "[$(json_string fg-data),$(json_string fg-ops),$(json_string fg-device),$(json_string fg-media),$(json_string fg-egress)]")
+  ]
+}
+JSON
+chmod 600 "$manifest"
+
+setsid "$SUPERVISOR" --manifest "$manifest" --run-dir "$RUN_DIR" --autostart \
+  >>"$RUN_DIR/supervisor.out.log" 2>&1 &
+launcher_pid=$!
+
+ready=0
+for _ in $(seq 1 150); do
+  if [[ -f "$RUN_DIR/supervisor.pid" ]] && kill -0 "$launcher_pid" 2>/dev/null; then
+    ready=1
+    for socket_name in data ops device media egress core; do
+      [[ -S "$RUN_DIR/factoryguard-$socket_name.sock" ]] || ready=0
+    done
+    if ((ready == 1)); then
+      break
+    fi
+  fi
+  if ! kill -0 "$launcher_pid" 2>/dev/null; then
+    echo "supervisor exited during startup; inspect $RUN_DIR/supervisor.out.log and $RUN_DIR/logs/" >&2
+    exit 4
+  fi
+  sleep 0.2
+done
+
+if ((ready != 1)); then
+  echo "FactoryGuard did not become ready; requesting shutdown" >&2
+  "$SUPERVISOR" --shutdown --run-dir "$RUN_DIR" >/dev/null 2>&1 || true
+  exit 4
+fi
+
+echo "FactoryGuard Linux runtime started"
+echo "runDir=$RUN_DIR"
+echo "dataDir=$DATA_DIR"
+echo "http://$HOST:$PORT"
