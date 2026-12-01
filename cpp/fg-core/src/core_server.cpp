@@ -1636,19 +1636,24 @@ QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& reque
             return response;
         }
 
-        callData(QStringLiteral("audit.append"),
-                 QJsonObject{{"requesterUserId", requesterId},
-                             {"action", QStringLiteral("EVIDENCE_DOWNLOAD")},
-                             {"resourceType", QStringLiteral("EVIDENCE")},
-                             {"resourceId", evidenceId},
-                             {"result", QStringLiteral("SUCCESS")}});
-
         // QHttpServer derives Content-Length from the response body.  Supplying a
         // second Content-Length header here produces duplicate headers on the wire,
         // which strict clients reject.  In particular, a HEAD response still gets
         // the body size from Qt while the body itself is suppressed by the server.
         const QByteArray responseBody = opened.binary;
         if (!range.requested) {
+            if (request.method() == QHttpServerRequest::Method::Get) {
+                const QJsonObject detail{{"sha256", QString::fromLatin1(sha256)},
+                                         {"objectSize", total}};
+                callData(QStringLiteral("audit.append"),
+                         QJsonObject{{"requesterUserId", requesterId},
+                                     {"action", QStringLiteral("EVIDENCE_DOWNLOAD")},
+                                     {"resourceType", QStringLiteral("EVIDENCE")},
+                                     {"resourceId", evidenceId},
+                                     {"result", QStringLiteral("SUCCESS")},
+                                     {"detail", QString::fromUtf8(
+                                          QJsonDocument(detail).toJson(QJsonDocument::Compact))}});
+            }
             QHttpServerResponse response(QByteArray("video/mp4"), responseBody);
             response.setHeaders(std::move(headers));
             return response;

@@ -2343,15 +2343,15 @@ void CoreSelftest::evidenceProxyFlow() {
 
     const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
     ScriptedIpcServer dataServer(dataSocket, {
-        validateFull, lookup, audit,
-        validateFull, lookup, audit,
+        validateFull, lookup,
+        validateFull, lookup,
         {QStringLiteral("auth.validate"), noExportContext, {}, {}},
         validateFull, lookup,
         validateFull, lookup, audit,
-        validateFull, lookup, audit,
         validateFull, lookup,
-        validateFull, lookup, audit,
-        validateFull, lookup, audit,
+        validateFull, lookup,
+        validateFull, lookup,
+        validateFull, lookup,
     });
     dataServer.start();
     QVERIFY(dataServer.waitUntilReady());
@@ -2467,6 +2467,23 @@ void CoreSelftest::evidenceProxyFlow() {
     QVERIFY2(mediaServer.wait(6000), "scripted media IPC server did not stop");
     QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
     QVERIFY2(mediaServer.failure.isEmpty(), qPrintable(mediaServer.failure));
+    int auditCount = 0;
+    for (const QJsonObject& ipcRequest : std::as_const(dataServer.requests)) {
+        if (ipcRequest.value(QStringLiteral("method")).toString()
+            != QStringLiteral("audit.append")) {
+            continue;
+        }
+        ++auditCount;
+        const QJsonObject params = ipcRequest.value(QStringLiteral("params")).toObject();
+        QCOMPARE(params.value(QStringLiteral("action")).toString(),
+                 QStringLiteral("EVIDENCE_DOWNLOAD"));
+        const QJsonObject detail = QJsonDocument::fromJson(
+            params.value(QStringLiteral("detail")).toString().toUtf8()).object();
+        QCOMPARE(detail.value(QStringLiteral("sha256")).toString(),
+                 evidence.value(QStringLiteral("sha256")).toString());
+        QCOMPARE(detail.value(QStringLiteral("objectSize")).toInt(), mediaBytes.size());
+    }
+    QCOMPARE(auditCount, 1);
     QCOMPARE(mediaServer.methods,
              QStringList({QStringLiteral("media.evidence_open"),
                           QStringLiteral("media.evidence_open"),
