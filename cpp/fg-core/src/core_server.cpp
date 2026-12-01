@@ -1,10 +1,13 @@
 #include "core_server.h"
 #include "outbox_worker.h"
 
+#include "agent_report.h"
+#include "agent_snapshot.h"
 #include "fg_core.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -19,6 +22,7 @@
 #include <QMessageAuthenticationCode>
 #include <QMimeDatabase>
 #include <QRegularExpression>
+#include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -363,6 +367,18 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QString& incidentId, const QHttpServerRequest& request) {
                       return incidentDetail(request, incidentId);
                   });
+    server_.route(QStringLiteral("/api/agent/reports/run"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return runAgentReport(request); });
+    server_.route(QStringLiteral("/api/agent/situation"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return agentSituation(request); });
+    server_.route(QStringLiteral("/api/agent/reports"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return agentReports(request); });
+    server_.route(QStringLiteral("/api/agent/reports/<arg>"), QHttpServerRequest::Method::Get,
+                  [this](const QString& reportId, const QHttpServerRequest& request) {
+                      return agentReport(request, reportId);
+                  });
+    server_.route(QStringLiteral("/api/agent/findings"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return agentFindings(request); });
     server_.route(QStringLiteral("/api/users"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return users(request); });
     server_.route(QStringLiteral("/api/users"), QHttpServerRequest::Method::Post,
@@ -1579,6 +1595,281 @@ QHttpServerResponse CoreServer::restartModule(const QHttpServerRequest& request,
     } catch (const IpcClientError& error) {
         return ipcErrorResponse(error);
     }
+}
+
+QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request) {
+    bool runStarted = false;
+    QString runId;
+    QString requesterId;
+
+    const auto finishFailedRun = [this, &runStarted, &runId, &requesterId](const QString& error) {
+        if (!runStarted) return;
+        try {
+            callData(QStringLiteral("agent.run.finish"),
+                     QJsonObject{{"requesterUserId", requesterId},
+                                 {"runId", runId},
+                                 {"status", QStringLiteral("FAILED")},
+                                 {"error", error.left(256)}});
+        } catch (const IpcClientError& finishError) {
+            qWarning() << "failed to finish agent run" << runId << finishError.code;
+        }
+    };
+
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requirePermission(context, QStringLiteral("agent.view"));
+
+        const QJsonObject body = parseJsonObject(request);
+        static const QSet<QString> allowedFields{
+            QStringLiteral("reportType"), QStringLiteral("siteId")
+        };
+        if (body.size() != allowedFields.size()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "body must contain only reportType and siteId"};
+        }
+        for (auto it = body.begin(); it != body.end(); ++it) {
+            if (!allowedFields.contains(it.key())) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                  "body must contain only reportType and siteId"};
+            }
+        }
+        const QString reportType = body.value(QStringLiteral("reportType")).toString();
+        const QString siteId = body.value(QStringLiteral("siteId")).toString();
+        if (reportType != QStringLiteral("situation") || siteId.trimmed().isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "reportType must be situation and siteId is required"};
+        }
+        requirePermission(context, QStringLiteral("agent.view"), siteId);
+        if (!context.value(QStringLiteral("siteIds")).toArray().contains(siteId)
+            && !context.value(QStringLiteral("user")).toObject()
+                    .value(QStringLiteral("isRoot")).toBool()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
+                              "permission denied"};
+        }
+
+        requesterId = context.value(QStringLiteral("user")).toObject()
+                          .value(QStringLiteral("id")).toString();
+        if (requesterId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                              "authenticated user is required"};
+        }
+        const QString snapshotId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QJsonObject begin = callData(
+            QStringLiteral("agent.run.begin"),
+            QJsonObject{{"requesterUserId", requesterId},
+                        {"siteId", siteId},
+                        {"snapshotId", snapshotId},
+                        {"reportType", reportType},
+                        {"triggerType", QStringLiteral("MANUAL")}}).result;
+        runId = begin.value(QStringLiteral("runId")).toString();
+        if (runId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent run did not return a runId"};
+        }
+        runStarted = true;
+
+        AgentSnapshotInput snapshotInput;
+        snapshotInput.context = context;
+        snapshotInput.snapshotId = snapshotId;
+        snapshotInput.siteId = siteId;
+        snapshotInput.generatedAt = QDateTime::currentDateTimeUtc();
+
+        try {
+            const QJsonObject incidentsResult = callData(
+                QStringLiteral("incident.list"),
+                QJsonObject{{"requesterUserId", requesterId},
+                            {"siteId", siteId},
+                            {"limit", 50}}).result;
+            snapshotInput.incidents = incidentsResult.value(QStringLiteral("incidents")).toArray();
+            snapshotInput.dataSourceAvailable = true;
+
+            QJsonArray evidence;
+            for (const QJsonValue& value : snapshotInput.incidents) {
+                const QJsonObject incident = value.toObject();
+                const QString incidentId = incident.value(QStringLiteral("id")).toString();
+                const QString severity = incident.value(QStringLiteral("severity")).toString();
+                if (incidentId.isEmpty()
+                    || (severity != QStringLiteral("high")
+                        && severity != QStringLiteral("critical"))) {
+                    continue;
+                }
+                const QJsonObject detail = callData(
+                    QStringLiteral("incident.detail"),
+                    QJsonObject{{"requesterUserId", requesterId},
+                                {"incidentId", incidentId}}).result;
+                for (const QJsonValue& evidenceValue
+                     : detail.value(QStringLiteral("evidence")).toArray()) {
+                    QJsonObject item = evidenceValue.toObject();
+                    item.insert(QStringLiteral("incidentId"), incidentId);
+                    evidence.append(item);
+                }
+            }
+            snapshotInput.evidence = evidence;
+        } catch (const IpcClientError& error) {
+            snapshotInput.dataSourceAvailable = false;
+            snapshotInput.incidents = {};
+            snapshotInput.evidence = {};
+            snapshotInput.notes.append(QStringLiteral("fg-data source unavailable (%1)")
+                                           .arg(error.code.left(64)));
+        }
+
+        try {
+            const QJsonObject deviceResult = callDevice(
+                QStringLiteral("device.health"), QJsonObject{{"siteId", siteId}}).result;
+            snapshotInput.devices = deviceResult.value(QStringLiteral("data")).toArray();
+            snapshotInput.deviceSourceAvailable = true;
+        } catch (const IpcClientError& error) {
+            snapshotInput.notes.append(QStringLiteral("fg-device source unavailable (%1)")
+                                           .arg(error.code.left(64)));
+        }
+
+        try {
+            snapshotInput.mediaStatus = callMedia(QStringLiteral("media.status")).result;
+            snapshotInput.mediaSourceAvailable = true;
+        } catch (const IpcClientError& error) {
+            snapshotInput.notes.append(QStringLiteral("fg-media source unavailable (%1)")
+                                           .arg(error.code.left(64)));
+        }
+
+        try {
+            snapshotInput.opsSnapshot = callOps(QStringLiteral("ops.snapshot.pull")).result;
+            snapshotInput.moduleHealth = snapshotInput.opsSnapshot
+                                             .value(QStringLiteral("modules")).toArray();
+            snapshotInput.opsSourceAvailable = true;
+        } catch (const IpcClientError& error) {
+            snapshotInput.notes.append(QStringLiteral("fg-ops source unavailable (%1)")
+                                           .arg(error.code.left(64)));
+        }
+
+        const AgentSnapshotBuildResult snapshotResult = buildAgentSnapshot(snapshotInput);
+        if (!snapshotResult.error.isEmpty() || snapshotResult.snapshot.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent snapshot could not be built"};
+        }
+        const QJsonObject snapshot = snapshotResult.snapshot;
+        const AgentReportBuildResult reportResult = buildRuleReport(snapshot);
+        if (!reportResult.error.isEmpty() || reportResult.report.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent report could not be built"};
+        }
+        const AgentReportValidation validation =
+            validateAgentReport(reportResult.report, snapshot);
+        if (!validation.valid) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent report validation failed"};
+        }
+
+        QJsonObject createParams = reportResult.report;
+        createParams.insert(QStringLiteral("requesterUserId"), requesterId);
+        createParams.insert(QStringLiteral("runId"), runId);
+        createParams.insert(QStringLiteral("siteId"), siteId);
+        createParams.insert(QStringLiteral("coverage"),
+                            snapshot.value(QStringLiteral("coverage")));
+        const QJsonObject created =
+            callData(QStringLiteral("agent.report_create"), createParams).result;
+        const QString reportId = created.value(QStringLiteral("reportId")).toString();
+        if (reportId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent report was not persisted"};
+        }
+
+        const bool complete = snapshot.value(QStringLiteral("coverage")).toObject()
+                                  .value(QStringLiteral("complete")).toBool();
+        callData(QStringLiteral("agent.run.finish"),
+                 QJsonObject{{"requesterUserId", requesterId},
+                             {"runId", runId},
+                             {"status", complete ? QStringLiteral("DONE")
+                                                 : QStringLiteral("DEGRADED")}});
+        runStarted = false;
+
+        broadcastEvent(QJsonObject{
+            {"type", QStringLiteral("agent.report.ready")},
+            {"payload", QJsonObject{{"reportId", reportId},
+                                    {"runId", runId},
+                                    {"siteId", siteId}}}
+        });
+        return jsonResponse(QJsonObject{{"runId", runId},
+                                        {"reportId", reportId},
+                                        {"mode", QStringLiteral("rules")},
+                                        {"report", reportResult.report}});
+    } catch (const HttpFailure& failure) {
+        if (runStarted) {
+            finishFailedRun(QStringLiteral("%1: %2")
+                                .arg(QString::fromLatin1(failure.code),
+                                     QString::fromLatin1(failure.message)));
+        }
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        if (runStarted) {
+            finishFailedRun(QStringLiteral("%1: %2").arg(error.code, error.message));
+        }
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::agentSituation(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, QStringLiteral("agent.view"));
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject listed = callData(
+            QStringLiteral("agent.reports.list"),
+            QJsonObject{{"requesterUserId", requesterId}, {"limit", 1}}).result;
+        const QJsonArray reports = listed.value(QStringLiteral("reports")).toArray();
+        if (reports.isEmpty()) return jsonResponse(QJsonObject{{"report", QJsonValue::Null}});
+        const QString reportId = reports.first().toObject()
+                                     .value(QStringLiteral("id")).toString();
+        if (reportId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent report list returned an invalid report"};
+        }
+        return jsonResponse(callData(
+            QStringLiteral("agent.report.get"),
+            QJsonObject{{"requesterUserId", requesterId}, {"reportId", reportId}}).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::agentReports(const QHttpServerRequest& request) {
+    const QUrlQuery query(request.url());
+    QJsonObject params{
+        {"limit", qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded)
+                                .toInt(),
+                         100)}
+    };
+    const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
+    if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
+    return dataRead(request, QStringLiteral("agent.reports.list"), params,
+                    QStringLiteral("agent.report.view"));
+}
+
+QHttpServerResponse CoreServer::agentReport(const QHttpServerRequest& request,
+                                            const QString& reportId) {
+    if (reportId.isEmpty()) {
+        return errorResponse(QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                             "report not found");
+    }
+    return dataRead(request, QStringLiteral("agent.report.get"),
+                    QJsonObject{{"reportId", reportId}},
+                    QStringLiteral("agent.report.view"));
+}
+
+QHttpServerResponse CoreServer::agentFindings(const QHttpServerRequest& request) {
+    const QUrlQuery query(request.url());
+    QJsonObject params{
+        {"limit", qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded)
+                                .toInt(),
+                         200)}
+    };
+    const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
+    if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
+    return dataRead(request, QStringLiteral("agent.findings.list"), params,
+                    QStringLiteral("agent.finding.view"));
 }
 
 QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,

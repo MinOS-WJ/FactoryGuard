@@ -82,6 +82,11 @@ private:
     QHttpServerResponse acknowledgeOpsAlert(const QHttpServerRequest& request,
                                             const QString& alertId);
     QHttpServerResponse restartModule(const QHttpServerRequest& request, const QString& moduleName);
+    QHttpServerResponse agentSituation(const QHttpServerRequest& request);
+    QHttpServerResponse agentReports(const QHttpServerRequest& request);
+    QHttpServerResponse agentReport(const QHttpServerRequest& request, const QString& reportId);
+    QHttpServerResponse agentFindings(const QHttpServerRequest& request);
+    QHttpServerResponse runAgentReport(const QHttpServerRequest& request);
     QHttpServerResponse dataRead(const QHttpServerRequest& request, const QString& method,
                                  const QJsonObject& params = {}, const QString& permission = {},
                                  bool rootOnly = false);

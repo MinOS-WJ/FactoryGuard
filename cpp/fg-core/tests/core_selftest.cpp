@@ -338,6 +338,10 @@ private slots:
     void authenticationAndSessionFlow();
     void userAdministrationRoutes();
     void opsRoutes();
+    void agentRunRejectsExtraFieldsBeforeBegin();
+    void agentRunPersistsRulesReportAndCompletes();
+    void agentRunMarksMissingSourceDegraded();
+    void agentRunFinishFailureDoesNotRemainRunning();
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
     void hlsProxyFlow();
@@ -1102,6 +1106,361 @@ void CoreSelftest::opsRoutes() {
     const QJsonObject restartParams = supervisorServer.requests.at(0)
                                           .value(QStringLiteral("params")).toObject();
     QCOMPARE(restartParams.value(QStringLiteral("name")).toString(), QStringLiteral("fg-data"));
+}
+
+void CoreSelftest::agentRunRejectsExtraFieldsBeforeBegin() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-extra-fields"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject user{{"id", QStringLiteral("user-agent")},
+                           {"username", QStringLiteral("agent-user")},
+                           {"displayName", QStringLiteral("Agent User")},
+                           {"isRoot", false}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{QStringLiteral("agent.view")}},
+                              {"siteIds", QJsonArray{QStringLiteral("site-demo")}},
+                              {"authzVersion", 1}};
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("auth.validate"), context, {}, {}}});
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer agentServer;
+    agentServer.setStaticRoot(tempDir_.path());
+    agentServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(agentServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+
+    const HttpResult response = request(
+        "POST", QStringLiteral("/api/agent/reports/run"),
+        {{"Content-Type", "application/json"},
+         {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"}},
+        QByteArray(R"({"reportType":"situation","siteId":"site-demo","requesterUserId":"user-root"})"),
+        agentServer.port());
+    QCOMPARE(response.status, 400);
+    QCOMPARE(QJsonDocument::fromJson(response.body).object()
+                 .value(QStringLiteral("error")).toObject()
+                 .value(QStringLiteral("code")).toString(),
+             QStringLiteral("BAD_REQUEST"));
+
+    QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods, QStringList({QStringLiteral("auth.validate")}));
+}
+
+void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-complete"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject user{{"id", QStringLiteral("user-agent")},
+                           {"username", QStringLiteral("agent-user")},
+                           {"displayName", QStringLiteral("Agent User")},
+                           {"isRoot", false}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{QStringLiteral("agent.view")}},
+                              {"siteIds", QJsonArray{QStringLiteral("site-demo")}},
+                              {"authzVersion", 1}};
+    const QString observedAt = QDateTime::currentDateTimeUtc().addSecs(-60)
+                                   .toString(Qt::ISODateWithMs);
+    const QJsonObject incident{{"id", QStringLiteral("incident-1")},
+                               {"incidentNo", QStringLiteral("INC-001")},
+                               {"siteId", QStringLiteral("site-demo")},
+                               {"title", QStringLiteral("高风险测试险情")},
+                               {"severity", QStringLiteral("high")},
+                               {"status", QStringLiteral("ACKNOWLEDGED")},
+                               {"occurredAt", observedAt},
+                               {"channelName", QStringLiteral("通道一")}};
+
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("agent.run.begin"), QJsonObject{{"runId", QStringLiteral("run-1")}}, {}, {}},
+         {QStringLiteral("incident.list"), QJsonObject{{"incidents", QJsonArray{incident}}}, {}, {}},
+         {QStringLiteral("incident.detail"),
+          QJsonObject{{"evidence", QJsonArray{QJsonObject{
+                           {"id", QStringLiteral("evidence-1")},
+                           {"status", QStringLiteral("READY")},
+                           {"createdAt", observedAt},
+                           {"updatedAt", observedAt},
+                           {"coverageRatio", 1.0}}}}}, {}, {}},
+         {QStringLiteral("agent.report_create"),
+          QJsonObject{{"reportId", QStringLiteral("report-1")}}, {}, {}},
+         {QStringLiteral("agent.run.finish"),
+          QJsonObject{{"runId", QStringLiteral("run-1")},
+                      {"finished", true},
+                      {"status", QStringLiteral("DONE")}}, {}, {}}});
+    ScriptedIpcServer deviceServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-device.sock")),
+        {{QStringLiteral("device.health"),
+          QJsonObject{{"data", QJsonArray{QJsonObject{{"channelId", QStringLiteral("channel-1")},
+                                                         {"status", QStringLiteral("ONLINE")}}}}}, {}, {}}});
+    ScriptedIpcServer mediaServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-media.sock")),
+        {{QStringLiteral("media.status"),
+          QJsonObject{{"sessions", QJsonArray{}}, {"clips", QJsonArray{}}}, {}, {}}});
+    ScriptedIpcServer opsServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-ops.sock")),
+        {{QStringLiteral("ops.snapshot.pull"),
+          QJsonObject{{"host", QJsonObject{{"cpuPercent", 12.5}}},
+                      {"modules", QJsonArray{QJsonObject{{"module", QStringLiteral("fg-core")},
+                                                          {"status", QStringLiteral("READY")}}}},
+                      {"alerts", QJsonArray{}},
+                      {"summary", QJsonObject{}}}, {}, {}}});
+
+    for (ScriptedIpcServer* fixture : {&dataServer, &deviceServer, &mediaServer, &opsServer}) {
+        fixture->start();
+        QVERIFY(fixture->waitUntilReady());
+    }
+
+    CoreServer agentServer;
+    agentServer.setStaticRoot(tempDir_.path());
+    agentServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(agentServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+
+    const HttpResult response = request(
+        "POST", QStringLiteral("/api/agent/reports/run"),
+        {{"Content-Type", "application/json"},
+         {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"}},
+        QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
+        agentServer.port());
+    QCOMPARE(response.status, 200);
+    const QJsonObject responseBody = QJsonDocument::fromJson(response.body).object();
+    QCOMPARE(responseBody.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
+    QCOMPARE(responseBody.value(QStringLiteral("reportId")).toString(), QStringLiteral("report-1"));
+    QCOMPARE(responseBody.value(QStringLiteral("mode")).toString(), QStringLiteral("rules"));
+    const QJsonObject report = responseBody.value(QStringLiteral("report")).toObject();
+    QCOMPARE(report.value(QStringLiteral("generatedBy")).toString(), QStringLiteral("rules"));
+    QCOMPARE(report.value(QStringLiteral("riskLevel")).toString(), QStringLiteral("high"));
+    QCOMPARE(report.value(QStringLiteral("findings")).toArray().first().toObject()
+                 .value(QStringLiteral("findingId")).toString(),
+             QStringLiteral("finding-incidents"));
+
+    for (ScriptedIpcServer* fixture : {&dataServer, &deviceServer, &mediaServer, &opsServer}) {
+        QVERIFY2(fixture->wait(8000), "scripted agent IPC server did not stop");
+        QVERIFY2(fixture->failure.isEmpty(), qPrintable(fixture->failure));
+    }
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("agent.run.begin"),
+                          QStringLiteral("incident.list"), QStringLiteral("incident.detail"),
+                          QStringLiteral("agent.report_create"), QStringLiteral("agent.run.finish")}));
+    QCOMPARE(deviceServer.methods, QStringList({QStringLiteral("device.health")}));
+    QCOMPARE(mediaServer.methods, QStringList({QStringLiteral("media.status")}));
+    QCOMPARE(opsServer.methods, QStringList({QStringLiteral("ops.snapshot.pull")}));
+
+    const QJsonObject beginParams = dataServer.requests.at(1)
+                                        .value(QStringLiteral("params")).toObject();
+    QCOMPARE(beginParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-agent"));
+    QCOMPARE(beginParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+    QCOMPARE(beginParams.value(QStringLiteral("reportType")).toString(), QStringLiteral("situation"));
+    QCOMPARE(beginParams.value(QStringLiteral("triggerType")).toString(), QStringLiteral("MANUAL"));
+    const QString snapshotId = beginParams.value(QStringLiteral("snapshotId")).toString();
+    QVERIFY(!QUuid::fromString(snapshotId).isNull());
+
+    const QJsonObject createParams = dataServer.requests.at(4)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(createParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-agent"));
+    QCOMPARE(createParams.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
+    QCOMPARE(createParams.value(QStringLiteral("snapshotId")).toString(), snapshotId);
+    const QJsonObject coverage = createParams.value(QStringLiteral("coverage")).toObject();
+    QCOMPARE(coverage.value(QStringLiteral("complete")).toBool(), true);
+    QCOMPARE(coverage.value(QStringLiteral("missingSources")).toArray().size(), 0);
+
+    const QJsonObject finishParams = dataServer.requests.at(5)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(finishParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-agent"));
+    QCOMPARE(finishParams.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
+    QCOMPARE(finishParams.value(QStringLiteral("status")).toString(), QStringLiteral("DONE"));
+}
+
+void CoreSelftest::agentRunMarksMissingSourceDegraded() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-degraded"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject user{{"id", QStringLiteral("user-agent")},
+                           {"username", QStringLiteral("agent-user")},
+                           {"displayName", QStringLiteral("Agent User")},
+                           {"isRoot", false}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{QStringLiteral("agent.view")}},
+                              {"siteIds", QJsonArray{QStringLiteral("site-demo")}},
+                              {"authzVersion", 1}};
+    const QString observedAt = QDateTime::currentDateTimeUtc().addSecs(-60)
+                                   .toString(Qt::ISODateWithMs);
+    const QJsonObject incident{{"id", QStringLiteral("incident-2")},
+                               {"incidentNo", QStringLiteral("INC-002")},
+                               {"siteId", QStringLiteral("site-demo")},
+                               {"title", QStringLiteral("证据未就绪险情")},
+                               {"severity", QStringLiteral("critical")},
+                               {"status", QStringLiteral("OPEN")},
+                               {"occurredAt", observedAt},
+                               {"channelName", QStringLiteral("通道二")}};
+
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("agent.run.begin"), QJsonObject{{"runId", QStringLiteral("run-2")}}, {}, {}},
+         {QStringLiteral("incident.list"), QJsonObject{{"incidents", QJsonArray{incident}}}, {}, {}},
+         {QStringLiteral("incident.detail"),
+          QJsonObject{{"evidence", QJsonArray{QJsonObject{
+                           {"id", QStringLiteral("evidence-1")},
+                           {"status", QStringLiteral("PENDING")},
+                           {"createdAt", observedAt}}}}}, {}, {}},
+         {QStringLiteral("agent.report_create"),
+          QJsonObject{{"reportId", QStringLiteral("report-2")}}, {}, {}},
+         {QStringLiteral("agent.run.finish"),
+          QJsonObject{{"runId", QStringLiteral("run-2")},
+                      {"finished", true},
+                      {"status", QStringLiteral("DEGRADED")}}, {}, {}}});
+    ScriptedIpcServer deviceServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-device.sock")),
+        {{QStringLiteral("device.health"), QJsonObject{{"data", QJsonArray{}}}, {}, {}}});
+    ScriptedIpcServer mediaServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-media.sock")),
+        {{QStringLiteral("media.status"),
+          QJsonObject{{"sessions", QJsonArray{}}, {"clips", QJsonArray{}}}, {}, {}}});
+    ScriptedIpcServer opsServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-ops.sock")),
+        {{QStringLiteral("ops.snapshot.pull"), {},
+          QJsonObject{{"code", QStringLiteral("UNAVAILABLE")},
+                      {"message", QStringLiteral("ops fixture unavailable")},
+                      {"retryable", true}}, {}}});
+
+    for (ScriptedIpcServer* fixture : {&dataServer, &deviceServer, &mediaServer, &opsServer}) {
+        fixture->start();
+        QVERIFY(fixture->waitUntilReady());
+    }
+
+    CoreServer agentServer;
+    agentServer.setStaticRoot(tempDir_.path());
+    agentServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(agentServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+
+    const HttpResult response = request(
+        "POST", QStringLiteral("/api/agent/reports/run"),
+        {{"Content-Type", "application/json"},
+         {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"}},
+        QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
+        agentServer.port());
+    QCOMPARE(response.status, 200);
+    const QJsonObject responseBody = QJsonDocument::fromJson(response.body).object();
+    const QJsonObject report = responseBody.value(QStringLiteral("report")).toObject();
+    bool evidenceFinding = false;
+    bool coverageFinding = false;
+    for (const QJsonValue& value : report.value(QStringLiteral("findings")).toArray()) {
+        const QString type = value.toObject().value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("EVIDENCE_NOT_READY")) evidenceFinding = true;
+        if (type == QStringLiteral("COVERAGE_INCOMPLETE")) coverageFinding = true;
+    }
+    QVERIFY(evidenceFinding);
+    QVERIFY(coverageFinding);
+
+    for (ScriptedIpcServer* fixture : {&dataServer, &deviceServer, &mediaServer, &opsServer}) {
+        QVERIFY2(fixture->wait(8000), "scripted agent IPC server did not stop");
+        QVERIFY2(fixture->failure.isEmpty(), qPrintable(fixture->failure));
+    }
+    QCOMPARE(opsServer.methods, QStringList({QStringLiteral("ops.snapshot.pull")}));
+
+    const QJsonObject createParams = dataServer.requests.at(4)
+                                         .value(QStringLiteral("params")).toObject();
+    const QJsonObject coverage = createParams.value(QStringLiteral("coverage")).toObject();
+    QCOMPARE(coverage.value(QStringLiteral("complete")).toBool(), false);
+    const QJsonArray missingSources = coverage.value(QStringLiteral("missingSources")).toArray();
+    QCOMPARE(missingSources.size(), 1);
+    QCOMPARE(missingSources.first().toString(), QStringLiteral("fg-ops"));
+    QVERIFY(!report.value(QStringLiteral("summary")).toString().contains(
+        QStringLiteral("无异常")));
+
+    const QJsonObject finishParams = dataServer.requests.at(5)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(finishParams.value(QStringLiteral("status")).toString(), QStringLiteral("DEGRADED"));
+}
+
+void CoreSelftest::agentRunFinishFailureDoesNotRemainRunning() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-persist-failure"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject user{{"id", QStringLiteral("user-agent")},
+                           {"username", QStringLiteral("agent-user")},
+                           {"displayName", QStringLiteral("Agent User")},
+                           {"isRoot", false}};
+    const QJsonObject context{{"user", user},
+                              {"permissions", QJsonArray{QStringLiteral("agent.view")}},
+                              {"siteIds", QJsonArray{QStringLiteral("site-demo")}},
+                              {"authzVersion", 1}};
+
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("agent.run.begin"), QJsonObject{{"runId", QStringLiteral("run-3")}}, {}, {}},
+         {QStringLiteral("incident.list"), QJsonObject{{"incidents", QJsonArray{}}}, {}, {}},
+         {QStringLiteral("agent.report_create"), {},
+          QJsonObject{{"code", QStringLiteral("INTERNAL")},
+                      {"message", QStringLiteral("report insert failed")},
+                      {"retryable", false}}, {}},
+         {QStringLiteral("agent.run.finish"),
+          QJsonObject{{"runId", QStringLiteral("run-3")},
+                      {"finished", true},
+                      {"status", QStringLiteral("FAILED")}}, {}, {}}});
+    ScriptedIpcServer deviceServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-device.sock")),
+        {{QStringLiteral("device.health"), QJsonObject{{"data", QJsonArray{}}}, {}, {}}});
+    ScriptedIpcServer mediaServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-media.sock")),
+        {{QStringLiteral("media.status"),
+          QJsonObject{{"sessions", QJsonArray{}}, {"clips", QJsonArray{}}}, {}, {}}});
+    ScriptedIpcServer opsServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-ops.sock")),
+        {{QStringLiteral("ops.snapshot.pull"),
+          QJsonObject{{"host", QJsonObject{}},
+                      {"modules", QJsonArray{}},
+                      {"alerts", QJsonArray{}},
+                      {"summary", QJsonObject{}}}, {}, {}}});
+
+    for (ScriptedIpcServer* fixture : {&dataServer, &deviceServer, &mediaServer, &opsServer}) {
+        fixture->start();
+        QVERIFY(fixture->waitUntilReady());
+    }
+
+    CoreServer agentServer;
+    agentServer.setStaticRoot(tempDir_.path());
+    agentServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(agentServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+
+    const HttpResult response = request(
+        "POST", QStringLiteral("/api/agent/reports/run"),
+        {{"Content-Type", "application/json"},
+         {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"}},
+        QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
+        agentServer.port());
+    QCOMPARE(response.status, 500);
+    QCOMPARE(QJsonDocument::fromJson(response.body).object()
+                 .value(QStringLiteral("error")).toObject()
+                 .value(QStringLiteral("code")).toString(),
+             QStringLiteral("INTERNAL"));
+
+    for (ScriptedIpcServer* fixture : {&dataServer, &deviceServer, &mediaServer, &opsServer}) {
+        QVERIFY2(fixture->wait(8000), "scripted agent IPC server did not stop");
+        QVERIFY2(fixture->failure.isEmpty(), qPrintable(fixture->failure));
+    }
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("agent.run.begin"),
+                          QStringLiteral("incident.list"), QStringLiteral("agent.report_create"),
+                          QStringLiteral("agent.run.finish")}));
+    const QJsonObject finishParams = dataServer.requests.at(4)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(finishParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-agent"));
+    QCOMPARE(finishParams.value(QStringLiteral("runId")).toString(), QStringLiteral("run-3"));
+    QCOMPARE(finishParams.value(QStringLiteral("status")).toString(), QStringLiteral("FAILED"));
+    QCOMPARE(finishParams.value(QStringLiteral("error")).toString(),
+             QStringLiteral("INTERNAL: report insert failed"));
 }
 
 void CoreSelftest::readOnlyBusinessRoutes() {
