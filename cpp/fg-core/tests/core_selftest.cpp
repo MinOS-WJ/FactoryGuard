@@ -924,6 +924,7 @@ void CoreSelftest::websocketEventAuthorization() {
     QWebSocket allowedSocket;
     QSignalSpy allowedConnected(&allowedSocket, &QWebSocket::connected);
     QSignalSpy allowedMessages(&allowedSocket, &QWebSocket::textMessageReceived);
+    QSignalSpy allowedDisconnected(&allowedSocket, &QWebSocket::disconnected);
     QNetworkRequest allowedRequest(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(authzPort)));
     allowedRequest.setRawHeader("Origin", origin);
     allowedRequest.setRawHeader("Cookie", "fg_session=" + tokenAllowed.toUtf8());
@@ -933,6 +934,7 @@ void CoreSelftest::websocketEventAuthorization() {
     QWebSocket deniedSocket;
     QSignalSpy deniedConnected(&deniedSocket, &QWebSocket::connected);
     QSignalSpy deniedMessages(&deniedSocket, &QWebSocket::textMessageReceived);
+    QSignalSpy deniedDisconnected(&deniedSocket, &QWebSocket::disconnected);
     QNetworkRequest deniedRequest(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(authzPort)));
     deniedRequest.setRawHeader("Origin", origin);
     deniedRequest.setRawHeader("Cookie", "fg_session=" + tokenDenied.toUtf8());
@@ -983,10 +985,16 @@ void CoreSelftest::websocketEventAuthorization() {
         context(QStringLiteral("user-allowed"), false,
                 QJsonArray{QStringLiteral("incident.view")},
                 QJsonArray{QStringLiteral("site-b")}, 2));
-    QCOMPARE(ingest(), 200);
-    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 3, 5000);
-    QTest::qWait(200);
-    QCOMPARE(allowedMessages.count(), 2);
+    allowedSocket.sendTextMessage(QStringLiteral("{\"type\":\"ping\"}"));
+    QTRY_VERIFY_WITH_TIMEOUT(allowedDisconnected.count() > 0, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(allowedMessages.count(), 3, 5000);
+    const QJsonObject allowedRevoked = QJsonDocument::fromJson(
+        allowedMessages.at(2).constFirst().toString().toUtf8()).object();
+    QCOMPARE(allowedRevoked.value(QStringLiteral("type")).toString(),
+             QStringLiteral("session.revoked"));
+    QCOMPARE(allowedRevoked.value(QStringLiteral("payload")).toObject()
+                 .value(QStringLiteral("reason")).toString(),
+             QStringLiteral("authorization_changed"));
 
     dataServer.setAuthContext(
         tokenDenied,
@@ -994,22 +1002,19 @@ void CoreSelftest::websocketEventAuthorization() {
                 QJsonArray{QStringLiteral("incident.view")},
                 QJsonArray{QStringLiteral("site-a")}, 2));
     QCOMPARE(ingest(), 200);
-    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 3, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(deniedDisconnected.count() > 0, 5000);
     QTRY_COMPARE_WITH_TIMEOUT(deniedMessages.count(), 2, 5000);
-
-    dataServer.setAuthContext(
-        tokenDenied,
-        context(QStringLiteral("user-denied"), false, {},
-                QJsonArray{QStringLiteral("site-a")}, 3));
-    QCOMPARE(ingest(), 200);
-    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 5, 5000);
-    QTest::qWait(200);
     QCOMPARE(deniedMessages.count(), 2);
+    const QJsonObject deniedRevoked = QJsonDocument::fromJson(
+        deniedMessages.at(1).constFirst().toString().toUtf8()).object();
+    QCOMPARE(deniedRevoked.value(QStringLiteral("type")).toString(),
+             QStringLiteral("session.revoked"));
 
     dataServer.removeAuthContext(tokenOutOfScope);
     QCOMPARE(ingest(), 200);
     QTRY_VERIFY_WITH_TIMEOUT(outOfScopeDisconnected.count() > 0, 5000);
-    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 6, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 4, 5000);
     const QJsonObject revoked = QJsonDocument::fromJson(
         outOfScopeMessages.at(1).constFirst().toString().toUtf8()).object();
     QCOMPARE(revoked.value(QStringLiteral("type")).toString(),

@@ -40,6 +40,8 @@ public:
     quint16 port() const;
 
 private:
+    struct WebSocketAdmission;
+
     void registerCommonRoutes();
     void registerM1TestFixtures();
     void acceptWebSockets();
@@ -106,6 +108,7 @@ private:
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;
     void requireCsrf(const QHttpServerRequest& request) const;
     QString authenticateEventRequest(const QHttpServerRequest& request) const;
+    bool refreshWebSocketAuthorization(QWebSocket* socket, WebSocketAdmission& admission);
     void broadcastEvent(const QJsonObject& event);
     static QString eventPermission(const QString& eventType);
     static QString eventSiteId(const QJsonObject& event);
@@ -137,6 +140,7 @@ private:
     struct WebSocketAdmission {
         QByteArray sessionToken;
         QJsonObject context;
+        bool terminating = false;
     };
     QHash<QString, HlsProxySession> hlsSessions_;
     QHash<QString, QVector<qint64>> loginFailures_;

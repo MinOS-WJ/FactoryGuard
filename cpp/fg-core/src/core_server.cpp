@@ -516,7 +516,7 @@ void CoreServer::acceptWebSockets() {
                 webSocketAdmissions_.remove(socket);
                 socket->deleteLater();
             });
-            connect(socket, &QWebSocket::textMessageReceived, socket, [socket](const QString& message) {
+            connect(socket, &QWebSocket::textMessageReceived, socket, [this, socket](const QString& message) {
                 const QJsonDocument document = QJsonDocument::fromJson(message.toUtf8());
                 if (!document.isObject() || document.object().value(QStringLiteral("type")).toString() != QStringLiteral("ping")) {
                     socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
@@ -524,6 +524,11 @@ void CoreServer::acceptWebSockets() {
                         {"code", "BAD_REQUEST"},
                         {"message", "unsupported WebSocket message"}
                     }).toJson(QJsonDocument::Compact)));
+                    return;
+                }
+                auto admission = webSocketAdmissions_.find(socket);
+                if (admission != webSocketAdmissions_.end()
+                    && !refreshWebSocketAuthorization(socket, admission.value())) {
                     return;
                 }
                 socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
@@ -539,6 +544,20 @@ void CoreServer::acceptWebSockets() {
                 {"authzVersion", admission.context.value(QStringLiteral("authzVersion")).toInt()},
                 {"serverTime", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}
             }).toJson(QJsonDocument::Compact)));
+
+            auto* authorizationTimer = new QTimer(socket);
+            authorizationTimer->setInterval(10000);
+            connect(authorizationTimer, &QTimer::timeout, socket, [this, socket, authorizationTimer] {
+                auto admission = webSocketAdmissions_.find(socket);
+                if (admission == webSocketAdmissions_.end()) {
+                    authorizationTimer->stop();
+                    return;
+                }
+                if (!refreshWebSocketAuthorization(socket, admission.value())) {
+                    authorizationTimer->stop();
+                }
+            });
+            authorizationTimer->start();
         }
     });
 }
@@ -980,6 +999,21 @@ void CoreServer::broadcastEvent(const QJsonObject& event) {
                     continue;
                 }
             }
+            const int admittedVersion = it->context.value(QStringLiteral("authzVersion")).toInt();
+            const int currentVersion = current->value(QStringLiteral("authzVersion")).toInt();
+            if (admittedVersion != currentVersion) {
+                it->terminating = true;
+                socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+                    {"type", "session.revoked"},
+                    {"payload", QJsonObject{{"reason", "authorization_changed"},
+                                             {"previousAuthzVersion", admittedVersion},
+                                             {"authzVersion", currentVersion}}}
+                }).toJson(QJsonDocument::Compact)));
+                socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                              QStringLiteral("authorization changed"));
+                it = webSocketAdmissions_.erase(it);
+                continue;
+            }
             it->context = current.value();
         }
 
@@ -989,6 +1023,42 @@ void CoreServer::broadcastEvent(const QJsonObject& event) {
         }
         socket->sendTextMessage(QString::fromUtf8(payload));
         ++it;
+    }
+}
+
+bool CoreServer::refreshWebSocketAuthorization(QWebSocket* socket,
+                                               WebSocketAdmission& admission) {
+    if (admission.terminating) return false;
+    if (!socket || admission.sessionToken.isEmpty()) return true;
+    try {
+        const QJsonObject context = callData(
+            QStringLiteral("auth.validate"),
+            QJsonObject{{"token", QString::fromLatin1(admission.sessionToken)}}).result;
+        const int admittedVersion = admission.context.value(QStringLiteral("authzVersion")).toInt();
+        const int currentVersion = context.value(QStringLiteral("authzVersion")).toInt();
+        if (admittedVersion != currentVersion) {
+            admission.terminating = true;
+            socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+                {"type", "session.revoked"},
+                {"payload", QJsonObject{{"reason", "authorization_changed"},
+                                         {"previousAuthzVersion", admittedVersion},
+                                         {"authzVersion", currentVersion}}}
+            }).toJson(QJsonDocument::Compact)));
+            socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                          QStringLiteral("authorization changed"));
+            return false;
+        }
+        admission.context = context;
+        return true;
+    } catch (const IpcClientError& error) {
+        admission.terminating = true;
+        socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"type", "session.revoked"},
+            {"payload", QJsonObject{{"code", error.code}, {"message", error.message}}}
+        }).toJson(QJsonDocument::Compact)));
+        socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                      QStringLiteral("session authorization unavailable"));
+        return false;
     }
 }
 
