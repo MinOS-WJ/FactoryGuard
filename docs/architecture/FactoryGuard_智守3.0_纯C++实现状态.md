@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0 纯 C++ 实现状态
 
-> 文档状态：Ubuntu 短时验证基线
+> 文档状态：Ubuntu 短时验证与二进制部署测试包基线
 > 快照日期：2026-12-01
 > 代码基线：`develop`（本文件提交时的本地基线与最新 `origin/develop` 对齐，历史分叉不再作为依据）
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
@@ -44,6 +44,7 @@ factoryguard-supervisor
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。正式七模块 manifest、启动/停止脚本和正常短时回收已通过黑盒流程 |
+| Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收。该产物不是正式安装包 |
 
 状态含义：
 
@@ -156,6 +157,7 @@ POST /api/agent/provider/test
 - fg-egress Webhook allow-list 发送 selftest。
 - Python 工具 ruff/mypy/pytest、`stability_test.py --help` 和 Vue 生产构建。
 - `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、事件、险情、10652678 字节 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告、integrity/backup、权限/场所边界和正常停止回收。
+- `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
 
 仍未验证或未完成：
 
@@ -164,6 +166,7 @@ POST /api/agent/provider/test
 - 两小时稳定性测试。
 - Ubuntu 22.04/24.04 独立回归。
 - fg-egress LLM/SMTP/短信发送和 `/api/agent/provider*` 路由。
+- 正式安装、systemd 服务化、升级/回滚、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；当前只有动态链接的二进制部署测试包。
 
 ## 6. 完成门禁
 
@@ -177,6 +180,16 @@ POST /api/agent/provider/test
 6. supervisor 使用 UDS shutdown → wait → SIGTERM → wait → SIGKILL → PID 复核 → 文件清理。
 7. 短时全流程、停止回收、C++ CTest、Python 工具检查、Vue 生产构建均有可复现输出。
 8. 两小时稳定性、真实摄像头兼容性和未回归发行版明确列为未验证。
+
+### 6.1 二进制部署测试包门禁
+
+部署测试包只表示“可在兼容 Ubuntu x86_64 环境启动并完成基础自检”，不等于正式发布：
+
+1. 包必须由 clean worktree 构建，归档旁和包内均有 SHA-256 清单。
+2. 包内不得包含 Python 产品运行时、数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。
+3. 包内 `preflight.sh` 必须检查 ELF 动态依赖和 Vue 入口。
+4. 包内 `smoke-test.sh` 必须验证七进程启动、健康接口、bootstrap 状态和停止回收。
+5. 正式安装、systemd、升级/回滚和完整的跨机器运行库分发必须单独完成，不能由测试包 smoke 代替。
 
 ## 7. 产品入口约束
 

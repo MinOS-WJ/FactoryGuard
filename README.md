@@ -23,7 +23,7 @@ factoryguard-supervisor
 └── fg-egress    LLM、Webhook、SMTP、短信、URL allow-list
 ```
 
-详细决策见 `docs/architecture/ADR-001-pure-cpp-backend.md`，当前状态见 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`，契约为 `contracts/ipc-v2-draft.md`、`contracts/http-api-v2-draft.md` 和 `contracts/agent-snapshot-v1.md`。
+文档入口见 `docs/architecture/README.md`。详细决策见 `docs/architecture/ADR-001-pure-cpp-backend.md`，当前状态见 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`，契约为 `contracts/ipc-v2-draft.md`、`contracts/http-api-v2-draft.md` 和 `contracts/agent-snapshot-v1.md`。
 
 ## 架构边界
 
@@ -101,6 +101,38 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
 ```
 
 FFmpeg CLI 只用于模拟器、测试素材生成和人工排障，不是产品媒体主路径。
+
+## Linux 二进制部署测试包
+
+使用当前源码构建产物和 Vue 生产构建组装单一目录测试包：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+./scripts/package_linux.sh
+```
+
+复用已有构建：
+
+```bash
+./scripts/package_linux.sh --skip-build
+```
+
+输出：
+
+```text
+testbuild-linux/current/                                 最新包目录
+testbuild-linux/FactoryGuard-*-linux-x86_64.tar.gz       分发归档
+testbuild-linux/FactoryGuard-*-linux-x86_64.tar.gz.sha256
+```
+
+包内包含七个 C++ ELF、`web/dist`、启停/预检/smoke 脚本、`BUILD-INFO.txt`、`DEPENDENCIES.txt` 和校验清单；不包含 Python 运行时、数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。它是 Ubuntu 26.04.x x86_64 部署测试包，不是正式安装包；Qt、OpenSSL 和 libav 由目标机系统提供。
+
+```bash
+./testbuild-linux/current/preflight.sh
+./testbuild-linux/current/smoke-test.sh
+```
+
+完整说明见 `docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md` 和 `packaging/linux/README.md`。
 
 ## Python 测试工具与前端
 

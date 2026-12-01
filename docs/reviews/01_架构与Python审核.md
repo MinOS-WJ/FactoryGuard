@@ -5,6 +5,7 @@
 ## 必读
 
 - `AGENTS.md`
+- `docs/architecture/README.md`
 - `docs/architecture/ADR-001-pure-cpp-backend.md`
 - `docs/architecture/FactoryGuard_智守3.0开发目标与实施计划.md`
 - `docs/architecture/FactoryGuard_智守3.0_数据流与业务设计.md`

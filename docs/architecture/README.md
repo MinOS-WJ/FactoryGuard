@@ -1,0 +1,97 @@
+# FactoryGuard 智守 3.0 架构文档索引
+
+> 文档版本：V1.0
+> 修订日期：2026-12-01
+> 适用基线：Ubuntu 26.04.1 LTS x64、C++20、Vue 3
+> 当前状态：纯 C++ 七进程短时视频主链已验证；完整产品门禁仍未通过
+
+`docs/architecture/` 不是一组互相复述的长文档，而是按决策、业务、状态、安全、部署和实施计划分工。发生冲突时，按本文第 2 节的职责边界选择唯一事实来源。
+
+## 1. 建议阅读顺序
+
+1. 本文：先了解文档职责和当前基线。
+2. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：为什么采用纯 C++ 总分结构。
+3. [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)：当前代码实际完成到什么程度。
+4. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、用户权限和秘密边界。
+5. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：业务对象、状态机、事务和数据流。
+6. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：编译、运行、二进制测试包和部署边界。
+7. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：后续里程碑、门禁和停止条件。
+
+## 2. 文档唯一职责
+
+| 文档 | 唯一职责 | 不应承载 |
+| --- | --- | --- |
+| 本文 | 导航、术语、文档职责和维护规则 | 详细状态表、业务状态机 |
+| `ADR-001-pure-cpp-backend.md` | 已接受的结构决策、替代方案和后果 | 最新构建结果、逐路由状态 |
+| `FactoryGuard_智守3.0_纯C++实现状态.md` | 当前实现状态、已验证项、未验证项和剩余门禁 | 目标业务规则全文、安装教程 |
+| `FactoryGuard_智守3.0_可信模块身份与秘密边界.md` | IPC 身份推导、授权双门禁、Agent 写入范围、秘密保存 | 通用业务流程、构建命令 |
+| `FactoryGuard_智守3.0_数据流与业务设计.md` | 业务对象、状态、事务、数据责任和端到端业务流 | 当前验收结论、发布状态 |
+| `FactoryGuard_智守3.0_Ubuntu部署设计.md` | 工具链、构建、启动停止、二进制测试包和部署约束 | 业务状态机、历史迁移过程 |
+| `FactoryGuard_智守3.0开发目标与实施计划.md` | 后续里程碑、执行顺序、验收门禁和退出条件 | 与状态文档重复的逐项完成表 |
+
+## 3. 当前架构基线
+
+产品运行时是七个独立 C++ 进程，不包含 Python：
+
+```text
+factoryguard-supervisor
+├── fg-core      浏览器 HTTP/WS、业务编排、HLS/证据字节代理、固定快照 Agent
+├── fg-data      唯一 SQLite、权限、险情、审计、Outbox、秘密密文
+├── fg-device    设备协议、发现、媒体票据
+├── fg-media     RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件
+├── fg-ops       Linux /proc、主机指标、健康快照和阈值
+└── fg-egress    LLM、Webhook、SMTP、短信、URL allow-list
+```
+
+不可突破的边界：
+
+- supervisor 只管理生命周期，不代理业务请求。
+- `fg-core` 是唯一浏览器入口和业务编排节点。
+- 业务模块只通过受权限保护的 Linux Unix Domain Socket 与 `fg-core` 通信。
+- 只有 `fg-data` 打开 SQLite；只有 `fg-media` 读取媒体/证据文件并直接链接系统 libav。
+- 只有 `fg-device` 接摄像头协议和设备凭据；只有 `fg-egress` 发起 LLM、Webhook、SMTP 和短信出站请求。
+- 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
+- Python 只允许用于 `simulators/`、黑盒测试和开发验证，不属于产品进程树或产品网络路径。
+- Agent 是一次固定状态快照驱动的固定 JSON 报告，不提供 tool-call、自主查询、历史会话或自动处置。
+
+详细决策见 ADR；实现状态见状态文档，不在本索引重复维护。
+
+## 4. Ubuntu 构建与部署测试包
+
+当前只支持 Ubuntu x86_64。唯一完整实机基线是 Ubuntu 26.04.1；Ubuntu 22.04/24.04 尚未独立回归。
+
+源码构建统一输出到 `cpp/<module>/build/`，七个工程均独立配置、构建和测试。用户部署测试包由 `scripts/package_linux.sh` 组装到：
+
+```text
+testbuild-linux/FactoryGuard-<version>-<commit>-<timestamp>-linux-x86_64/
+testbuild-linux/current -> 最新的完整包目录
+testbuild-linux/FactoryGuard-<version>-linux-x86_64.tar.gz
+```
+
+该产物是**二进制部署测试包**，不是正式安装包。它包含七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本、构建信息和动态依赖清单；不包含 Python 产品运行时、SQLite 数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。包内二进制动态依赖目标机的 Qt 6、OpenSSL 和 libav，因此目标 ABI 必须与 Ubuntu 26.04.x x86_64 兼容。
+
+```bash
+./scripts/package_linux.sh --skip-build --smoke
+./testbuild-linux/current/preflight.sh
+./testbuild-linux/current/smoke-test.sh
+```
+
+正式安装、systemd 服务化、HTTPS 终止、自动升级和跨发行版可移植包仍属于后续工作。
+
+## 5. 状态标记与维护规则
+
+文档中的状态统一使用：
+
+- `IMPLEMENTED` 或“已实现”：代码、构建和对应自动测试均存在。
+- `PARTIAL` 或“部分实现”：主路径存在，但契约、测试、错误处理或现场验证不完整。
+- `TARGET` 或“目标”：只有设计，不得作为当前能力宣称。
+- `NOT RUN` 或“未执行”：本轮没有可复现验证结果。
+
+维护规则：
+
+1. 代码实现状态只更新状态文档，ADR 和实施计划不复制逐项结果。
+2. 业务规则变化先更新数据流文档和契约，再修改代码。
+3. 构建、包结构或部署方式变化更新部署设计，并同步 `packaging/linux/`。
+4. 安全边界变化更新可信模块身份文档，并保留对应负向测试。
+5. 任何文档不得把 `PARTIAL`、`TARGET` 或 `NOT RUN` 改写成通过；未执行项必须保留原状态。
+6. 历史 Python 或 Windows 说明只有在明确标注“历史 / 迁移前”时才可保留，且不得提供当前可执行命令。
