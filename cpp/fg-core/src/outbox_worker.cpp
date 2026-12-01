@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
 
@@ -36,6 +37,21 @@ QJsonObject evidenceUpdateFromClip(const QJsonObject& clipStatus) {
     return update;
 }
 
+QString safeDeliveryErrorCode(const IpcClientError& error) {
+    static const QRegularExpression validCode(
+        QStringLiteral("^[A-Za-z0-9:._-]{1,128}$"));
+    return validCode.match(error.code).hasMatch() ? error.code
+                                                  : QStringLiteral("SMTP_DELIVERY_ERROR");
+}
+
+QString safeDeliveryErrorDetail(const IpcClientError& error) {
+    QString detail = error.message;
+    detail.replace('\r', ' ').replace('\n', ' ').replace(QChar::Null, ' ');
+    detail = detail.simplified();
+    if (detail.isEmpty()) detail = QStringLiteral("SMTP delivery failed");
+    return detail.left(500);
+}
+
 } // namespace
 
 OutboxWorker::OutboxWorker(QString ipcDirectory, QObject* parent)
@@ -49,7 +65,10 @@ OutboxWorker::OutboxWorker(QString ipcDirectory, QObject* parent)
           timings_.requestTimeoutMs)),
       mediaClient_(std::make_unique<IpcClient>(
           QStringLiteral("media"), socketPath(ipcDirectory_, QStringLiteral("media")),
-          timings_.clipTimeoutMs + timings_.requestTimeoutMs)) {}
+          timings_.clipTimeoutMs + timings_.requestTimeoutMs)),
+      egressClient_(std::make_unique<IpcClient>(
+          QStringLiteral("egress"), socketPath(ipcDirectory_, QStringLiteral("egress")),
+          timings_.requestTimeoutMs)) {}
 
 OutboxWorker::~OutboxWorker() = default;
 
@@ -65,6 +84,9 @@ void OutboxWorker::setTimingsForTest(const Timings& timings) {
     mediaClient_ = std::make_unique<IpcClient>(
         QStringLiteral("media"), socketPath(ipcDirectory_, QStringLiteral("media")),
         timings_.clipTimeoutMs + timings_.requestTimeoutMs);
+    egressClient_ = std::make_unique<IpcClient>(
+        QStringLiteral("egress"), socketPath(ipcDirectory_, QStringLiteral("egress")),
+        timings_.requestTimeoutMs);
 }
 
 void OutboxWorker::start() {
@@ -106,15 +128,27 @@ void OutboxWorker::processOnce() {
 
     const QString id = task.value(QStringLiteral("id")).toString();
     if (id.isEmpty()) return;
-    try {
-        const QString topic = task.value(QStringLiteral("topic")).toString();
-        if (topic == QStringLiteral("evidence.render")) {
+    const QString topic = task.value(QStringLiteral("topic")).toString();
+    if (topic == QStringLiteral("notification.send")) {
+        processNotification(task);
+        return;
+    }
+    if (topic == QStringLiteral("evidence.render")) {
+        try {
             processEvidence(task);
-        } else {
-            throw IpcClientError(QStringLiteral("NOT_IMPLEMENTED"),
-                                 QStringLiteral("unsupported outbox topic: %1").arg(topic), false);
+            completeTask(id, QStringLiteral("SENT"));
+        } catch (const IpcClientError& error) {
+            completeTask(id, QStringLiteral("FAILED"), error.message);
+            eventRaised(QJsonObject{{"type", QStringLiteral("outbox.failed")},
+                                    {"payload", QJsonObject{{"outboxId", id},
+                                                            {"topic", topic},
+                                                            {"errorCode", errorCode(error)}}}});
         }
-        completeTask(id, QStringLiteral("SENT"));
+        return;
+    }
+    try {
+        throw IpcClientError(QStringLiteral("NOT_IMPLEMENTED"),
+                             QStringLiteral("unsupported outbox topic: %1").arg(topic), false);
     } catch (const IpcClientError& error) {
         completeTask(id, QStringLiteral("FAILED"), error.message);
         eventRaised(QJsonObject{{"type", QStringLiteral("outbox.failed")},
@@ -128,6 +162,91 @@ void OutboxWorker::processOnce() {
                                                         {"code", QStringLiteral("INTERNAL")},
                                                         {"message", QString::fromUtf8(error.what())}}}});
     }
+}
+
+void OutboxWorker::processNotification(const QJsonObject& task) {
+    const QString outboxId = task.value(QStringLiteral("id")).toString();
+    const QJsonObject payload = task.value(QStringLiteral("payload")).toObject();
+    QString draftId = payload.value(QStringLiteral("draftId")).toString();
+    QString failureCode;
+    QString failureDetail;
+
+    try {
+        if (outboxId.isEmpty() || draftId.isEmpty()) {
+            throw IpcClientError(QStringLiteral("BAD_REQUEST"),
+                                 QStringLiteral("notification payload is incomplete"), false);
+        }
+        const QJsonObject delivery = dataClient_->call(
+            QStringLiteral("notification.delivery.get"),
+            QJsonObject{{QStringLiteral("outboxId"), outboxId}}).result;
+        draftId = delivery.value(QStringLiteral("draftId")).toString(draftId);
+        const QJsonObject smtp = delivery.value(QStringLiteral("smtp")).toObject();
+        if (draftId.isEmpty() || !delivery.value(QStringLiteral("recipients")).isArray()
+            || delivery.value(QStringLiteral("recipients")).toArray().isEmpty()
+            || delivery.value(QStringLiteral("subject")).toString().isEmpty()
+            || delivery.value(QStringLiteral("body")).toString().isEmpty()
+            || smtp.value(QStringLiteral("endpoint")).toString().isEmpty()
+            || smtp.value(QStringLiteral("from")).toString().isEmpty()) {
+            throw IpcClientError(QStringLiteral("BAD_REQUEST"),
+                                 QStringLiteral("notification delivery material is incomplete"), false);
+        }
+        QJsonObject params{
+            {QStringLiteral("endpoint"), smtp.value(QStringLiteral("endpoint")).toString()},
+            {QStringLiteral("from"), smtp.value(QStringLiteral("from")).toString()},
+            {QStringLiteral("recipients"), delivery.value(QStringLiteral("recipients"))},
+            {QStringLiteral("subject"), delivery.value(QStringLiteral("subject")).toString()},
+            {QStringLiteral("body"), delivery.value(QStringLiteral("body")).toString()},
+            {QStringLiteral("timeoutSeconds"), smtp.value(QStringLiteral("timeoutSeconds")).toInt(15)}
+        };
+        const QString username = smtp.value(QStringLiteral("username")).toString();
+        const QString password = smtp.value(QStringLiteral("password")).toString();
+        if (!username.isEmpty() || !password.isEmpty()) {
+            if (username.isEmpty() || password.isEmpty()) {
+                throw IpcClientError(QStringLiteral("BAD_REQUEST"),
+                                     QStringLiteral("SMTP credentials are incomplete"), false);
+            }
+            params.insert(QStringLiteral("username"), username);
+            params.insert(QStringLiteral("password"), password);
+        }
+        const QJsonObject sent = egressClient_->call(
+            QStringLiteral("egress.smtp.send"), params).result;
+        if (!sent.value(QStringLiteral("sent")).toBool()) {
+            throw IpcClientError(QStringLiteral("UPSTREAM_INVALID_RESPONSE"),
+                                 QStringLiteral("fg-egress did not confirm SMTP delivery"), false);
+        }
+    } catch (const IpcClientError& error) {
+        failureCode = safeDeliveryErrorCode(error);
+        failureDetail = safeDeliveryErrorDetail(error);
+    }
+
+    const QString status = failureCode.isEmpty() ? QStringLiteral("SENT")
+                                                  : QStringLiteral("FAILED");
+    try {
+        QJsonObject params{{QStringLiteral("outboxId"), outboxId},
+                           {QStringLiteral("status"), status}};
+        if (status == QStringLiteral("FAILED")) {
+            params.insert(QStringLiteral("errorCode"), failureCode);
+            params.insert(QStringLiteral("errorDetail"), failureDetail);
+        }
+        dataClient_->call(QStringLiteral("notification.delivery.complete"), params);
+    } catch (const IpcClientError& error) {
+        if (failureCode.isEmpty()) {
+            failureCode = QStringLiteral("DELIVERY_STATE_ERROR");
+            failureDetail = safeDeliveryErrorDetail(error);
+        }
+    }
+
+    const bool sent = status == QStringLiteral("SENT")
+        && failureCode.isEmpty();
+    QJsonObject eventPayload{{QStringLiteral("draftId"), draftId},
+                             {QStringLiteral("outboxId"), outboxId},
+                             {QStringLiteral("status"),
+                              sent ? QStringLiteral("SENT") : QStringLiteral("FAILED")}};
+    if (!sent) eventPayload.insert(QStringLiteral("errorCode"), failureCode);
+    eventRaised(QJsonObject{{QStringLiteral("type"),
+                             sent ? QStringLiteral("notification.sent")
+                                  : QStringLiteral("notification.failed")},
+                            {QStringLiteral("payload"), eventPayload}});
 }
 
 QString OutboxWorker::ensureHlsSession(const QString& channelId) {

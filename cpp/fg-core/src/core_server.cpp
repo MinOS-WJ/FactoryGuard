@@ -4,6 +4,7 @@
 #include "agent_report.h"
 #include "agent_snapshot.h"
 #include "fg_core.h"
+#include "notification_email.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -128,6 +129,41 @@ QJsonObject parseJsonObject(const QHttpServerRequest& request) {
         throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST", "invalid JSON"};
     }
     return document.object();
+}
+
+void requireAllowedFields(const QJsonObject& body, const QSet<QString>& allowedFields) {
+    for (auto it = body.begin(); it != body.end(); ++it) {
+        if (!allowedFields.contains(it.key())) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "request contains an unsupported field"};
+        }
+    }
+}
+
+bool notificationIdentifier(const QString& value, qsizetype maxLength = 128) {
+    static const QRegularExpression pattern(
+        QStringLiteral("^[A-Za-z0-9:._-]{1,128}$"));
+    return !value.isEmpty() && value.size() <= maxLength && pattern.match(value).hasMatch();
+}
+
+bool notificationContentHash(const QString& value) {
+    static const QRegularExpression pattern(QStringLiteral("^[0-9a-f]{64}$"));
+    return pattern.match(value).hasMatch();
+}
+
+QJsonObject sanitizedNotificationDraft(const QJsonObject& draft) {
+    QJsonObject output;
+    static const QStringList fields{
+        QStringLiteral("draftId"), QStringLiteral("reportId"), QStringLiteral("siteId"),
+        QStringLiteral("templateId"), QStringLiteral("recipients"), QStringLiteral("subject"),
+        QStringLiteral("body"), QStringLiteral("contentHash"), QStringLiteral("review"),
+        QStringLiteral("status"), QStringLiteral("createdAt"), QStringLiteral("expiresAt"),
+        QStringLiteral("outboxId")
+    };
+    for (const QString& field : fields) {
+        if (draft.contains(field)) output.insert(field, draft.value(field));
+    }
+    return output;
 }
 
 QJsonValue redactOperationalValue(const QJsonValue& value) {
@@ -529,6 +565,21 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QHttpServerRequest& request) { return updateAgentProvider(request); });
     server_.route(QStringLiteral("/api/agent/provider/test"), QHttpServerRequest::Method::Post,
                   [this](const QHttpServerRequest& request) { return testAgentProvider(request); });
+    server_.route(QStringLiteral("/api/agent/notifications/email/draft"),
+                  QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) {
+                      return createEmailNotificationDraft(request);
+                  });
+    server_.route(QStringLiteral("/api/agent/notifications/email/send"),
+                  QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) {
+                      return sendEmailNotification(request);
+                  });
+    server_.route(QStringLiteral("/api/agent/notifications/email/<arg>"),
+                  QHttpServerRequest::Method::Get,
+                  [this](const QString& draftId, const QHttpServerRequest& request) {
+                      return emailNotificationDraft(request, draftId);
+                  });
     server_.route(QStringLiteral("/api/users"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return users(request); });
     server_.route(QStringLiteral("/api/users"), QHttpServerRequest::Method::Post,
@@ -2289,6 +2340,138 @@ QHttpServerResponse CoreServer::testAgentProvider(const QHttpServerRequest& requ
             {"model", config.value(QStringLiteral("model")).toString()},
             {"statusCode", providerResult.value(QStringLiteral("statusCode")).toInt()},
             {"outputBytes", providerResult.value(QStringLiteral("content")).toString().toUtf8().size()}
+        });
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::createEmailNotificationDraft(
+    const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requirePermission(context, QStringLiteral("agent.notification.draft"));
+        const QJsonObject body = parseJsonObject(request);
+        requireAllowedFields(body, {QStringLiteral("reportId"), QStringLiteral("templateId"),
+                                    QStringLiteral("recipients")});
+        const QString reportId = body.value(QStringLiteral("reportId")).toString();
+        const QString templateId = body.value(QStringLiteral("templateId")).toString();
+        if (!notificationIdentifier(reportId) || templateId != QStringLiteral("situation-email/v1")
+            || !body.value(QStringLiteral("recipients")).isArray()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "invalid email draft request"};
+        }
+
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject report = callData(
+            QStringLiteral("agent.report.get"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("reportId"), reportId}}).result;
+        const SituationEmailContent email = buildSituationEmail(
+            report, body.value(QStringLiteral("recipients")).toArray());
+        if (!email.validation.ok) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::UnprocessableEntity,
+                              email.validation.errorCode.toLatin1(),
+                              email.validation.errorMessage.toUtf8()};
+        }
+
+        const QJsonObject created = callData(
+            QStringLiteral("notification.draft.create"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("reportId"), reportId},
+                        {QStringLiteral("templateId"), templateId},
+                        {QStringLiteral("recipients"), email.recipients},
+                        {QStringLiteral("subject"), email.subject},
+                        {QStringLiteral("body"), email.body},
+                        {QStringLiteral("contentHash"), email.contentHash},
+                        {QStringLiteral("review"), email.review}}).result;
+        const QString draftId = created.value(QStringLiteral("draftId")).toString();
+        const QString confirmationToken = created.value(QStringLiteral("confirmationToken")).toString();
+        if (!notificationIdentifier(draftId) || confirmationToken.isEmpty()) {
+            throw IpcClientError(QStringLiteral("INTERNAL"),
+                                 QStringLiteral("fg-data returned an incomplete draft"), false);
+        }
+        return jsonResponse(QJsonObject{
+            {QStringLiteral("draftId"), draftId},
+            {QStringLiteral("status"), created.value(QStringLiteral("status")).toString()},
+            {QStringLiteral("subject"), email.subject},
+            {QStringLiteral("body"), email.body},
+            {QStringLiteral("recipients"), email.recipients},
+            {QStringLiteral("contentHash"), email.contentHash},
+            {QStringLiteral("review"), email.review},
+            {QStringLiteral("expiresAt"), created.value(QStringLiteral("expiresAt")).toString()},
+            {QStringLiteral("confirmationToken"), confirmationToken}
+        });
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::emailNotificationDraft(const QHttpServerRequest& request,
+                                                       const QString& draftId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, QStringLiteral("agent.notification.draft"));
+        if (!notificationIdentifier(draftId)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "notification draft not found"};
+        }
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject draft = callData(
+            QStringLiteral("notification.draft.get"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("draftId"), draftId}}).result;
+        return jsonResponse(sanitizedNotificationDraft(draft));
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::sendEmailNotification(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requirePermission(context, QStringLiteral("agent.notification.send"));
+        const QJsonObject body = parseJsonObject(request);
+        requireAllowedFields(body, {QStringLiteral("draftId"), QStringLiteral("contentHash"),
+                                    QStringLiteral("confirmationToken"),
+                                    QStringLiteral("idempotencyKey")});
+        const QString draftId = body.value(QStringLiteral("draftId")).toString();
+        const QString contentHash = body.value(QStringLiteral("contentHash")).toString();
+        const QString confirmationToken = body.value(QStringLiteral("confirmationToken")).toString();
+        const QString idempotencyKey = body.value(QStringLiteral("idempotencyKey")).toString();
+        if (!notificationIdentifier(draftId) || !notificationContentHash(contentHash)
+            || !notificationIdentifier(confirmationToken) || !notificationIdentifier(idempotencyKey)
+            || idempotencyKey.size() < 8) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "invalid email confirmation request"};
+        }
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject confirmed = callData(
+            QStringLiteral("notification.confirm"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("draftId"), draftId},
+                        {QStringLiteral("contentHash"), contentHash},
+                        {QStringLiteral("confirmationToken"), confirmationToken},
+                        {QStringLiteral("idempotencyKey"), idempotencyKey}}).result;
+        if (!confirmed.value(QStringLiteral("queued")).toBool()) {
+            throw IpcClientError(QStringLiteral("CONFLICT"),
+                                 QStringLiteral("notification was not queued"), false);
+        }
+        return jsonResponse(QJsonObject{
+            {QStringLiteral("draftId"), draftId},
+            {QStringLiteral("status"), QStringLiteral("CONFIRMED")},
+            {QStringLiteral("queued"), true}
         });
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);

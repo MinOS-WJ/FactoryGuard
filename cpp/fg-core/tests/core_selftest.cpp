@@ -356,6 +356,55 @@ private:
     QSemaphore ready_;
 };
 
+class DelayedIpcServer final : public QThread {
+public:
+    explicit DelayedIpcServer(QString socketPath) : socketPath_(std::move(socketPath)) {}
+
+    QJsonObject request;
+    QString failure;
+
+    bool waitUntilReady(int timeoutMs = 5000) { return ready_.tryAcquire(1, timeoutMs); }
+    void releaseResponse() { responseGate_.release(); }
+
+protected:
+    void run() override {
+        QFile::remove(socketPath_);
+        QLocalServer server;
+        if (!server.listen(socketPath_)) {
+            failure = server.errorString();
+            ready_.release();
+            return;
+        }
+        ready_.release();
+        if (!server.waitForNewConnection(5000)) {
+            failure = QStringLiteral("timed out waiting for delayed IPC client");
+            return;
+        }
+        QLocalSocket* socket = server.nextPendingConnection();
+        if (!socket) {
+            failure = QStringLiteral("no delayed IPC connection");
+            return;
+        }
+        TestIpcFrame requestFrame;
+        if (!readV2Frame(*socket, 1024 * 1024, requestFrame)) {
+            failure = QStringLiteral("invalid delayed IPC request");
+            socket->deleteLater();
+            return;
+        }
+        request = QJsonDocument::fromJson(requestFrame.payload).object();
+        if (!responseGate_.tryAcquire(1, 5000)) {
+            failure = QStringLiteral("delayed IPC response was not released");
+        }
+        socket->disconnectFromServer();
+        socket->deleteLater();
+    }
+
+private:
+    QString socketPath_;
+    QSemaphore ready_;
+    QSemaphore responseGate_;
+};
+
 std::optional<QJsonObject> snapshotFromAgentPrompt(const QString& prompt) {
     static const QString beginMarker = QStringLiteral("SNAPSHOT_BEGIN\n");
     static const QString endMarker = QStringLiteral("\nSNAPSHOT_END");
@@ -512,6 +561,8 @@ private slots:
     void agentRunFinishFailureDoesNotRemainRunning();
     void agentQueryDefaultsAndSituationPermission();
     void agentProviderRoutes();
+    void notificationEmailDraftRoutes();
+    void notificationEmailSendRoute();
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
     void hlsProxyFlow();
@@ -521,6 +572,7 @@ private slots:
     void sessionEventIngestFlow();
     void incidentActionFlow();
     void outboxEvidenceRenderFlow();
+    void outboxNotificationDeliveryFlow();
     void cleanupTestCase();
 
 private:
@@ -2382,6 +2434,325 @@ void CoreSelftest::agentProviderRoutes() {
     QCOMPARE(egressParams.value(QStringLiteral("maxOutputTokens")).toInt(), 32);
 }
 
+void CoreSelftest::notificationEmailDraftRoutes() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("notification-email-draft"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject draftContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-operator")},
+                             {"username", QStringLiteral("operator")},
+                             {"displayName", QStringLiteral("Operator")},
+                             {"isRoot", false}}},
+        {"permissions", QJsonArray{QStringLiteral("agent.notification.draft")}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"authzVersion", 1}};
+    const QJsonObject deniedContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-denied")},
+                             {"username", QStringLiteral("denied")},
+                             {"displayName", QStringLiteral("Denied")},
+                             {"isRoot", false}}},
+        {"permissions", QJsonArray{}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"authzVersion", 1}};
+    const auto validate = [draftContext, deniedContext](const QJsonObject& request) {
+        const QString token = request.value(QStringLiteral("params")).toObject()
+                                  .value(QStringLiteral("token")).toString();
+        return token == QStringLiteral("denied-session") ? deniedContext : draftContext;
+    };
+    QJsonObject report{
+        {"id", QStringLiteral("report-1")},
+        {"siteId", QStringLiteral("site-a")},
+        {"reportType", QStringLiteral("situation")},
+        {"status", QStringLiteral("PUBLISHED")},
+        {"riskLevel", QStringLiteral("high")},
+        {"summary", QStringLiteral("发现一项需要人工复核的高风险事件。")},
+        {"dataStartedAt", QStringLiteral("2026-12-02T08:00:00.000Z")},
+        {"dataEndedAt", QStringLiteral("2026-12-02T09:00:00.000Z")},
+        {"coverage", QJsonObject{{"complete", true},
+                                 {"missingSources", QJsonArray{}},
+                                 {"notes", QJsonArray{}}}},
+        {"findings", QJsonArray{QJsonObject{
+             {"findingId", QStringLiteral("finding-1")},
+             {"severity", QStringLiteral("high")},
+             {"title", QStringLiteral("高风险事件")},
+             {"detail", QStringLiteral("请值班人员复核事件记录。")},
+             {"factIds", QJsonArray{QStringLiteral("incident:1")}}}}},
+        {"recommendations", QJsonArray{QJsonObject{
+             {"text", QStringLiteral("复核现场记录并确认后续安排。")},
+             {"factIds", QJsonArray{QStringLiteral("incident:1")}}}}},
+        {"citations", QJsonArray{QJsonObject{
+             {"factId", QStringLiteral("incident:1")},
+             {"label", QStringLiteral("INC-001")}}}}
+    };
+    QJsonObject incompleteReport = report;
+    incompleteReport.insert(QStringLiteral("coverage"), QJsonObject{
+        {"complete", false},
+        {"missingSources", QJsonArray{QStringLiteral("fg-media")}},
+        {"notes", QJsonArray{}}});
+    incompleteReport.insert(QStringLiteral("summary"),
+                            QStringLiteral("媒体来源未覆盖，需人工复核。"));
+    QJsonObject unsafeReport = report;
+    unsafeReport.insert(QStringLiteral("summary"),
+                        QStringLiteral("请访问 https://example.invalid 查看详情。"));
+    const QJsonObject createdDraft{
+        {"draftId", QStringLiteral("draft-1")},
+        {"status", QStringLiteral("DRAFT")},
+        {"contentHash", QString(64, QChar('a'))},
+        {"expiresAt", QStringLiteral("2026-12-02T09:10:00.000Z")},
+        {"confirmationToken", QStringLiteral("once-only-token")}
+    };
+    const QJsonObject storedDraft{
+        {"draftId", QStringLiteral("draft-1")},
+        {"reportId", QStringLiteral("report-1")},
+        {"siteId", QStringLiteral("site-a")},
+        {"templateId", QStringLiteral("situation-email/v1")},
+        {"recipients", QJsonArray{QStringLiteral("ops@example.com")}},
+        {"subject", QStringLiteral("FactoryGuard 安全态势报告（高风险）")},
+        {"body", QStringLiteral("FactoryGuard 安全态势报告")},
+        {"contentHash", QString(64, QChar('a'))},
+        {"review", QJsonObject{{"status", QStringLiteral("PASSED")},
+                               {"validator", QStringLiteral("agent-outbound/v1")},
+                               {"findings", QJsonArray{}}}},
+        {"status", QStringLiteral("DRAFT")},
+        {"createdAt", QStringLiteral("2026-12-02T09:00:00.000Z")},
+        {"expiresAt", QStringLiteral("2026-12-02T09:10:00.000Z")},
+        {"outboxId", QJsonValue(QJsonValue::Null)},
+        {"confirmationToken", QStringLiteral("must-not-return")},
+        {"confirmationTokenHash", QStringLiteral("must-not-return-hash")},
+        {"requesterUserId", QStringLiteral("user-operator")},
+        {"smtpPassword", QStringLiteral("must-not-return-password")}
+    };
+
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")), {
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("agent.report.get"), report, {}, {}},
+            {QStringLiteral("notification.draft.create"), createdDraft, {}, {}},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("agent.report.get"), incompleteReport, {}, {}},
+            {QStringLiteral("notification.draft.create"), createdDraft, {}, {}},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("agent.report.get"), unsafeReport, {}, {}},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("notification.draft.get"), storedDraft, {}, {}}
+        });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer notificationServer;
+    notificationServer.setStaticRoot(tempDir_.path());
+    notificationServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(notificationServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 notificationPort = notificationServer.port();
+    const QList<QPair<QByteArray, QByteArray>> headers{
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"},
+        {"Content-Type", "application/json"}};
+    const QList<QPair<QByteArray, QByteArray>> deniedHeaders{
+        {"Cookie", "fg_session=denied-session; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"},
+        {"Content-Type", "application/json"}};
+    const QByteArray draftBody = R"({"reportId":"report-1","templateId":"situation-email/v1","recipients":["ops@example.com"]})";
+
+    const HttpResult unauthenticated = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/draft"),
+        {{"Content-Type", "application/json"}}, draftBody, notificationPort);
+    QCOMPARE(unauthenticated.status, 401);
+
+    const HttpResult missingCsrf = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/draft"),
+        {{"Cookie", "fg_session=session-token"}, {"Content-Type", "application/json"}},
+        draftBody, notificationPort);
+    QCOMPARE(missingCsrf.status, 403);
+
+    const HttpResult forbidden = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/draft"), deniedHeaders,
+        draftBody, notificationPort);
+    QCOMPARE(forbidden.status, 403);
+    QCOMPARE(QJsonDocument::fromJson(forbidden.body).object()
+                 .value(QStringLiteral("error")).toObject()
+                 .value(QStringLiteral("code")).toString(),
+             QStringLiteral("FORBIDDEN"));
+
+    const HttpResult extraField = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/draft"), headers,
+        QByteArray(R"({"reportId":"report-1","templateId":"situation-email/v1","recipients":["ops@example.com"],"subject":"client supplied"})"),
+        notificationPort);
+    QCOMPARE(extraField.status, 400);
+    QCOMPARE(QJsonDocument::fromJson(extraField.body).object()
+                 .value(QStringLiteral("error")).toObject()
+                 .value(QStringLiteral("code")).toString(),
+             QStringLiteral("BAD_REQUEST"));
+
+    const HttpResult created = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/draft"), headers,
+        draftBody, notificationPort);
+    QVERIFY2(created.status == 200, qPrintable(QString::fromUtf8(created.body)));
+    const QJsonObject createdBody = QJsonDocument::fromJson(created.body).object();
+    QCOMPARE(createdBody.value(QStringLiteral("draftId")).toString(), QStringLiteral("draft-1"));
+    QCOMPARE(createdBody.value(QStringLiteral("confirmationToken")).toString(),
+             QStringLiteral("once-only-token"));
+    QCOMPARE(createdBody.value(QStringLiteral("review")).toObject()
+                 .value(QStringLiteral("validator")).toString(),
+             QStringLiteral("agent-outbound/v1"));
+    QVERIFY(!created.body.contains("client supplied"));
+
+    const HttpResult incomplete = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/draft"), headers,
+        draftBody, notificationPort);
+    QVERIFY2(incomplete.status == 200, qPrintable(QString::fromUtf8(incomplete.body)));
+    QVERIFY(QJsonDocument::fromJson(incomplete.body).object()
+                .value(QStringLiteral("body")).toString()
+                .contains(QStringLiteral("覆盖状态：不完整")));
+
+    const HttpResult unsafe = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/draft"), headers,
+        draftBody, notificationPort);
+    QCOMPARE(unsafe.status, 422);
+    QCOMPARE(QJsonDocument::fromJson(unsafe.body).object()
+                 .value(QStringLiteral("error")).toObject()
+                 .value(QStringLiteral("code")).toString(),
+             QStringLiteral("CONTENT_POLICY"));
+
+    const HttpResult draft = request(
+        "GET", QStringLiteral("/api/agent/notifications/email/draft-1"),
+        {{"Cookie", "fg_session=session-token; fg_csrf=csrf-token"}}, {},
+        notificationPort);
+    QVERIFY2(draft.status == 200, qPrintable(QString::fromUtf8(draft.body)));
+    const QJsonObject fetchedDraft = QJsonDocument::fromJson(draft.body).object();
+    QCOMPARE(fetchedDraft.value(QStringLiteral("draftId")).toString(), QStringLiteral("draft-1"));
+    QVERIFY(!draft.body.contains("confirmationToken"));
+    QVERIFY(!draft.body.contains("must-not-return"));
+    QVERIFY(!draft.body.contains("requesterUserId"));
+    QVERIFY(!draft.body.contains("smtpPassword"));
+
+    QVERIFY2(dataServer.wait(8000), "notification draft IPC fixture did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("agent.report.get"),
+                          QStringLiteral("notification.draft.create"),
+                          QStringLiteral("auth.validate"), QStringLiteral("agent.report.get"),
+                          QStringLiteral("notification.draft.create"),
+                          QStringLiteral("auth.validate"), QStringLiteral("agent.report.get"),
+                          QStringLiteral("auth.validate"), QStringLiteral("notification.draft.get")}));
+    const QJsonObject createParams = dataServer.requests.at(5)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(createParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-operator"));
+    QCOMPARE(createParams.value(QStringLiteral("recipients")).toArray().first().toString(),
+             QStringLiteral("ops@example.com"));
+    QVERIFY(!createParams.contains(QStringLiteral("confirmationToken")));
+    QVERIFY(!createParams.contains(QStringLiteral("smtp")));
+}
+
+void CoreSelftest::notificationEmailSendRoute() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("notification-email-send"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject sendContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-sender")},
+                             {"username", QStringLiteral("sender")},
+                             {"displayName", QStringLiteral("Sender")},
+                             {"isRoot", false}}},
+        {"permissions", QJsonArray{QStringLiteral("agent.notification.send")}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"authzVersion", 1}};
+    const QJsonObject deniedContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-reader")},
+                             {"username", QStringLiteral("reader")},
+                             {"displayName", QStringLiteral("Reader")},
+                             {"isRoot", false}}},
+        {"permissions", QJsonArray{QStringLiteral("agent.notification.draft")}},
+        {"siteIds", QJsonArray{QStringLiteral("site-a")}},
+        {"authzVersion", 1}};
+    const auto validate = [sendContext, deniedContext](const QJsonObject& request) {
+        const QString token = request.value(QStringLiteral("params")).toObject()
+                                  .value(QStringLiteral("token")).toString();
+        return token == QStringLiteral("denied-session") ? deniedContext : sendContext;
+    };
+
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")), {
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
+            {QStringLiteral("notification.confirm"),
+             QJsonObject{{"draftId", QStringLiteral("draft-1")},
+                         {"status", QStringLiteral("CONFIRMED")},
+                         {"queued", true},
+                         {"outboxId", QStringLiteral("outbox-1")},
+                         {"contentHash", QString(64, QChar('a'))}},
+             {}, {}}
+        });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer notificationServer;
+    notificationServer.setStaticRoot(tempDir_.path());
+    notificationServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(notificationServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 notificationPort = notificationServer.port();
+    const QList<QPair<QByteArray, QByteArray>> headers{
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"},
+        {"Content-Type", "application/json"}};
+    const QList<QPair<QByteArray, QByteArray>> deniedHeaders{
+        {"Cookie", "fg_session=denied-session; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"},
+        {"Content-Type", "application/json"}};
+    const QString contentHash = QString(64, QChar('a'));
+    const QByteArray sendBody = QJsonDocument(QJsonObject{
+        {"draftId", QStringLiteral("draft-1")},
+        {"contentHash", contentHash},
+        {"confirmationToken", QStringLiteral("once-only-token")},
+        {"idempotencyKey", QStringLiteral("notification-send-1")}
+    }).toJson(QJsonDocument::Compact);
+
+    QJsonObject injected = QJsonDocument::fromJson(sendBody).object();
+    injected.insert(QStringLiteral("subject"), QStringLiteral("client supplied"));
+    const HttpResult extraField = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/send"), headers,
+        QJsonDocument(injected).toJson(QJsonDocument::Compact), notificationPort);
+    QCOMPARE(extraField.status, 400);
+
+    const HttpResult forbidden = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/send"), deniedHeaders,
+        sendBody, notificationPort);
+    QCOMPARE(forbidden.status, 403);
+
+    const HttpResult sent = request(
+        "POST", QStringLiteral("/api/agent/notifications/email/send"), headers,
+        sendBody, notificationPort);
+    QVERIFY2(sent.status == 200, qPrintable(QString::fromUtf8(sent.body)));
+    const QJsonObject sentBody = QJsonDocument::fromJson(sent.body).object();
+    QCOMPARE(sentBody.size(), 3);
+    QCOMPARE(sentBody.value(QStringLiteral("draftId")).toString(), QStringLiteral("draft-1"));
+    QCOMPARE(sentBody.value(QStringLiteral("status")).toString(), QStringLiteral("CONFIRMED"));
+    QCOMPARE(sentBody.value(QStringLiteral("queued")).toBool(), true);
+    QVERIFY(!sent.body.contains("SENT"));
+    QVERIFY(!sent.body.contains("outbox-1"));
+
+    QVERIFY2(dataServer.wait(6000), "notification send IPC fixture did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.validate"), QStringLiteral("notification.confirm")}));
+    const QJsonObject confirmParams = dataServer.requests.at(3)
+                                          .value(QStringLiteral("params")).toObject();
+    QCOMPARE(confirmParams.size(), 5);
+    QCOMPARE(confirmParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-sender"));
+    QCOMPARE(confirmParams.value(QStringLiteral("contentHash")).toString(), contentHash);
+    QVERIFY(!confirmParams.contains(QStringLiteral("subject")));
+    QVERIFY(!confirmParams.contains(QStringLiteral("body")));
+    QVERIFY(!confirmParams.contains(QStringLiteral("smtp")));
+}
+
 void CoreSelftest::readOnlyBusinessRoutes() {
     const QJsonObject user{{"id", QStringLiteral("user-root")},
                            {"username", QStringLiteral("root")},
@@ -3348,6 +3719,218 @@ void CoreSelftest::outboxEvidenceRenderFlow() {
     const QJsonObject outboxComplete = dataServer.requests.at(3)
                                            .value(QStringLiteral("params")).toObject();
     QCOMPARE(outboxComplete.value(QStringLiteral("status")).toString(), QStringLiteral("SENT"));
+}
+
+void CoreSelftest::outboxNotificationDeliveryFlow() {
+    const QJsonObject task{
+        {"claimed", true},
+        {"id", QStringLiteral("outbox-1")},
+        {"topic", QStringLiteral("notification.send")},
+        {"payload", QJsonObject{{"draftId", QStringLiteral("draft-1")}}}
+    };
+    const QJsonObject delivery{
+        {"draftId", QStringLiteral("draft-1")},
+        {"reportId", QStringLiteral("report-1")},
+        {"siteId", QStringLiteral("site-a")},
+        {"recipients", QJsonArray{QStringLiteral("ops@example.com")}},
+        {"subject", QStringLiteral("FactoryGuard test subject")},
+        {"body", QStringLiteral("Confidential incident body marker")},
+        {"contentHash", QString(64, QChar('a'))},
+        {"status", QStringLiteral("CONFIRMED")},
+        {"outboxId", QStringLiteral("outbox-1")},
+        {"smtp", QJsonObject{
+             {"endpoint", QStringLiteral("smtps://smtp.example.com:465")},
+             {"from", QStringLiteral("factoryguard@example.com")},
+             {"username", QStringLiteral("smtp-user")},
+             {"password", QStringLiteral("smtp-password-marker")},
+             {"timeoutSeconds", 15}}}
+    };
+    const auto assertNoSensitiveEvent = [](const QJsonObject& event) {
+        const QByteArray encoded = QJsonDocument(event).toJson(QJsonDocument::Compact);
+        return !encoded.contains("ops@example.com")
+            && !encoded.contains("Confidential incident body marker")
+            && !encoded.contains("smtp-password-marker")
+            && !encoded.contains("smtp-user");
+    };
+    const QList<IpcScriptEntry> dataScript{
+        {QStringLiteral("outbox.claim"), task, {}, {}},
+        {QStringLiteral("notification.delivery.get"), delivery, {}, {}},
+        {QStringLiteral("notification.delivery.complete"),
+         QJsonObject{{"completed", true}, {"draftId", QStringLiteral("draft-1")},
+                     {"status", QStringLiteral("SENT")}}, {}, {}}
+    };
+
+    {
+        const QString runDir = tempDir_.filePath(QStringLiteral("outbox-notification-success"));
+        QVERIFY(QDir().mkpath(runDir));
+        ScriptedIpcServer dataServer(
+            QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")), dataScript);
+        ScriptedIpcServer egressServer(
+            QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")), {
+                {QStringLiteral("egress.smtp.send"),
+                 QJsonObject{{"sent", true}, {"recipientCount", 1},
+                             {"statusCode", 250}, {"transport", QStringLiteral("smtps")}},
+                 {}, {}}
+            });
+        dataServer.start();
+        egressServer.start();
+        QVERIFY(dataServer.waitUntilReady());
+        QVERIFY(egressServer.waitUntilReady());
+
+        OutboxWorker worker(runDir);
+        worker.setTimingsForTest({
+            .pollIntervalMs = 10,
+            .hlsTimeoutMs = 500,
+            .clipTimeoutMs = 1'000,
+            .statusPollMs = 10,
+            .requestTimeoutMs = 2'000,
+        });
+        QSignalSpy eventSpy(&worker, &OutboxWorker::eventRaised);
+        worker.processOnce();
+
+        QCOMPARE(eventSpy.count(), 1);
+        const QJsonObject event = eventSpy.takeFirst().at(0).toJsonObject();
+        QCOMPARE(event.value(QStringLiteral("type")).toString(),
+                 QStringLiteral("notification.sent"));
+        QCOMPARE(event.value(QStringLiteral("payload")).toObject()
+                     .value(QStringLiteral("draftId")).toString(),
+                 QStringLiteral("draft-1"));
+        QVERIFY(assertNoSensitiveEvent(event));
+
+        QVERIFY2(dataServer.wait(6000), "notification success data fixture did not stop");
+        QVERIFY2(egressServer.wait(6000), "notification success egress fixture did not stop");
+        QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+        QVERIFY2(egressServer.failure.isEmpty(), qPrintable(egressServer.failure));
+        QCOMPARE(dataServer.methods,
+                 QStringList({QStringLiteral("outbox.claim"),
+                              QStringLiteral("notification.delivery.get"),
+                              QStringLiteral("notification.delivery.complete")}));
+        QCOMPARE(egressServer.methods,
+                 QStringList({QStringLiteral("egress.smtp.send")}));
+        const QJsonObject completion = dataServer.requests.at(2)
+                                           .value(QStringLiteral("params")).toObject();
+        QCOMPARE(completion.value(QStringLiteral("status")).toString(),
+                 QStringLiteral("SENT"));
+        const QJsonObject smtpParams = egressServer.requests.at(0)
+                                           .value(QStringLiteral("params")).toObject();
+        QCOMPARE(smtpParams.value(QStringLiteral("recipients")).toArray().first().toString(),
+                 QStringLiteral("ops@example.com"));
+        QCOMPARE(smtpParams.value(QStringLiteral("subject")).toString(),
+                 QStringLiteral("FactoryGuard test subject"));
+        QCOMPARE(smtpParams.value(QStringLiteral("password")).toString(),
+                 QStringLiteral("smtp-password-marker"));
+        QVERIFY(!dataServer.methods.contains(QStringLiteral("outbox.complete")));
+    }
+
+    {
+        const QString runDir = tempDir_.filePath(QStringLiteral("outbox-notification-failure"));
+        QVERIFY(QDir().mkpath(runDir));
+        ScriptedIpcServer dataServer(
+            QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")), dataScript);
+        ScriptedIpcServer egressServer(
+            QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")), {
+                {QStringLiteral("egress.smtp.send"), {},
+                 QJsonObject{{"code", QStringLiteral("UPSTREAM_REJECTED")},
+                             {"message", QStringLiteral("SMTP DATA was rejected")},
+                             {"retryable", false}}, {}}
+            });
+        dataServer.start();
+        egressServer.start();
+        QVERIFY(dataServer.waitUntilReady());
+        QVERIFY(egressServer.waitUntilReady());
+
+        OutboxWorker worker(runDir);
+        worker.setTimingsForTest({
+            .pollIntervalMs = 10,
+            .hlsTimeoutMs = 500,
+            .clipTimeoutMs = 1'000,
+            .statusPollMs = 10,
+            .requestTimeoutMs = 2'000,
+        });
+        QSignalSpy eventSpy(&worker, &OutboxWorker::eventRaised);
+        worker.processOnce();
+
+        QCOMPARE(eventSpy.count(), 1);
+        const QJsonObject event = eventSpy.takeFirst().at(0).toJsonObject();
+        QCOMPARE(event.value(QStringLiteral("type")).toString(),
+                 QStringLiteral("notification.failed"));
+        QCOMPARE(event.value(QStringLiteral("payload")).toObject()
+                     .value(QStringLiteral("errorCode")).toString(),
+                 QStringLiteral("UPSTREAM_REJECTED"));
+        QVERIFY(assertNoSensitiveEvent(event));
+
+        QVERIFY2(dataServer.wait(6000), "notification failure data fixture did not stop");
+        QVERIFY2(egressServer.wait(6000), "notification failure egress fixture did not stop");
+        QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+        QVERIFY2(egressServer.failure.isEmpty(), qPrintable(egressServer.failure));
+        QCOMPARE(dataServer.methods,
+                 QStringList({QStringLiteral("outbox.claim"),
+                              QStringLiteral("notification.delivery.get"),
+                              QStringLiteral("notification.delivery.complete")}));
+        const QJsonObject completion = dataServer.requests.at(2)
+                                           .value(QStringLiteral("params")).toObject();
+        QCOMPARE(completion.value(QStringLiteral("status")).toString(),
+                 QStringLiteral("FAILED"));
+        QCOMPARE(completion.value(QStringLiteral("errorCode")).toString(),
+                 QStringLiteral("UPSTREAM_REJECTED"));
+        QCOMPARE(completion.value(QStringLiteral("errorDetail")).toString(),
+                 QStringLiteral("SMTP DATA was rejected"));
+        QVERIFY(!dataServer.methods.contains(QStringLiteral("outbox.complete")));
+    }
+
+    {
+        const QString runDir = tempDir_.filePath(QStringLiteral("outbox-notification-timeout"));
+        QVERIFY(QDir().mkpath(runDir));
+        ScriptedIpcServer dataServer(
+            QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")), dataScript);
+        DelayedIpcServer egressServer(
+            QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")));
+        dataServer.start();
+        egressServer.start();
+        QVERIFY(dataServer.waitUntilReady());
+        QVERIFY(egressServer.waitUntilReady());
+
+        OutboxWorker worker(runDir);
+        worker.setTimingsForTest({
+            .pollIntervalMs = 10,
+            .hlsTimeoutMs = 500,
+            .clipTimeoutMs = 1'000,
+            .statusPollMs = 10,
+            .requestTimeoutMs = 150,
+        });
+        QSignalSpy eventSpy(&worker, &OutboxWorker::eventRaised);
+        worker.processOnce();
+        egressServer.releaseResponse();
+
+        QCOMPARE(eventSpy.count(), 1);
+        const QJsonObject event = eventSpy.takeFirst().at(0).toJsonObject();
+        QCOMPARE(event.value(QStringLiteral("type")).toString(),
+                 QStringLiteral("notification.failed"));
+        QCOMPARE(event.value(QStringLiteral("payload")).toObject()
+                     .value(QStringLiteral("errorCode")).toString(),
+                 QStringLiteral("UNAVAILABLE"));
+        QVERIFY(assertNoSensitiveEvent(event));
+
+        QVERIFY2(dataServer.wait(6000), "notification timeout data fixture did not stop");
+        QVERIFY2(egressServer.wait(6000), "notification timeout egress fixture did not stop");
+        QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+        QVERIFY2(egressServer.failure.isEmpty(), qPrintable(egressServer.failure));
+        QCOMPARE(egressServer.request.value(QStringLiteral("method")).toString(),
+                 QStringLiteral("egress.smtp.send"));
+        QCOMPARE(dataServer.methods,
+                 QStringList({QStringLiteral("outbox.claim"),
+                              QStringLiteral("notification.delivery.get"),
+                              QStringLiteral("notification.delivery.complete")}));
+        const QJsonObject completion = dataServer.requests.at(2)
+                                           .value(QStringLiteral("params")).toObject();
+        QCOMPARE(completion.value(QStringLiteral("status")).toString(),
+                 QStringLiteral("FAILED"));
+        QCOMPARE(completion.value(QStringLiteral("errorCode")).toString(),
+                 QStringLiteral("UNAVAILABLE"));
+        QVERIFY(completion.value(QStringLiteral("errorDetail")).toString()
+                    .contains(QStringLiteral("timed out")));
+        QVERIFY(!dataServer.methods.contains(QStringLiteral("outbox.complete")));
+    }
 }
 
 void CoreSelftest::cleanupTestCase() {

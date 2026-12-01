@@ -42,6 +42,7 @@ private:
     QString ensureHlsSession(const QString& channelId);
     QString findExistingClip(const QString& evidenceId);
     void processEvidence(const QJsonObject& task);
+    void processNotification(const QJsonObject& task);
     void updateEvidence(const QString& evidenceId, const QJsonObject& update);
     void completeTask(const QString& id, const QString& status, const QString& error = {});
     void finishEvidence(const QString& evidenceId, const QJsonObject& update,
@@ -53,6 +54,7 @@ private:
     std::unique_ptr<IpcClient> dataClient_;
     std::unique_ptr<IpcClient> deviceClient_;
     std::unique_ptr<IpcClient> mediaClient_;
+    std::unique_ptr<IpcClient> egressClient_;
     QTimer* pollTimer_ = nullptr;
     bool running_ = false;
 };

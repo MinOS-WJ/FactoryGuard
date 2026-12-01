@@ -13,6 +13,7 @@ add_library(fg_core_runtime STATIC
   src/core_server.cpp
   src/ipc_client.cpp
   src/lifecycle_server.cpp
+  src/notification_email.cpp
   src/outbox_worker.cpp
 )
 target_include_directories(fg_core_runtime PUBLIC include PRIVATE src)
@@ -42,3 +43,8 @@ add_executable(fg-core-agent-selftest tests/agent_selftest.cpp)
 target_include_directories(fg-core-agent-selftest PRIVATE include src)
 target_link_libraries(fg-core-agent-selftest PRIVATE fg_core_runtime Qt6::Test)
 add_test(NAME fg-core-agent-selftest COMMAND fg-core-agent-selftest)
+
+add_executable(fg-core-notification-selftest tests/notification_email_selftest.cpp)
+target_include_directories(fg-core-notification-selftest PRIVATE include src)
+target_link_libraries(fg-core-notification-selftest PRIVATE fg_core_runtime Qt6::Test)
+add_test(NAME fg-core-notification-selftest COMMAND fg-core-notification-selftest)

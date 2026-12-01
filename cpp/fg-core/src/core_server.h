@@ -95,6 +95,10 @@ private:
     QHttpServerResponse agentProvider(const QHttpServerRequest& request);
     QHttpServerResponse updateAgentProvider(const QHttpServerRequest& request);
     QHttpServerResponse testAgentProvider(const QHttpServerRequest& request);
+    QHttpServerResponse createEmailNotificationDraft(const QHttpServerRequest& request);
+    QHttpServerResponse emailNotificationDraft(const QHttpServerRequest& request,
+                                               const QString& draftId);
+    QHttpServerResponse sendEmailNotification(const QHttpServerRequest& request);
     QHttpServerResponse dataRead(const QHttpServerRequest& request, const QString& method,
                                  const QJsonObject& params = {}, const QString& permission = {},
                                  bool rootOnly = false);
