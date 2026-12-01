@@ -19,11 +19,11 @@ for module in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media 
   "$CTEST" --test-dir "$ROOT/cpp/$module/build" --output-on-failure
 done
 
-echo "=== Python ==="
-cd "$ROOT/python"
-"$PYTHON" -m ruff check app tests launcher.py ../simulators/tests ../simulators/stability_test.py
-"$PYTHON" -m mypy app launcher.py
-PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m pytest -q tests ../simulators/tests
+echo "=== Python test tools ==="
+cd "$ROOT"
+"$PYTHON" -m ruff check simulators
+"$PYTHON" -m mypy simulators
+"$PYTHON" -m pytest -q simulators/tests
 
 echo "=== Frontend ==="
 cd "$ROOT/web"

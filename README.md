@@ -48,9 +48,8 @@ cpp/fg-device/          设备协议、发现与媒体票据
 cpp/fg-media/           libav、HLS、录像与 MP4 证据
 cpp/fg-ops/             主机指标与模块健康
 cpp/fg-egress/          LLM/Webhook/SMTP/短信 allow-list 出口
-python/                 模拟器、黑盒测试和开发验证工具
 web/                    Vue 3 + TypeScript + Vite 控制台
-simulators/             外部 RTSP、事件与稳定性测试工具
+simulators/             Python 模拟器、黑盒测试和开发验证工具（非产品运行时）
 docs/                   架构、审核、测试和迁移文档
 ```
 
@@ -103,19 +102,19 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
 
 FFmpeg CLI 只用于模拟器、测试素材生成和人工排障，不是产品媒体主路径。
 
-## Python 工具与前端
+## Python 测试工具与前端
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r python/requirements.txt
+.venv/bin/pip install -r requirements-test.txt
 cd web && npm ci && npm run build
 ```
 
 ```bash
-cd /home/fgdev/workspace/FactoryGuard/python
-../.venv/bin/python -m ruff check .
-../.venv/bin/python -m mypy app launcher.py
-../.venv/bin/python -m pytest -q
+cd /home/fgdev/workspace/FactoryGuard
+.venv/bin/python -m ruff check simulators
+.venv/bin/python -m mypy simulators
+.venv/bin/python -m pytest -q simulators/tests
 ```
 
 ## 纯 C++ 运行与短时全流程

@@ -1,1 +1,0 @@
-"""FactoryGuard Python application package."""

@@ -111,7 +111,7 @@ def main() -> int:
             health = client.get("/health")
             sample["healthStatus"] = health.json().get("status")
             sample["healthLatencyMs"] = round((time.monotonic() - health_start) * 1000, 1)
-            pids = {"python": health.json().get("pythonPid")}
+            pids: dict[str, int | None] = {}
             sample["modules"] = {}
             for module in health.json().get("modules", []):
                 pids[module["name"]] = module.get("pid")
@@ -131,7 +131,7 @@ def main() -> int:
             sample["memoryPercent"] = ops.json().get("host", {}).get("memoryPercent")
         except Exception as exc:
             sample["opsError"] = type(exc).__name__
-        hls = {}
+        hls: dict[str, Any] = {}
         for channel_id, url in sessions.items():
             try:
                 playlist = client.get(url)

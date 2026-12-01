@@ -6,7 +6,7 @@
 
 - `FG_BOOTSTRAP_KEY_HASH`：一次性 root 初始化密钥的 SHA-256 摘要；应用不保存明文密钥。
 - `FG_OPERATOR_PASSWORD`：本地测试 operator 账号口令。
-- `FG_SIMULATOR_TOKEN`：外部事件模拟器进入 Python Gateway 的本地测试令牌。
+- `FG_SIMULATOR_TOKEN`：外部事件模拟器写入 fg-core 本地测试入口的共享令牌。
 - `FG_WEBHOOK_SECRET`：Webhook HMAC 的开发环境回退值；正式密钥由 `fg-data` 使用 AES-256-GCM 和 0600 主密钥文件保存。
 - `FG_LLM_ALLOWED_HOSTS`：LLM 域名允许列表，逗号分隔。
 - `FG_COOKIE_SECURE`：生产 HTTPS 部署必须设为 `true`。
