@@ -95,6 +95,7 @@ private slots:
     void formalManifestRejectsDisabledCoreModule();
     void dependencyReadyOrderAndCleanup();
     void readyGateFailureRollsBack();
+    void sigkillRestartsCleanly();
 };
 
 void SupervisorSelftest::formalManifestRequiresFixedModules() {
@@ -252,6 +253,62 @@ void SupervisorSelftest::readyGateFailureRollsBack() {
     QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-data")));
     QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-core")));
     service.shutdownAll();
+}
+
+void SupervisorSelftest::sigkillRestartsCleanly() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QJsonArray modules{module("fg-data", "v2", {}, record),
+                             module("fg-core", "v2", {"fg-data"}, record)};
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, modules));
+
+    SupervisorService service;
+    QString error;
+    QVERIFY2(service.loadManifest(manifestPath, &error, factoryguard::supervisor::ManifestValidation::Fixture),
+             qPrintable(error));
+    const QString runDir = QDir(temp.path()).filePath("run");
+    QVERIFY2(service.listen(runDir, &error), qPrintable(error));
+    QVERIFY2(service.startAll(&error), qPrintable(error));
+
+    const qint64 dataPid = processByName(service, "fg-data").value("pid").toInteger();
+    QVERIFY(dataPid > 1);
+    QJsonObject core = processByName(service, "fg-core");
+    QCOMPARE(core.value("state").toString(), QStringLiteral("RUNNING"));
+
+    for (int cycle = 1; cycle <= 2; ++cycle) {
+        const qint64 oldPid = core.value("pid").toInteger();
+        QVERIFY(oldPid > 1);
+        QCOMPARE(::kill(-static_cast<pid_t>(oldPid), SIGKILL), 0);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!pidExists(oldPid), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(processByName(service, "fg-core").value("state").toString(),
+                                  QStringLiteral("FAILED"), 3000);
+        QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-core.pid")));
+        QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-core")));
+        QVERIFY(pidExists(dataPid));
+
+        QVERIFY2(service.restartProcess("fg-core", &error), qPrintable(error));
+        core = processByName(service, "fg-core");
+        QCOMPARE(core.value("state").toString(), QStringLiteral("RUNNING"));
+        QCOMPARE(core.value("restartCount").toInt(), cycle);
+        const qint64 newPid = core.value("pid").toInteger();
+        QVERIFY(newPid > 1);
+        QVERIFY(newPid != oldPid);
+        QCOMPARE(::getpgid(static_cast<pid_t>(newPid)), static_cast<pid_t>(newPid));
+        QVERIFY(QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-core.pid")));
+        QVERIFY(QFileInfo::exists(service.moduleSocketPath("fg-core")));
+    }
+
+    const qint64 finalCorePid = core.value("pid").toInteger();
+    service.shutdownAll();
+    QVERIFY(!pidExists(dataPid));
+    QVERIFY(!pidExists(finalCorePid));
+    QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-data.pid")));
+    QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-core.pid")));
+    QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-data")));
+    QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-core")));
 }
 
 QTEST_GUILESS_MAIN(SupervisorSelftest)
