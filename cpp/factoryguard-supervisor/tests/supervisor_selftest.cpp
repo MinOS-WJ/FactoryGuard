@@ -119,6 +119,15 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
                  & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ReadOther
                     | QFileDevice::WriteOther),
              QFileDevice::Permissions{});
+    const QString supervisorPidPath = QDir(runDir).filePath(QStringLiteral("supervisor.pid"));
+    QFile supervisorPidFile(supervisorPidPath);
+    QVERIFY(supervisorPidFile.open(QIODevice::ReadOnly));
+    QCOMPARE(supervisorPidFile.readAll().trimmed().toLongLong(),
+             QCoreApplication::applicationPid());
+    QCOMPARE(QFileInfo(supervisorPidPath).permissions()
+                 & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
+                    | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther),
+             QFileDevice::Permissions{});
 
     QVERIFY2(service.startAll(&error), qPrintable(error));
     QStringList events = readRecord(record);
@@ -153,6 +162,7 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
         QVERIFY(!QFileInfo::exists(service.moduleSocketPath(it.key())));
     }
     QVERIFY(!QFileInfo::exists(service.socketPath()));
+    QVERIFY(!QFileInfo::exists(supervisorPidPath));
 }
 
 void SupervisorSelftest::readyGateFailureRollsBack() {

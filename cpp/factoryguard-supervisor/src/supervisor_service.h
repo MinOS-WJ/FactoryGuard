@@ -21,7 +21,7 @@ struct ModuleSpec {
     QStringList arguments;
     QString workingDirectory;
     QMap<QString, QString> environment;
-    QString protocol = "v1";
+    QString protocol = "v2";
     QStringList dependsOn;
     int startupTimeoutMs = 10'000;
     int doctorTimeoutMs = 3'000;
@@ -66,6 +66,7 @@ private:
                       const QJsonObject& error);
     bool prepareRuntimeDirectory(const QString& path, QString* errorMessage) const;
     QString pidFilePath(const QString& name) const;
+    QString supervisorPidFilePath() const;
     QString logFilePath(const QString& name, bool errorLog) const;
     QString resolveRuntimeDirectory() const;
     bool writePidFile(const QString& name, qint64 pid, QString* errorMessage) const;

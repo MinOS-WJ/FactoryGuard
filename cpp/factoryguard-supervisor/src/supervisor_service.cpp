@@ -137,6 +137,7 @@ SupervisorService::~SupervisorService() {
         server_->close();
         removeSocketFile(socketPath());
     }
+    if (!runtimeDirectory_.isEmpty()) QFile::remove(supervisorPidFilePath());
     for (auto& [name, runtime] : runtimes_) {
         if (!runtime->process || runtime->process->state() == QProcess::NotRunning) continue;
         const qint64 pid = runtime->process->processId();
@@ -345,6 +346,16 @@ bool SupervisorService::listen(const QString& runtimeDirectory, QString* errorMe
         server_->close();
         return false;
     }
+    QSaveFile pidFile(supervisorPidFilePath());
+    if (!pidFile.open(QIODevice::WriteOnly)
+        || pidFile.write(QByteArray::number(QCoreApplication::applicationPid()) + '\n') < 0
+        || !pidFile.commit()) {
+        *errorMessage = "cannot write supervisor PID file";
+        server_->close();
+        removeSocketFile(path);
+        return false;
+    }
+    QFile::setPermissions(supervisorPidFilePath(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     startedAt_ = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     connect(server_, &QLocalServer::newConnection, this, &SupervisorService::acceptConnections);
     return true;
@@ -365,6 +376,10 @@ QString SupervisorService::moduleSocketPath(const QString& name) const {
 
 QString SupervisorService::pidFilePath(const QString& name) const {
     return QDir(runtimeDirectory_).filePath("pids/factoryguard-" + name + ".pid");
+}
+
+QString SupervisorService::supervisorPidFilePath() const {
+    return QDir(runtimeDirectory_).filePath(QStringLiteral("supervisor.pid"));
 }
 
 QString SupervisorService::logFilePath(const QString& name, bool errorLog) const {
@@ -877,6 +892,7 @@ void SupervisorService::shutdownAll() {
         server_->close();
         removeSocketFile(socketPath());
     }
+    QFile::remove(supervisorPidFilePath());
 }
 
 void SupervisorService::acceptConnections() {
