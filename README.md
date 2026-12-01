@@ -151,7 +151,7 @@ cd /home/fgdev/workspace/FactoryGuard
 
 ## 纯 C++ 运行与短时全流程
 
-正式入口只允许启动 `factoryguard-supervisor`；由正式七模块 manifest 拉起 `fg-data → fg-ops → fg-device → fg-media → fg-egress → fg-core`，停止顺序相反。启动/停止脚本以仓库 `scripts/start_linux.sh`、`scripts/stop_linux.sh` 和验收报告为准。
+正式入口只允许启动 `factoryguard-supervisor`；supervisor manifest 拉起六个直接子模块（`fg-data → fg-ops → fg-device → fg-media → fg-egress → fg-core`），总计七个产品进程，停止顺序相反。启动/停止脚本以仓库 `scripts/start_linux.sh`、`scripts/stop_linux.sh` 和验收报告为准。
 
 模拟 RTSP、事件和黑盒 HTTP/WS 测试可以由 Python 工具独立启动，但 Python 不得成为 supervisor 的子进程或产品网络依赖。测试账号、root 初始化密钥和模拟器令牌只在运行时生成，禁止提交或打印秘密。本轮只跑短时全流程，不执行两小时稳定性压测。
 

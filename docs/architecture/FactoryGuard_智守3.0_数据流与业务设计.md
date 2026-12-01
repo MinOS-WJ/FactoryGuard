@@ -1811,7 +1811,7 @@ SQLite 使用逻辑类型映射：
 
 ### 13.1 身份认证
 
-- 密码哈希和凭据校验由唯一数据库模块 `fg-data` 完成，使用 Argon2id；如运行环境受限则使用 bcrypt。
+- 密码哈希和凭据校验由唯一数据库模块 `fg-data` 完成，使用 `PBKDF2-HMAC-SHA256`（210,000 次迭代、16 字节随机 salt、`CRYPTO_memcmp` 常量时间比较）。
 - 由 `fg-core` 负责 HttpOnly、Secure、SameSite Cookie 和 CSRF 防护。
 - 会话记录保存在 SQLite，`fg-core` 通过 `auth.validate` IPC 校验；可短时缓存但不作为最终事实。
 - 登录失败限流，连续失败写安全事件。
@@ -2086,7 +2086,7 @@ SQLite 使用逻辑类型映射：
 
 当前纯 C++ 短时全流程：
 
-1. supervisor 启动六个 C++ 模块，不启动 Python。
+1. supervisor 启动六个直接子模块（`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`），不启动 Python。
 2. root 初始化、登录、`/api/me`。
 3. 4 路模拟 RTSP、频道和设备列表。
 4. HLS playlist 和分片。
@@ -2113,7 +2113,7 @@ SQLite 使用逻辑类型映射：
 | M0 | 冻结 ADR、IPC v2、HTTP v2、Agent Snapshot 和测试边界 |
 | M1 | Qt HTTP/WS 原型；验证 keep-alive、SPA、HLS 流、Range、背压和慢客户端 |
 | M2 | 建立 supervisor、fg-core、fg-egress 骨架和 doctor |
-| M3 | 四个现有模块迁移到 v2 星型 IPC |
+| M3（历史迁移阶段） | 四个现有模块迁移到 v2 星型 IPC；当前已由后续里程碑取代 |
 | M4 | fg-core 迁移登录、频道、HLS、险情、证据、权限、运维和 WS |
 | M5 | 删除 Agent tool-call，完成固定快照、validator 和规则降级 |
 | M6 | 纯 C++ 短时 E2E 和停止回收 |
@@ -2122,6 +2122,8 @@ SQLite 使用逻辑类型映射：
 M1 不通过时先修改 ADR；M6 不通过时不得宣称纯 C++ 完成。
 
 ## 16. 已确定决策
+
+> 结构决策的索引、理由和替代项见 [`../decisions/README.md`](../decisions/README.md)。本节只保留业务数据设计摘要。
 
 | 主题 | 结论 |
 | --- | --- |
@@ -2185,7 +2187,7 @@ factoryguard-supervisor
 ## 附录 B. Mermaid 使用说明
 
 - 本文所有图均为 Mermaid 源码，可直接在 GitHub、GitLab、VS Code Markdown Preview、Typora、Obsidian 或支持 Mermaid 的文档平台渲染。
-- 3.0 的边界图为架构图；每个 C++ 模块使用独立 本机 IPC。IPC 不占用网络端口，只有 `fg-device` 和 `fg-media` 可开放设备协议或媒体接收端口。
+- 3.0 的边界图为架构图；每个子模块通过自身 UDS 与 `fg-core` 星型通信，IPC 不占用网络端口。只有 `fg-device` 可接触设备协议，`fg-media` 负责媒体接收，`fg-egress` 独占出站网络。
 - 若渲染器不支持 `erDiagram` 或 `stateDiagram-v2`，升级 Mermaid 版本，或仅复制对应代码块到 Mermaid Live Editor 预览。
 - 图中节点使用中文显示名，实体和字段使用英文，便于后续映射数据库和代码。
 - 修改业务对象或状态时，应同步修改本文、数据库迁移、OpenAPI、前端状态和测试用例，避免文档与实现漂移。

@@ -9,11 +9,11 @@
 - `permission-catalog-v1.md`：首版权限点目录。
 - `error-codes.md`：统一错误码和 HTTP 映射。
 
-七个产品进程统一使用 8 字节 typed v2 帧；v1 编解码只保留为显式兼容测试和历史追溯。`fg-core` 已代理 bootstrap/login、设备、频道、HLS、险情、证据、用户写权限、运维和七模块聚合 health；固定快照 Agent、system/Provider 路由与正式七模块生命周期按状态文档逐项收口。`agent.tool_*` 和 `agent.context.*` 是历史名称；当前 Agent 流程不得调用，`fg-data` 会返回 `BAD_REQUEST`。
+七个产品进程统一使用 8 字节 typed v2 帧；v1 编解码只保留为显式兼容测试和历史追溯。`fg-core` 已代理 bootstrap/login、设备、频道、HLS、险情、证据、用户写权限、运维、system integrity/backup、固定快照 Agent 和权限化 WebSocket；supervisor manifest 已能拉起六个直接子模块。Provider/LLM/SMTP/短信仍是 `NOT_IMPLEMENTED / TARGET`。`agent.tool_*` 和 `agent.context.*` 是历史名称；当前 Agent 流程不得调用，`fg-data` 会返回 `BAD_REQUEST`。
 
 ## 当前：v2（逐项实现，未覆盖项禁止按完成验收）
 
-- `ipc-v2-draft.md`：supervisor + fg-core + 五个业务模块的星型 IPC。
+- `ipc-v2-draft.md`：supervisor 管理六个直接子模块，业务模块通过各自 UDS 与 `fg-core` 形成星型 IPC。
 - `agent-snapshot-v1.md`：固定快照、固定提示词、固定 JSON 和规则降级。
 - `http-api-v2-draft.md`：由 fg-core 提供的 HTTP/WebSocket、HLS 与证据代理。
 

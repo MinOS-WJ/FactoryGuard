@@ -2,14 +2,14 @@
 
 > 文档状态：Ubuntu 短时验证与二进制部署测试包基线
 > 快照日期：2026-12-01
-> 代码基线：`develop`（本文件提交时的本地基线与最新 `origin/develop` 对齐，历史分叉不再作为依据）
+> 代码基线：本地 `develop` 快照；远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
 
-## 1. 目标拓扑
+## 1. 当前运行拓扑
 
-最终产品运行时必须是以下七个独立 C++ 进程：
+当前产品运行时由 `factoryguard-supervisor + 6 个直接子模块` 组成，共七个独立 C++ 进程：
 
 ```text
 factoryguard-supervisor
@@ -32,7 +32,7 @@ factoryguard-supervisor
 | 能力 | 状态 | 当前事实 |
 | --- | --- | --- |
 | 七个独立 CMake 工程 | 已建立 | supervisor、fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 均可独立构建 |
-| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；正式七模块 manifest 与正常停止资源回收已通过短时黑盒流程，异常故障注入仍未验证 |
+| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；supervisor manifest 拉起六个直接子模块与正常停止资源回收已通过短时黑盒流程，异常故障注入仍未验证 |
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
@@ -43,7 +43,7 @@ factoryguard-supervisor
 | fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
-| Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。正式七模块 manifest、启动/停止脚本和正常短时回收已通过黑盒流程 |
+| Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
 | Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收。该产物不是正式安装包 |
 
 状态含义：
@@ -121,7 +121,7 @@ POST /api/agent/provider/test
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 写路由、单 root、逐用户权限和场所范围已通过短时黑盒流程 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由、聚合 health、system integrity 和 runtime-only backup 已通过短时黑盒流程 |
 | 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；LLM Provider 管理仍未实现 |
-| 生命周期 | supervisor 正式七模块 manifest、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，异常故障注入未验证 |
+| 生命周期 | supervisor supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，异常故障注入未验证 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
 
 ### 3.2 Agent 的最小语义
@@ -145,7 +145,7 @@ POST /api/agent/provider/test
 
 已冻结采用统一 8 字节 typed v2 帧：业务模块只接受 v2 JSON 控制帧，supervisor 与各模块管理面也使用 v2。v1 编解码只供显式兼容测试，不是产品默认协议。
 
-正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；正式七模块 manifest 和正常停止回收已通过短时黑盒流程，异常进程故障注入仍待补验。
+正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；supervisor manifest 拉起六个直接子模块和正常停止回收已通过短时黑盒流程，异常进程故障注入仍待补验。
 
 ## 5. 已验证与未验证
 

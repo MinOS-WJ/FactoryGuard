@@ -13,7 +13,7 @@
 
 ## 2. 不可突破的架构边界
 
-产品运行时的权威边界如下。当前后端主体已切换为七个 C++ 进程；Python 仅用于模拟器、黑盒测试和开发验证工具，不属于产品启动链、进程树或网络路径。未完成能力必须按 `PARTIAL / TARGET` 记录，不得写成已验收事实。
+产品运行时的权威边界如下。当前后端主体已切换为 `factoryguard-supervisor + 6 个直接子模块`，总计七个 C++ 产品进程；Python 仅用于模拟器、黑盒测试和开发验证工具，不属于产品启动链、进程树或网络路径。未完成能力必须按 `PARTIAL / TARGET` 记录，不得写成已验收事实。
 
 1. 产品运行时使用纯 C++：`factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
 2. Python 最终只保留模拟器、黑盒测试和开发验证工具，不进入正式启动脚本、测试包主进程树或产品网络路径。
@@ -21,7 +21,7 @@
 4. `fg-core` 是唯一浏览器入口和业务编排中心：HTTP/WebSocket、HLS/证据字节代理、会话、Agent 固定快照与报告流程。
 5. 业务模块只通过受权限保护的 Linux Unix Domain Socket 与 `fg-core` 通信，形成星型拓扑；supervisor 不代理业务请求。
 6. C++ 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库，不新增 `fg-integration`。
-7. 每个模块拥有独立进程、独立 CMake 工程、独立 UDS、独立 `doctor` 和独立重启能力。
+7. supervisor 直接管理六个子模块；七个产品进程各自拥有独立 CMake 工程、UDS、`doctor` 和重启能力。
 8. 只有 `fg-data` 可以打开 SQLite；只有 `fg-media` 可以读取媒体/证据文件；只有 `fg-device` 可以接摄像头协议。
 9. `fg-egress` 独占 LLM、Webhook、SMTP 和短信 HTTP/SMTP 出站；只接受 allow-list 目标，不提供任意 URL 代理。
 10. `fg-core` 不打开 SQLite、不读取媒体/证据文件、不链接 FFmpeg、不调用 FFmpeg CLI、不直连摄像头协议。
@@ -40,13 +40,13 @@
 
 | 目录 | 产品职责 | 当前状态 |
 | --- | --- | --- |
-| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | 正式七模块 manifest、依赖就绪、正常停止和短时资源回收已通过黑盒流程；异常故障注入未验证 |
+| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | supervisor manifest 拉起六个直接子模块、依赖就绪、正常停止和短时资源回收已通过黑盒流程；异常故障注入未验证 |
 | `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 主要 HTTP/WS 路由已实现；system、固定快照 Agent 和权限化 WS 已通过短时黑盒流程；Provider 管理路由未实现 |
 | `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | v2 IPC 原型已实现；真实厂商矩阵未验证 |
 | `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC、HLS 视频和 MP4 证据已通过短时黑盒流程；HLS AAC 音频、慢客户端和真实媒体矩阵未验证 |
 | `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | v2 IPC 已实现并有 CTest；系统完整性和备份 API 已具备 |
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
-| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list 已实现；LLM/SMTP/短信为 PARTIAL |
+| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list 已实现；LLM/SMTP/短信明确为 `NOT_IMPLEMENTED / TARGET` |
 | `web/` | Vue 3 控制台，只访问 `fg-core` | 已存在 |
 | `simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留；不属于产品运行时 |
 | `contracts/` | 当前 v2 契约 + 明确标注的历史兼容契约 | 已分版本 |

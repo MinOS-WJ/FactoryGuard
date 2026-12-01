@@ -11,19 +11,27 @@
 
 1. 本文：先了解文档职责和当前基线。
 2. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：为什么采用纯 C++ 总分结构。
-3. [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)：当前代码实际完成到什么程度。
-4. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、用户权限和秘密边界。
-5. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：业务对象、状态机、事务和数据流。
-6. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：编译、运行、二进制测试包和部署边界。
-7. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：后续里程碑、门禁和停止条件。
+3. [`FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md`](FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md)：2.0 故障证据、重写决策、分阶段迁移、结构性收益和未验证风险。
+4. [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)：当前代码实际完成到什么程度。
+5. [`FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`](FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md)：固定意图问询、授权快照、外发草稿、自审核和确认流程。
+6. [`FactoryGuard_智守3.0_LLM应用质量与评测设计.md`](FactoryGuard_智守3.0_LLM应用质量与评测设计.md)：LLM 应用任务、上下文、输出校验、质量评测和版本回归。
+7. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、用户权限和秘密边界。
+8. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：业务对象、状态机、事务和数据流。
+9. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：编译、运行、二进制测试包和部署边界。
+10. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
+11. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：后续里程碑、门禁和停止条件。
 
 ## 2. 文档唯一职责
 
 | 文档 | 唯一职责 | 不应承载 |
 | --- | --- | --- |
 | 本文 | 导航、术语、文档职责和维护规则 | 详细状态表、业务状态机 |
+| `../decisions/README.md` | 决议编号、理由、证据边界和替代项 | 逐路由状态、会议纪要 |
 | `ADR-001-pure-cpp-backend.md` | 已接受的结构决策、替代方案和后果 | 最新构建结果、逐路由状态 |
+| `FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md` | 2.0 历史故障证据、迁移根因、重构过程、结构性收益和未量化风险 | 当前逐路由状态、完整验收结果 |
 | `FactoryGuard_智守3.0_纯C++实现状态.md` | 当前实现状态、已验证项、未验证项和剩余门禁 | 目标业务规则全文、安装教程 |
+| `FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md` | 固定意图、授权快照、citation 校验、外发草稿和确认流程的设计基线 | 当前实现状态、验收结果 |
+| `FactoryGuard_智守3.0_LLM应用质量与评测设计.md` | LLM 应用任务、上下文、结构化输出、质量指标、评测集和版本回归 | 当前实现状态、推理引擎调优、模型训练 |
 | `FactoryGuard_智守3.0_可信模块身份与秘密边界.md` | IPC 身份推导、授权双门禁、Agent 写入范围、秘密保存 | 通用业务流程、构建命令 |
 | `FactoryGuard_智守3.0_数据流与业务设计.md` | 业务对象、状态、事务、数据责任和端到端业务流 | 当前验收结论、发布状态 |
 | `FactoryGuard_智守3.0_Ubuntu部署设计.md` | 工具链、构建、启动停止、二进制测试包和部署约束 | 业务状态机、历史迁移过程 |
@@ -52,7 +60,7 @@ factoryguard-supervisor
 - 只有 `fg-device` 接摄像头协议和设备凭据；只有 `fg-egress` 发起 LLM、Webhook、SMTP 和短信出站请求。
 - 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
 - Python 只允许用于 `simulators/`、黑盒测试和开发验证，不属于产品进程树或产品网络路径。
-- Agent 是一次固定状态快照驱动的固定 JSON 报告，不提供 tool-call、自主查询、历史会话或自动处置。
+- Agent 是一次固定状态快照驱动的固定 JSON 报告或固定意图解释；不提供 tool-call、自主查询、历史提示词拼接或自动处置。自然语言问询与邮件草稿目前是设计目标，不能在实现和验证前宣称为通过。
 
 详细决策见 ADR；实现状态见状态文档，不在本索引重复维护。
 
