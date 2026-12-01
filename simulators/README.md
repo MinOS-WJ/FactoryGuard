@@ -8,7 +8,7 @@
 - `rtsp_cli.py`：图形化启动入口。直接运行会打开控制窗口，可选择 1-4 路通道并启动/停止推流；加 `--headless` 时作为测试运行时。
 - `stability_test.py`：创建 4 路 HLS、触发一次事件切片、每 30 秒记录健康/媒体/进程指标，输出 `logs/stability-*`。本轮未执行两小时压测。
 - `event_control_sim.py`：向运行中的 fg-core 发送模拟设备事件。
-- `full_flow_smoke.py`：七进程纯 C++ 短时黑盒验收，启动 4 路合成 RTSP，验证登录、HLS、事件、险情、MP4 证据、权限、WebSocket、Agent、integrity/backup 和停止回收。
+- `full_flow_smoke.py`：七进程纯 C++ 短时黑盒验收，启动 4 路合成 RTSP，验证登录、HLS 首分片 H.264+AAC 与 AAC 实际解码、事件、险情、视频 MP4 证据、权限、WebSocket、Agent、integrity/backup 和停止回收。
 
 MediaMTX 是独立 Linux x86_64 可执行程序，不是 Python 库。FFmpeg 默认使用系统 `/usr/bin/ffmpeg`，可用 `FG_FFMPEG` 覆盖；FFmpeg CLI 只用于测试源，产品媒体路径由 `fg-media` 直接链接系统 libav。MediaMTX 可用 `FG_MEDIAMTX` 指定。
 
@@ -37,7 +37,7 @@ cd /home/fgdev/workspace/FactoryGuard
 
 默认流程包含约 50 秒证据预录，通常需要约 1.5-3 分钟；成功输出包含 incident、evidence、Agent report 和 backup ID。可用 `--pre-roll-seconds`、`--hls-timeout-seconds`、`--evidence-timeout-seconds` 调整测试窗口，用 `--json` 输出机器可读摘要。
 
-该脚本使用临时数据目录、随机端口和运行时生成的秘密，不会把数据库、密钥、媒体或证据写入仓库。它验证短时视频主链和正常停止回收，不覆盖两小时稳定性、真实摄像头、HLS AAC 音频、异常崩溃或慢客户端背压。
+该脚本使用临时数据目录、随机端口和运行时生成的秘密，不会把数据库、密钥、媒体或证据写入仓库。它验证合成源短时音视频转封装、业务主链和正常停止回收，不覆盖两小时稳定性、真实摄像头、真实设备音频编码矩阵、浏览器实际播放、磁盘满、UDS 半关闭或慢客户端背压。
 
 ## 图形化使用
 

@@ -32,7 +32,7 @@ factoryguard-supervisor
 - 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
 - 每个模块独立 CMake、独立进程、独立 UDS、独立 `doctor`、独立 CTest 和独立重启。
 - 七个产品进程统一使用 8 字节 typed v2 控制帧；v1 的 4 字节长度前缀只保留在显式兼容测试和历史契约中，不是产品默认协议。
-- 用户写入、运维/系统聚合、固定快照 Agent、supervisor 拉起六个直接子模块和正常短时回收已通过黑盒流程；异常故障注入、HLS AAC 音频矩阵和长期稳定性仍按状态文档保留为未验证。
+- 用户写入、运维/系统聚合、固定快照 Agent、邮件后端组件链、Provider/SMTP/短信传输夹具、合成源 HLS AAC 首分片、supervisor 正常回收和子模块连续两次 SIGKILL 后独立重启已通过 CTest 或短时黑盒流程；真实设备音频矩阵、慢客户端、磁盘满、UDS 半关闭、supervisor 自身故障和长期稳定性仍按状态文档保留为未验证。
 - 迁移状态以 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md` 为单一事实来源。
 
 ## 构建

@@ -32,7 +32,7 @@ factoryguard-supervisor
 | 能力 | 状态 | 当前事实 |
 | --- | --- | --- |
 | 七个独立 CMake 工程 | 已建立 | supervisor、fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 均可独立构建 |
-| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；supervisor manifest 拉起六个直接子模块与正常停止资源回收已通过短时黑盒流程，异常故障注入仍未验证 |
+| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；supervisor manifest 拉起六个直接子模块与正常停止资源回收已通过短时黑盒流程；子模块连续两次 SIGKILL 后独立重启、PID/socket 回收已通过 supervisor CTest；磁盘满、UDS 半关闭、慢客户端和 supervisor 自身故障未验证 |
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
@@ -101,15 +101,13 @@ GET  /api/agent/findings
 GET  /api/agent/provider
 PUT  /api/agent/provider
 POST /api/agent/provider/test
+POST /api/agent/notifications/email/draft
+GET  /api/agent/notifications/email/{id}
+POST /api/agent/notifications/email/send
 WS   /ws/events
 ```
 
-仍属设计目标、未接入的邮件业务路由：
-
-```text
-POST /api/agent/notifications/email/draft
-POST /api/agent/notifications/email/send
-```
+邮件通知后端路由已接入，并由 fg-core/fg-data CTest 覆盖内容策略自审核、一次性确认、Outbox 投递和状态持久化；前端邮件操作页、真实企业 SMTP/网关和现场投递回执尚未验收。
 
 `/api/agent/query`、tool schema、tool-call loop、自由文本查询和自动处置路由不得新增。
 
@@ -123,7 +121,7 @@ POST /api/agent/notifications/email/send
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 写路由、单 root、逐用户权限和场所范围已通过短时黑盒流程 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由、聚合 health、system integrity 和 runtime-only backup 已通过短时黑盒流程 |
 | 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、Provider 调用、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；Provider 路由、Provider 报告和非法输出降级已有本地 CTest，真实 Provider 未联调 |
-| 生命周期 | supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，异常故障注入未验证 |
+| 生命周期 | supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，连续两次 SIGKILL 后独立重启通过 CTest；磁盘满、UDS 半关闭、慢客户端和 supervisor 自身故障未验证 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
 
 ### 3.2 Agent 的最小语义
@@ -147,7 +145,7 @@ POST /api/agent/notifications/email/send
 
 已冻结采用统一 8 字节 typed v2 帧：业务模块只接受 v2 JSON 控制帧，supervisor 与各模块管理面也使用 v2。v1 编解码只供显式兼容测试，不是产品默认协议。
 
-正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；supervisor manifest 拉起六个直接子模块和正常停止回收已通过短时黑盒流程，异常进程故障注入仍待补验。
+正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；supervisor manifest 拉起六个直接子模块和正常停止回收已通过短时黑盒流程；连续两次 SIGKILL 后独立重启、旧 PID 消失、PID/socket 回收和 restartCount 递增已通过 supervisor CTest。磁盘满、UDS 半关闭、慢客户端和 supervisor 自身故障仍待补验。
 
 ## 5. 已验证与未验证
 
@@ -157,6 +155,7 @@ POST /api/agent/notifications/email/send
 - `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket 和 Agent 夹具。
 - fg-data root 初始化、登录、权限、Agent 持久化等 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
+- supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - Python 工具 ruff/mypy/pytest、`stability_test.py --help` 和 Vue 生产构建。
 - `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告、integrity/backup、权限/场所边界和正常停止回收。
 - `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
@@ -165,7 +164,7 @@ POST /api/agent/notifications/email/send
 
 - 真实摄像头 AAC/非 AAC 编码矩阵、浏览器端音频播放、音画同步和现场时延。
 - 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
-- 异常进程崩溃、SIGKILL、磁盘满、socket 半关闭、慢客户端背压和重复故障恢复。
+- 通用 supervisor fixture 已覆盖子模块连续两次 SIGKILL 后独立重启；真实 `fg-data`/`fg-media` 特定崩溃语义、磁盘满、UDS 半关闭、慢客户端背压和 supervisor 自身故障仍未验证。
 - 两小时稳定性测试。
 - Ubuntu 22.04/24.04 独立回归。
 - 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执。
