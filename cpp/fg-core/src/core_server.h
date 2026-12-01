@@ -92,6 +92,9 @@ private:
     QHttpServerResponse agentReport(const QHttpServerRequest& request, const QString& reportId);
     QHttpServerResponse agentFindings(const QHttpServerRequest& request);
     QHttpServerResponse runAgentReport(const QHttpServerRequest& request);
+    QHttpServerResponse agentProvider(const QHttpServerRequest& request);
+    QHttpServerResponse updateAgentProvider(const QHttpServerRequest& request);
+    QHttpServerResponse testAgentProvider(const QHttpServerRequest& request);
     QHttpServerResponse dataRead(const QHttpServerRequest& request, const QString& method,
                                  const QJsonObject& params = {}, const QString& permission = {},
                                  bool rootOnly = false);

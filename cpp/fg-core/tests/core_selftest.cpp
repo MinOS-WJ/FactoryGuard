@@ -479,6 +479,7 @@ private slots:
     void agentRunMarksMissingSourceDegraded();
     void agentRunFinishFailureDoesNotRemainRunning();
     void agentQueryDefaultsAndSituationPermission();
+    void agentProviderRoutes();
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
     void hlsProxyFlow();
@@ -2029,6 +2030,125 @@ void CoreSelftest::agentQueryDefaultsAndSituationPermission() {
     QCOMPARE(situationParams.value(QStringLiteral("requesterUserId")).toString(),
              QStringLiteral("user-agent"));
     QCOMPARE(situationParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+}
+
+void CoreSelftest::agentProviderRoutes() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-provider"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject rootContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-root")},
+                             {"username", QStringLiteral("root")},
+                             {"displayName", QStringLiteral("Root")},
+                             {"isRoot", true}}},
+        {"permissions", QJsonArray{}},
+        {"siteIds", QJsonArray{}},
+        {"authzVersion", 1}};
+    const QJsonObject operatorContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-op")},
+                             {"username", QStringLiteral("operator")},
+                             {"displayName", QStringLiteral("Operator")},
+                             {"isRoot", false}}},
+        {"permissions", QJsonArray{QStringLiteral("agent.provider.manage")}},
+        {"siteIds", QJsonArray{}},
+        {"authzVersion", 1}};
+    const QJsonObject providerConfig{
+        {"configured", true},
+        {"providerMode", QStringLiteral("responses")},
+        {"baseUrl", QStringLiteral("https://provider.example/v1")},
+        {"model", QStringLiteral("model-a")},
+        {"timeoutSeconds", 30},
+        {"maxOutputTokens", 512},
+        {"enabled", true},
+        {"hasApiKey", true},
+        {"apiKey", QStringLiteral("must-never-leak")}
+    };
+    DynamicIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("root-session"), rootContext},
+         {QStringLiteral("operator-session"), operatorContext}},
+        {{QStringLiteral("provider.config.get"), providerConfig},
+         {QStringLiteral("provider.config.set"),
+          QJsonObject{{"saved", true}, {"hasApiKey", true}}},
+         {QStringLiteral("provider.secret.get"),
+          QJsonObject{{"secret", QStringLiteral("provider-secret")}}}});
+    ScriptedIpcServer egressServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")),
+        {{QStringLiteral("egress.llm.complete"),
+          QJsonObject{{"content", QStringLiteral("OK")}, {"statusCode", 200}}, {}, {}}});
+    dataServer.start();
+    egressServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+    QVERIFY(egressServer.waitUntilReady());
+
+    CoreServer providerServer;
+    providerServer.setStaticRoot(tempDir_.path());
+    providerServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(providerServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const QList<QPair<QByteArray, QByteArray>> sessionHeaders{
+        {"Cookie", "fg_session=root-session"}};
+    const QList<QPair<QByteArray, QByteArray>> writeHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=root-session; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}};
+
+    const HttpResult read = request(
+        "GET", QStringLiteral("/api/agent/provider"), sessionHeaders, {}, providerServer.port());
+    QCOMPARE(read.status, 200);
+    QVERIFY(!read.body.contains("must-never-leak"));
+    QVERIFY(!read.body.contains("apiKey"));
+    const QJsonObject readConfig = QJsonDocument::fromJson(read.body).object();
+    QCOMPARE(readConfig.value(QStringLiteral("configured")).toBool(), true);
+    QCOMPARE(readConfig.value(QStringLiteral("hasApiKey")).toBool(), true);
+
+    const HttpResult nonRoot = request(
+        "GET", QStringLiteral("/api/agent/provider"),
+        {{"Cookie", "fg_session=operator-session"}}, {}, providerServer.port());
+    QCOMPARE(nonRoot.status, 403);
+
+    const HttpResult extraField = request(
+        "PUT", QStringLiteral("/api/agent/provider"), writeHeaders,
+        QByteArray(R"({"providerMode":"responses","baseUrl":"https://provider.example/v1","model":"model-a","enabled":true,"requesterUserId":"user-root"})"),
+        providerServer.port());
+    QCOMPARE(extraField.status, 400);
+
+    const HttpResult saved = request(
+        "PUT", QStringLiteral("/api/agent/provider"), writeHeaders,
+        QByteArray(R"({"providerMode":"responses","baseUrl":"https://provider.example/v1","model":"model-a","apiKey":"provider-secret","timeoutSeconds":30,"maxOutputTokens":512,"enabled":true})"),
+        providerServer.port());
+    QVERIFY2(saved.status == 200,
+             qPrintable(QStringLiteral("provider save failed: %1; IPC: %2")
+                            .arg(QString::fromUtf8(saved.body), dataServer.failure)));
+    QVERIFY(!saved.body.contains("provider-secret"));
+    QCOMPARE(QJsonDocument::fromJson(saved.body).object()
+                 .value(QStringLiteral("hasApiKey")).toBool(), true);
+
+    const HttpResult connected = request(
+        "POST", QStringLiteral("/api/agent/provider/test"), writeHeaders, QByteArrayLiteral("{}"),
+        providerServer.port());
+    QCOMPARE(connected.status, 200);
+    const QJsonObject testResult = QJsonDocument::fromJson(connected.body).object();
+    QCOMPARE(testResult.value(QStringLiteral("ok")).toBool(), true);
+    QCOMPARE(testResult.value(QStringLiteral("outputBytes")).toInt(), 2);
+    QVERIFY(!connected.body.contains("provider-secret"));
+    QVERIFY(!connected.body.contains("apiKey"));
+
+    dataServer.stop();
+    QVERIFY2(dataServer.wait(10000), "dynamic provider data IPC server did not stop");
+    QVERIFY2(egressServer.wait(6000), "scripted provider egress IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QVERIFY2(egressServer.failure.isEmpty(), qPrintable(egressServer.failure));
+    QVERIFY(dataServer.methods.contains(QStringLiteral("provider.config.set")));
+    QVERIFY(dataServer.methods.contains(QStringLiteral("provider.secret.get")));
+    QCOMPARE(egressServer.methods,
+             QStringList({QStringLiteral("egress.llm.complete")}));
+    const QJsonObject egressParams = egressServer.requests.at(0)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(egressParams.value(QStringLiteral("baseUrl")).toString(),
+             QStringLiteral("https://provider.example/v1"));
+    QCOMPARE(egressParams.value(QStringLiteral("apiKey")).toString(),
+             QStringLiteral("provider-secret"));
+    QCOMPARE(egressParams.value(QStringLiteral("maxOutputTokens")).toInt(), 32);
 }
 
 void CoreSelftest::readOnlyBusinessRoutes() {
