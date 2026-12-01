@@ -40,7 +40,7 @@
 
 | 目录 | 产品职责 | 当前状态 |
 | --- | --- | --- |
-| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | supervisor manifest 拉起六个直接子模块、依赖就绪、正常停止和短时资源回收已通过黑盒流程；子模块连续两次 SIGKILL 后独立重启和资源回收已通过 CTest；磁盘满、UDS 半关闭和 supervisor 自身故障未验证 |
+| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | supervisor manifest 拉起六个直接子模块、依赖就绪、正常停止和短时资源回收已通过黑盒流程；子模块连续两次 SIGKILL 后独立重启和资源回收已通过 CTest；fg-core IpcClient 已验证响应帧中途断开返回可重试错误；模块服务端半关闭、磁盘满和 supervisor 自身故障未验证 |
 | `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 主要 HTTP/WS 路由、Provider 管理路由和邮件草稿/查询/确认路由已实现；system、固定快照 Agent 和权限化 WS 已通过短时黑盒流程 |
 | `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | v2 IPC 原型已实现；真实厂商矩阵未验证 |
 | `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC、HLS 视频、合成源首分片 H.264+AAC 与 AAC 实际解码、视频 MP4 证据已通过短时黑盒流程；真实设备音频编码矩阵、浏览器播放、慢客户端和真实媒体矩阵未验证 |
@@ -80,7 +80,7 @@
 
 1. `fg-egress` 的 LLM、SMTP、短信发送和 `/api/agent/provider*` 路由已有本地实现与 CTest；下一步补真实企业网关联调。
 2. 合成 RTSP 的 HLS 首分片 H.264+AAC 转封装与 AAC 解码已通过；真实设备音频矩阵、浏览器播放和长时音画同步仍未验证。
-3. 子模块连续两次 SIGKILL 后的独立重启、PID/socket 回收已通过 supervisor CTest；磁盘满、UDS 半关闭、慢客户端背压和 supervisor 自身故障仍待补验。
+3. 子模块连续两次 SIGKILL 后的独立重启、PID/socket 回收已通过 supervisor CTest；fg-core IpcClient 对截断响应已有可重试错误 CTest；模块服务端半关闭、磁盘满、慢客户端背压和 supervisor 自身故障仍待补验。
 4. 七模块构建/CTest、静态检查、Vue 构建和短时全流程黑盒验收已通过；后续修改须重跑受影响门禁。
 5. 两小时稳定性、真实摄像头兼容和 Ubuntu 22.04/24.04 回归保持未执行。
 
