@@ -99,6 +99,7 @@ private slots:
     void snapshotRequiresSingleCallerProvidedId();
     void snapshotIsScopedBoundedAndRedacted();
     void snapshotTruncatesOversizedFacts();
+    void snapshotNotesAlwaysMakeCoverageIncomplete();
     void sourceFailuresNeverBecomeNormalFacts();
     void rulesReportPassesStrictValidation();
     void validatorRejectsUnsafeOrUngroundedOutput();
@@ -169,6 +170,16 @@ void AgentSelftest::snapshotTruncatesOversizedFacts() {
     const QJsonArray notes = coverage.value(QStringLiteral("notes")).toArray();
     QVERIFY(notes.contains(QStringLiteral("快照超过 512 KiB，已按固定优先级截断")));
     QVERIFY(QJsonDocument(built.snapshot).toJson(QJsonDocument::Compact).size() <= 512 * 1024);
+}
+
+void AgentSelftest::snapshotNotesAlwaysMakeCoverageIncomplete() {
+    AgentSnapshotInput input = baseInput();
+    input.notes = QStringList{QStringLiteral("fg-device 部分响应超时")};
+    const auto built = buildAgentSnapshot(input);
+    QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+    const QJsonObject coverage = built.snapshot.value(QStringLiteral("coverage")).toObject();
+    QCOMPARE(coverage.value(QStringLiteral("complete")).toBool(), false);
+    QVERIFY(coverage.value(QStringLiteral("notes")).toArray().contains(input.notes.first()));
 }
 
 void AgentSelftest::sourceFailuresNeverBecomeNormalFacts() {

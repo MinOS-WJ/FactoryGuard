@@ -98,7 +98,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     AgentSnapshotBuildResult result;
     QStringList missingSources;
     QStringList notes = input.notes;
-    bool coverageIncomplete = false;
+    bool coverageIncomplete = !notes.isEmpty();
     const auto markIncomplete = [&](const QString& note) {
         coverageIncomplete = true;
         appendNote(notes, note);
@@ -107,7 +107,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     if (!input.deviceSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-device"));
     if (!input.mediaSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-media"));
     if (!input.opsSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-ops"));
-    coverageIncomplete = !missingSources.isEmpty();
+    if (!missingSources.isEmpty()) coverageIncomplete = true;
     const QJsonObject user = input.context.value(QStringLiteral("user")).toObject();
     const QString userId = user.value(QStringLiteral("id")).toString();
     const QJsonArray siteIds = input.context.value(QStringLiteral("siteIds")).toArray();
