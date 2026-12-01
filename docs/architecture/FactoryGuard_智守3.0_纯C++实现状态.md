@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 纯 C++ 实现状态
 
 > 文档状态：Ubuntu 短时验证与二进制部署测试包基线
-> 快照日期：2026-12-01
-> 代码基线：本地 `develop` 快照；远程状态不能替代本轮 Ubuntu 工作区验证。
+> 快照日期：2026-12-02
+> 代码基线：`feat/egress-provider` 本地增量快照；远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -36,8 +36,8 @@ factoryguard-supervisor
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
-| C++ 固定快照 Agent | 已实现规则主链 | 快照、固定规则报告、固定 JSON validator、fg-data 持久化和 `fg-core` HTTP/WS 编排已接入；tool 字段拒绝和规则模式已通过黑盒流程，LLM Provider 管理路由仍未实现 |
-| fg-egress 外部发送 | 部分实现 | Webhook allow-list 发送已实现并有 selftest；LLM/SMTP/短信仍需最终门禁 |
+| C++ 固定快照 Agent | 已实现主要能力 | 快照、固定 JSON validator、fg-data 持久化、`fg-core` HTTP/WS 编排、Provider 管理路由和 Provider 报告编排已接入；规则模式、Provider 模式、非法输出降级和 tool 字段拒绝已有本地 CTest，真实外部 Provider 尚未联调 |
+| fg-egress 外部发送 | 部分实现 | Webhook、Provider LLM 和 SMTP 传输已实现并有 selftest；SMTP 仅完成本地 SMTPS TLS 夹具，真实企业服务器、STARTTLS 过程夹具和完整邮件业务链未验收，短信仍为 `NOT_IMPLEMENTED` |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
 | fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
@@ -98,15 +98,17 @@ POST /api/agent/reports/run
 GET  /api/agent/reports
 GET  /api/agent/reports/{id}
 GET  /api/agent/findings
-WS   /ws/events
-```
-
-仍未接入的 v2 路由：
-
-```text
 GET  /api/agent/provider
 PUT  /api/agent/provider
 POST /api/agent/provider/test
+WS   /ws/events
+```
+
+仍属设计目标、未接入的邮件业务路由：
+
+```text
+POST /api/agent/notifications/email/draft
+POST /api/agent/notifications/email/send
 ```
 
 `/api/agent/query`、tool schema、tool-call loop、自由文本查询和自动处置路由不得新增。
@@ -120,7 +122,7 @@ POST /api/agent/provider/test
 | 文档基线 | 明确“已实现 / 部分实现 / 目标”和纯 C++ 进程树 | ADR、状态文档、模块 README、契约不互相矛盾 |
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 写路由、单 root、逐用户权限和场所范围已通过短时黑盒流程 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由、聚合 health、system integrity 和 runtime-only backup 已通过短时黑盒流程 |
-| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；LLM Provider 管理仍未实现 |
+| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、Provider 调用、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；Provider 路由、Provider 报告和非法输出降级已有本地 CTest，真实 Provider 未联调 |
 | 生命周期 | supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，异常故障注入未验证 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
 
@@ -154,7 +156,7 @@ POST /api/agent/provider/test
 - 七个 C++ 工程独立 CMake 配置、构建和 11 项 CTest，全部通过。
 - `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket 和 Agent 夹具。
 - fg-data root 初始化、登录、权限、Agent 持久化等 selftest。
-- fg-egress Webhook allow-list 发送 selftest。
+- fg-egress Webhook、Provider LLM 和 SMTP SMTPS TLS 夹具 selftest。
 - Python 工具 ruff/mypy/pytest、`stability_test.py --help` 和 Vue 生产构建。
 - `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、事件、险情、10652678 字节 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告、integrity/backup、权限/场所边界和正常停止回收。
 - `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
@@ -165,7 +167,7 @@ POST /api/agent/provider/test
 - 异常进程崩溃、SIGKILL、磁盘满、socket 半关闭、慢客户端背压和重复故障恢复。
 - 两小时稳定性测试。
 - Ubuntu 22.04/24.04 独立回归。
-- fg-egress LLM/SMTP/短信发送和 `/api/agent/provider*` 路由。
+- 真实企业 Provider/SMTP 联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、短信发送，以及邮件草稿/自审核/一次性确认/发送审计业务链。
 - 正式安装、systemd 服务化、升级/回滚、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；当前只有动态链接的二进制部署测试包。
 
 ## 6. 完成门禁

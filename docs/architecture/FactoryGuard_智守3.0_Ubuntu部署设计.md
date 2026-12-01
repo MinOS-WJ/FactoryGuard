@@ -301,7 +301,7 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - HLS AAC 音频端到端。
 - 慢客户端背压、异常崩溃、SIGKILL、UDS 半关闭、磁盘满和重复恢复。
-- `fg-egress` 的 LLM/SMTP/短信和 Provider 管理路由。
+- 真实企业 Provider/SMTP 联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、短信发送和完整邮件业务链。
 - Ubuntu 22.04/24.04 独立回归。
 - systemd、HTTPS 终止、正式安装包和自动升级。
 

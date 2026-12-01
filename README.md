@@ -8,7 +8,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 - 运行时目标：`factoryguard-supervisor` + `fg-core` + `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
 - Python 只用于模拟器、黑盒测试和开发验证，不进入正式启动脚本、产品进程树或产品网络路径。
-- 七进程 manifest、核心路由、七模块 IPC、SQLite、媒体字节代理、权限和固定快照 Agent 已通过短时黑盒流程；两小时稳定性、真实摄像头、HLS 音频和 fg-egress LLM/SMTP/短信仍未完成。
+- 七进程 manifest、核心路由、七模块 IPC、SQLite、媒体字节代理、权限和固定快照 Agent 已通过短时黑盒流程；Provider/LLM、SMTP 传输和降级路径已有本地 CTest。两小时稳定性、真实摄像头、HLS 音频、真实企业 Provider/SMTP、短信和完整邮件业务链仍未完成。
 - Agent 是“固定状态快照 + 固定提示词 + 固定 JSON 报告 + validator + 规则降级”；不存在 tool-call、自由查询、历史会话或自动处置。
 
 目标拓扑：

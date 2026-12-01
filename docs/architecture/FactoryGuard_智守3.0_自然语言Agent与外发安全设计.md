@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 自然语言 Agent 与外发安全设计
 
 > 文档版本：V1.0
-> 修订日期：2026-12-01
-> 文档状态：开发设计基线；当前仅固定规则报告已实现，固定意图问询、邮件草稿、自审核和 SMTP 发送均为 `TARGET / NOT_IMPLEMENTED`
+> 修订日期：2026-12-02
+> 文档状态：固定快照规则报告、Provider 受控调用和 SMTP 底层传输已实现；固定意图问询、邮件草稿、自审核和确认发送业务链仍为 `TARGET / NOT_IMPLEMENTED`
 > 适用范围：`fg-core` 内的 Agent 固定意图问询、态势报告、外发草稿、自审核、用户确认和审计
 > 关联契约：`contracts/agent-snapshot-v1.md`、`contracts/http-api-v2-draft.md`、`contracts/ipc-v2-draft.md`、`contracts/permission-catalog-v1.md`
 
@@ -166,10 +166,11 @@ POST /api/agent/notifications/email/send
 
 ### 5.4 SMTP 能力状态
 
-`fg-egress.egress.smtp.send` 的传输实现、企业 SMTP 配置、TLS 策略和秘密交接必须单独完成并通过测试。在传输未启用前：
+`fg-egress.egress.smtp.send` 已实现 SMTPS 隐式 TLS、`smtp://` 强制 STARTTLS、TLS 1.2+ 校验、AUTH PLAIN、收件人策略和错误映射，并通过本地 SMTPS TLS 夹具。以下能力仍必须单独完成和验收：
 
-- 草稿生成和自审核目前仅为设计目标，未实现，不得在验收、演示或答辩中称为已验证能力；
-- 确认发送必须返回明确的 `NOT_IMPLEMENTED` 或 `UNAVAILABLE`；
+- 真实企业 SMTP、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2 和投递回执；
+- 草稿生成、确定性自审核、内容哈希、一次性确认、重放拒绝和发送审计业务链；
+- 在业务链接通前，确认发送必须返回明确的 `NOT_IMPLEMENTED` 或 `UNAVAILABLE`；
 - 不得向用户显示“邮件已发送”；
 - 不得把确认动作当作发送成功，也不得自动重试产生重复外发。
 
@@ -205,7 +206,7 @@ POST /api/agent/notifications/email/send
 4. 收件人越界、重复、非法语法和非 allow-list 域必须被拒绝。
 5. 草稿内容哈希稳定，确认令牌只保存摘要。
 6. 错误内容、错误哈希、过期、无发送权限和重放确认必须被拒绝。
-7. 无 SMTP 传输时必须返回真实未实现/不可用错误，不得伪造成功。
+7. SMTP 传输错误和业务链未接通时必须返回真实错误，不得伪造成功。
 8. HTTP 单测覆盖请求字段白名单、权限、场所范围和 CSRF。
 
 ## 9. 明确不做
@@ -214,4 +215,4 @@ POST /api/agent/notifications/email/send
 - 让 LLM 决定收件人、URL、SQL、文件路径、设备命令或处置动作。
 - 自动发送、自动重试、自动关闭险情或自动设备控制。
 - 把聊天历史、原始日志、媒体内容或数据库内容直接拼入提示词。
-- 在 SMTP 传输和秘密交接未通过门禁前宣称邮件发送已完成。
+- 在真实企业 SMTP、完整外发业务链和现场验收通过前宣称邮件发送已完成。

@@ -409,6 +409,8 @@ Agent 固定快照持久化：
 
 所有目标必须通过服务端 allow-list、scheme、端口和 DNS/IP 策略校验。`fg-egress` 不接受任意 URL 代理，不读取 SQLite 或媒体文件。
 
+当前实现状态：`egress.llm.complete` 和 `egress.webhook.send` 已实现并有本地 CTest；`egress.smtp.send` 已实现 SMTPS/强制 STARTTLS 传输和本地 SMTPS TLS 夹具，但真实企业 SMTP、STARTTLS 过程夹具及 AUTH LOGIN/OAuth2 尚未验证；`egress.sms.send` 返回 `NOT_IMPLEMENTED`。传输实现不等于邮件草稿、自审核、一次性确认和发送审计业务链已经完成。
+
 ## 8. 已删除的 v2 方法
 
 以下 v1 Agent tool-call 方法在 v2 中禁止存在：

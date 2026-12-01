@@ -125,6 +125,8 @@ HLS 响应：
 | PUT | `/api/agent/provider` | `agent.provider.manage` |
 | POST | `/api/agent/provider/test` | `agent.provider.manage` |
 
+当前状态：三个 Provider 路由均已接入 `fg-core`，并有字段白名单、权限、CSRF、密钥脱敏和连接测试夹具。固定快照报告可以调用 `egress.llm.complete`，非法或不可用输出降级为规则报告。邮件草稿、自审核和确认发送路由尚未实现，不得把 Provider 路由存在解释为完整邮件业务链可用。
+
 运行请求只允许：
 
 ```json
