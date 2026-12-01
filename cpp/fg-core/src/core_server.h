@@ -107,6 +107,9 @@ private:
     void requireCsrf(const QHttpServerRequest& request) const;
     QString authenticateEventRequest(const QHttpServerRequest& request) const;
     void broadcastEvent(const QJsonObject& event);
+    static QString eventPermission(const QString& eventType);
+    static QString eventSiteId(const QJsonObject& event);
+    static bool contextCanReceiveEvent(const QJsonObject& context, const QJsonObject& event);
     static bool hasPermission(const QJsonObject& context, const QString& permission);
     static void requirePermission(const QJsonObject& context, const QString& permission,
                                   const QString& siteId = {});

@@ -196,6 +196,7 @@ void OutboxWorker::processEvidence(const QJsonObject& task) {
     const QJsonObject payload = task.value(QStringLiteral("payload")).toObject();
     const QString evidenceId = payload.value(QStringLiteral("evidenceId")).toString();
     const QString channelId = payload.value(QStringLiteral("channelId")).toString();
+    const QString siteId = payload.value(QStringLiteral("siteId")).toString();
     const QString occurredAt = payload.value(QStringLiteral("occurredAt")).toString();
     if (evidenceId.isEmpty() || channelId.isEmpty()) {
         throw IpcClientError(QStringLiteral("BAD_REQUEST"),
@@ -254,7 +255,7 @@ void OutboxWorker::processEvidence(const QJsonObject& task) {
                              {"failureCode", failureCode},
                              {"failureDetail", failureDetail}};
     }
-    finishEvidence(evidenceId, update);
+    finishEvidence(evidenceId, update, siteId);
 }
 
 void OutboxWorker::updateEvidence(const QString& evidenceId, const QJsonObject& update) {
@@ -264,11 +265,16 @@ void OutboxWorker::updateEvidence(const QString& evidenceId, const QJsonObject& 
     dataClient_->call(QStringLiteral("evidence.update"), params);
 }
 
-void OutboxWorker::finishEvidence(const QString& evidenceId, const QJsonObject& update) {
+void OutboxWorker::finishEvidence(const QString& evidenceId, const QJsonObject& update,
+                                  const QString& siteId) {
     updateEvidence(evidenceId, update);
     const QString status = update.value(QStringLiteral("status")).toString(QStringLiteral("FAILED"));
-    eventRaised(QJsonObject{{"type", QStringLiteral("evidence.changed")},
-                            {"payload", QJsonObject{{"evidenceId", evidenceId}, {"status", status}}}});
+    const QString eventType = status == QStringLiteral("READY")
+        ? QStringLiteral("evidence.ready") : QStringLiteral("evidence.failed");
+    eventRaised(QJsonObject{{"type", eventType},
+                            {"payload", QJsonObject{{"evidenceId", evidenceId},
+                                                    {"status", status},
+                                                    {"siteId", siteId}}}});
 }
 
 void OutboxWorker::completeTask(const QString& id, const QString& status, const QString& error) {

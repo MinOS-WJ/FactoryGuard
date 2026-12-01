@@ -100,7 +100,7 @@ QJsonObject DataStore::methodIncidents(const QString& method,const QJsonObject& 
         bt(s,1,evidenceId);bt(s,2,incidentId);bt(s,3,channelId);bt(s,4,clipKey);bt(s,5,ts);bt(s,6,ts);sqlite3_step(s);sqlite3_finalize(s);
         q="INSERT OR IGNORE INTO outbox_message(id,topic,aggregate_type,aggregate_id,payload,idempotency_key,status,attempts,next_retry_at,created_at) VALUES(?,'evidence.render','EVIDENCE',?,?,?,'PENDING',0,?,?)";
         if(!prepare(db_,q,&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);berr(e,"INTERNAL","outbox insert failed");return {};}
-        const QByteArray pay=QJsonDocument(QJsonObject{{"evidenceId",evidenceId},{"incidentId",incidentId},{"channelId",channelId},{"occurredAt",occurred}}).toJson(QJsonDocument::Compact);
+        const QByteArray pay=QJsonDocument(QJsonObject{{"evidenceId",evidenceId},{"incidentId",incidentId},{"channelId",channelId},{"siteId",siteId},{"occurredAt",occurred}}).toJson(QJsonDocument::Compact);
         bt(s,1,newId());bt(s,2,evidenceId);bt(s,3,QString::fromUtf8(pay));bt(s,4,clipKey);bt(s,5,ts);bt(s,6,ts);sqlite3_step(s);sqlite3_finalize(s);
         audit(requester,"INCIDENT_CREATE","INCIDENT",incidentId,"SUCCESS",incidentNo);
         if(!exec(db_,"COMMIT;",nullptr)){berr(e,"INTERNAL","incident commit failed");return {};}
@@ -152,7 +152,7 @@ QJsonObject DataStore::methodIncidents(const QString& method,const QJsonObject& 
         sqlite3_bind_text(s,7,p.value("note").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,p.value("result").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,9,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
         audit(requester,"INCIDENT_"+action.toUpper(),"INCIDENT",incidentId,"SUCCESS",from+"->"+to);
         if(!exec(db_,"COMMIT;",nullptr)){berr(e,"INTERNAL","transition commit failed");return {};}
-        return QJsonObject{{"id",incidentId},{"status",to},{"version",version+1}};
+        return QJsonObject{{"id",incidentId},{"status",to},{"siteId",site},{"version",version+1}};
     }
     berr(e,"BAD_REQUEST","unknown incident method");return {};
 }

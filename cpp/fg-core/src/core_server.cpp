@@ -902,18 +902,89 @@ QString CoreServer::authenticateEventRequest(const QHttpServerRequest& request) 
         .value(QStringLiteral("id")).toString();
 }
 
+QString CoreServer::eventPermission(const QString& eventType) {
+    if (eventType == QStringLiteral("incident.created")
+        || eventType == QStringLiteral("incident.updated")) {
+        return QStringLiteral("incident.view");
+    }
+    if (eventType == QStringLiteral("evidence.ready")
+        || eventType == QStringLiteral("evidence.failed")
+        || eventType == QStringLiteral("evidence.changed")) {
+        return QStringLiteral("evidence.view");
+    }
+    if (eventType == QStringLiteral("agent.report.ready")) {
+        return QStringLiteral("agent.report.view");
+    }
+    if (eventType == QStringLiteral("ops.health.changed")) {
+        return QStringLiteral("ops.server.view");
+    }
+    return {};
+}
+
+QString CoreServer::eventSiteId(const QJsonObject& event) {
+    const QString topLevel = event.value(QStringLiteral("siteId")).toString();
+    if (!topLevel.isEmpty()) return topLevel;
+    const QJsonObject payload = event.value(QStringLiteral("payload")).toObject();
+    const QString payloadSite = payload.value(QStringLiteral("siteId")).toString();
+    if (!payloadSite.isEmpty()) return payloadSite;
+    return payload.value(QStringLiteral("incident")).toObject()
+        .value(QStringLiteral("siteId")).toString();
+}
+
+bool CoreServer::contextCanReceiveEvent(const QJsonObject& context,
+                                        const QJsonObject& event) {
+    if (context.value(QStringLiteral("user")).toObject()
+            .value(QStringLiteral("isRoot")).toBool()) {
+        return true;
+    }
+    const QString permission = eventPermission(event.value(QStringLiteral("type")).toString());
+    if (permission.isEmpty() || !hasPermission(context, permission)) return false;
+    const QString siteId = eventSiteId(event);
+    return siteId.isEmpty() || context.value(QStringLiteral("siteIds")).toArray().contains(siteId);
+}
+
 void CoreServer::broadcastEvent(const QJsonObject& event) {
+    if (webSocketAdmissions_.isEmpty()) return;
     const QByteArray payload = QJsonDocument(event).toJson(QJsonDocument::Compact);
+    QHash<QByteArray, QJsonObject> currentContexts;
     for (auto it = webSocketAdmissions_.begin(); it != webSocketAdmissions_.end();) {
         QWebSocket* socket = it.key();
         if (!socket || !socket->isValid()) {
-            ++it;
+            it = webSocketAdmissions_.erase(it);
             continue;
         }
         if (socket->bytesToWrite() > kMaxWebSocketBacklogBytes) {
             socket->close(QWebSocketProtocol::CloseCodeGoingAway,
                           QStringLiteral("client is too slow"));
             it = webSocketAdmissions_.erase(it);
+            continue;
+        }
+
+        if (!it->sessionToken.isEmpty()) {
+            auto current = currentContexts.constFind(it->sessionToken);
+            if (current == currentContexts.constEnd()) {
+                try {
+                    const QJsonObject context = callData(
+                        QStringLiteral("auth.validate"),
+                        QJsonObject{{"token", QString::fromLatin1(it->sessionToken)}}).result;
+                    current = currentContexts.insert(it->sessionToken, context);
+                } catch (const IpcClientError& error) {
+                    socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
+                        {"type", "session.revoked"},
+                        {"payload", QJsonObject{{"code", error.code},
+                                                 {"message", error.message}}}
+                    }).toJson(QJsonDocument::Compact)));
+                    socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                                  QStringLiteral("session authorization unavailable"));
+                    it = webSocketAdmissions_.erase(it);
+                    continue;
+                }
+            }
+            it->context = current.value();
+        }
+
+        if (!contextCanReceiveEvent(it->context, event)) {
+            ++it;
             continue;
         }
         socket->sendTextMessage(QString::fromUtf8(payload));
@@ -1145,6 +1216,7 @@ QHttpServerResponse CoreServer::ingestEvent(const QHttpServerRequest& request) {
                                    {"payload", QJsonObject{{"incidentId", incident.value(QStringLiteral("id"))},
                                                            {"status", incident.value(QStringLiteral("status"))},
                                                            {"severity", incident.value(QStringLiteral("severity"))},
+                                                           {"siteId", incident.value(QStringLiteral("siteId"))},
                                                            {"occurredAt", incident.value(QStringLiteral("occurredAt"))}}}});
         return jsonResponse(QJsonObject{{"event", event}, {"incident", incident}});
     } catch (const HttpFailure& failure) {
@@ -1194,6 +1266,7 @@ QHttpServerResponse CoreServer::incidentAction(const QHttpServerRequest& request
         broadcastEvent(QJsonObject{{"type", QStringLiteral("incident.updated")},
                                    {"payload", QJsonObject{{"incidentId", incidentId},
                                                            {"status", result.value(QStringLiteral("status"))},
+                                                           {"siteId", result.value(QStringLiteral("siteId"))},
                                                            {"version", result.value(QStringLiteral("version"))}}}});
         return jsonResponse(result);
     } catch (const HttpFailure& failure) {

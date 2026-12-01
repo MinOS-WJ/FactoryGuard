@@ -12,6 +12,8 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -26,6 +28,7 @@
 #include <QUuid>
 #include <QWebSocket>
 
+#include <atomic>
 #include <optional>
 
 using factoryguard::core::CoreServer;
@@ -317,6 +320,104 @@ private:
     QSemaphore ready_;
 };
 
+class DynamicIpcServer final : public QThread {
+public:
+    DynamicIpcServer(QString socketPath, QHash<QString, QJsonObject> authContexts,
+                     QHash<QString, QJsonObject> methodResults)
+        : socketPath_(std::move(socketPath)), authContexts_(std::move(authContexts)),
+          methodResults_(std::move(methodResults)) {}
+
+    QString failure;
+    QStringList methods;
+    QList<QJsonObject> requests;
+
+    bool waitUntilReady(int timeoutMs = 5000) { return ready_.tryAcquire(1, timeoutMs); }
+
+    void setAuthContext(const QString& token, const QJsonObject& context) {
+        QMutexLocker locker(&mutex_);
+        authContexts_.insert(token, context);
+    }
+
+    void removeAuthContext(const QString& token) {
+        QMutexLocker locker(&mutex_);
+        authContexts_.remove(token);
+    }
+
+    void stop() {
+        stopRequested_.store(true);
+    }
+
+protected:
+    void run() override {
+        QFile::remove(socketPath_);
+        QLocalServer server;
+        if (!server.listen(socketPath_)) {
+            failure = server.errorString();
+            ready_.release();
+            return;
+        }
+        ready_.release();
+
+        while (!stopRequested_.load()) {
+            if (!server.waitForNewConnection(100)) continue;
+            QLocalSocket* socket = server.nextPendingConnection();
+            if (!socket) continue;
+            TestIpcFrame requestFrame;
+            if (!readV2Frame(*socket, 1024 * 1024, requestFrame)) {
+                failure = QStringLiteral("invalid v2 request frame");
+                delete socket;
+                break;
+            }
+            const QJsonObject request = QJsonDocument::fromJson(requestFrame.payload).object();
+            const QString method = request.value(QStringLiteral("method")).toString();
+            methods.append(method);
+            requests.append(request);
+
+            QJsonObject result;
+            QJsonObject error;
+            if (method == QStringLiteral("auth.validate")) {
+                const QString token = request.value(QStringLiteral("params")).toObject()
+                                          .value(QStringLiteral("token")).toString();
+                QMutexLocker locker(&mutex_);
+                const auto context = authContexts_.constFind(token);
+                if (context == authContexts_.constEnd()) {
+                    error = QJsonObject{{"code", QStringLiteral("UNAUTHORIZED")},
+                                        {"message", QStringLiteral("session expired")},
+                                        {"retryable", false}};
+                } else {
+                    result = context.value();
+                }
+            } else {
+                const auto methodResult = methodResults_.constFind(method);
+                if (methodResult == methodResults_.constEnd()) {
+                    error = QJsonObject{{"code", QStringLiteral("NOT_FOUND")},
+                                        {"message", QStringLiteral("unknown method")},
+                                        {"retryable", false}};
+                } else {
+                    result = methodResult.value();
+                }
+            }
+
+            const QJsonObject response{
+                {"jsonrpc", QStringLiteral("2.0")},
+                {"id", request.value(QStringLiteral("id"))},
+                {"result", error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
+                {"error", error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error)}};
+            writeV2Frame(*socket, QJsonDocument(response).toJson(QJsonDocument::Compact));
+            socket->disconnectFromServer();
+            delete socket;
+        }
+    }
+
+private:
+    QString socketPath_;
+    QMutex mutex_;
+    QHash<QString, QJsonObject> authContexts_;
+    QHash<QString, QJsonObject> methodResults_;
+    QSemaphore ready_;
+    std::atomic_bool stopRequested_{false};
+};
+
 } // namespace
 
 class CoreSelftest final : public QObject {
@@ -334,6 +435,7 @@ private slots:
     void chunkedStreamingDoesNotBlockOtherClients();
     void websocketHelloAndPing();
     void websocketRequiresSession();
+    void websocketEventAuthorization();
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
     void userAdministrationRoutes();
@@ -701,6 +803,195 @@ void CoreSelftest::websocketRequiresSession() {
     socket.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(server.port())));
     QVERIFY(disconnected.wait(4000) || errorOccurred.count() > 0);
     QCOMPARE(connected.count(), 0);
+}
+
+void CoreSelftest::websocketEventAuthorization() {
+    const auto context = [](const QString& id, bool root, const QJsonArray& permissions,
+                            const QJsonArray& siteIds, int authzVersion) {
+        return QJsonObject{
+            {"user", QJsonObject{{"id", id}, {"username", id}, {"displayName", id},
+                                 {"isRoot", root}}},
+            {"permissions", permissions},
+            {"siteIds", siteIds},
+            {"authzVersion", authzVersion}};
+    };
+    const QString tokenRoot = QStringLiteral("token-root");
+    const QString tokenAllowed = QStringLiteral("token-allowed");
+    const QString tokenDenied = QStringLiteral("token-denied");
+    const QString tokenOutOfScope = QStringLiteral("token-out-of-scope");
+    const QJsonObject rootContext = context(
+        QStringLiteral("user-root"), true, {}, {}, 1);
+    const QJsonObject allowedContext = context(
+        QStringLiteral("user-allowed"), false,
+        QJsonArray{QStringLiteral("incident.view")}, QJsonArray{QStringLiteral("site-a")}, 1);
+    const QJsonObject deniedContext = context(
+        QStringLiteral("user-denied"), false, {}, QJsonArray{QStringLiteral("site-a")}, 1);
+    const QJsonObject outOfScopeContext = context(
+        QStringLiteral("user-out-of-scope"), false,
+        QJsonArray{QStringLiteral("incident.view")}, QJsonArray{QStringLiteral("site-b")}, 1);
+
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    DynamicIpcServer dataServer(
+        dataSocket,
+        QHash<QString, QJsonObject>{{tokenRoot, rootContext},
+                                    {tokenAllowed, allowedContext},
+                                    {tokenDenied, deniedContext},
+                                    {tokenOutOfScope, outOfScopeContext}},
+        QHash<QString, QJsonObject>{
+            {QStringLiteral("event.ingest"),
+             QJsonObject{{"eventId", QStringLiteral("event-ws-auth")},
+                         {"effectiveEventTime", QStringLiteral("2026-11-30T08:00:00.000Z")},
+                         {"isNew", true},
+                         {"dedupKey", QStringLiteral("device:ch-1:intrusion:ws")},
+                         {"siteId", QStringLiteral("site-a")}}},
+            {QStringLiteral("incident.create"),
+             QJsonObject{{"id", QStringLiteral("incident-ws-auth")},
+                         {"status", QStringLiteral("OPEN")},
+                         {"severity", QStringLiteral("high")},
+                         {"siteId", QStringLiteral("site-a")},
+                         {"occurredAt", QStringLiteral("2026-11-30T08:00:00.000Z")}}}});
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    const QString deviceSocket = tempDir_.filePath(QStringLiteral("factoryguard-device.sock"));
+    DynamicIpcServer deviceServer(
+        deviceSocket, {},
+        QHash<QString, QJsonObject>{
+            {QStringLiteral("event.candidate"),
+             QJsonObject{{"eventId", QStringLiteral("candidate-ws-auth")},
+                         {"channelId", QStringLiteral("ch-1")},
+                         {"eventType", QStringLiteral("intrusion")},
+                         {"severity", QStringLiteral("high")},
+                         {"sourceType", QStringLiteral("rtsp")},
+                         {"sourceId", QStringLiteral("fg-device-simulator")},
+                         {"sourceOccurredAt", QStringLiteral("2026-11-30T08:00:00.000Z")},
+                         {"effectiveEventTime", QStringLiteral("2026-11-30T08:00:00.000Z")},
+                         {"rawCode", QStringLiteral("SIM-INTRUSION")},
+                         {"dedupKey", QStringLiteral("device:ch-1:intrusion:ws")}}}});
+    deviceServer.start();
+    QVERIFY(deviceServer.waitUntilReady());
+
+    CoreServer authzServer;
+    authzServer.setStaticRoot(tempDir_.path());
+    authzServer.setIpcDirectory(tempDir_.path());
+    authzServer.setSimulatorToken(QStringLiteral("simulator-secret"));
+    QString error;
+    QVERIFY2(authzServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 authzPort = authzServer.port();
+    const QByteArray origin = QStringLiteral("http://127.0.0.1:%1").arg(authzPort).toUtf8();
+
+    QWebSocket rootSocket;
+    QSignalSpy rootConnected(&rootSocket, &QWebSocket::connected);
+    QSignalSpy rootMessages(&rootSocket, &QWebSocket::textMessageReceived);
+    QNetworkRequest rootRequest(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(authzPort)));
+    rootRequest.setRawHeader("Origin", origin);
+    rootRequest.setRawHeader("Cookie", "fg_session=" + tokenRoot.toUtf8());
+    rootSocket.open(rootRequest);
+    QVERIFY(rootConnected.wait(4000));
+
+    QWebSocket allowedSocket;
+    QSignalSpy allowedConnected(&allowedSocket, &QWebSocket::connected);
+    QSignalSpy allowedMessages(&allowedSocket, &QWebSocket::textMessageReceived);
+    QNetworkRequest allowedRequest(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(authzPort)));
+    allowedRequest.setRawHeader("Origin", origin);
+    allowedRequest.setRawHeader("Cookie", "fg_session=" + tokenAllowed.toUtf8());
+    allowedSocket.open(allowedRequest);
+    QVERIFY(allowedConnected.wait(4000));
+
+    QWebSocket deniedSocket;
+    QSignalSpy deniedConnected(&deniedSocket, &QWebSocket::connected);
+    QSignalSpy deniedMessages(&deniedSocket, &QWebSocket::textMessageReceived);
+    QNetworkRequest deniedRequest(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(authzPort)));
+    deniedRequest.setRawHeader("Origin", origin);
+    deniedRequest.setRawHeader("Cookie", "fg_session=" + tokenDenied.toUtf8());
+    deniedSocket.open(deniedRequest);
+    QVERIFY(deniedConnected.wait(4000));
+
+    QWebSocket outOfScopeSocket;
+    QSignalSpy outOfScopeConnected(&outOfScopeSocket, &QWebSocket::connected);
+    QSignalSpy outOfScopeMessages(&outOfScopeSocket, &QWebSocket::textMessageReceived);
+    QSignalSpy outOfScopeDisconnected(&outOfScopeSocket, &QWebSocket::disconnected);
+    QNetworkRequest outOfScopeRequest(
+        QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(authzPort)));
+    outOfScopeRequest.setRawHeader("Origin", origin);
+    outOfScopeRequest.setRawHeader("Cookie", "fg_session=" + tokenOutOfScope.toUtf8());
+    outOfScopeSocket.open(outOfScopeRequest);
+    QVERIFY(outOfScopeConnected.wait(4000));
+
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 1, 4000);
+    QTRY_COMPARE_WITH_TIMEOUT(allowedMessages.count(), 1, 4000);
+    QTRY_COMPARE_WITH_TIMEOUT(deniedMessages.count(), 1, 4000);
+    QTRY_COMPARE_WITH_TIMEOUT(outOfScopeMessages.count(), 1, 4000);
+
+    const QByteArray eventBody =
+        QByteArray(R"({"channelId":"ch-1","eventType":"intrusion","severity":"high",)"
+                   R"("dedupKey":"device:ch-1:intrusion:ws","sourceType":"simulator"})");
+    const QList<QPair<QByteArray, QByteArray>> eventHeaders{
+        {"Content-Type", "application/json"}, {"X-Simulator-Token", "simulator-secret"}};
+    const auto ingest = [&] {
+        return request("POST", QStringLiteral("/api/events/ingest"), eventHeaders,
+                       eventBody, authzPort).status;
+    };
+
+    QCOMPARE(ingest(), 200);
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(allowedMessages.count(), 2, 5000);
+    QTest::qWait(200);
+    QCOMPARE(deniedMessages.count(), 1);
+    QCOMPARE(outOfScopeMessages.count(), 1);
+    const QJsonObject incidentEvent = QJsonDocument::fromJson(
+        allowedMessages.at(1).constFirst().toString().toUtf8()).object();
+    QCOMPARE(incidentEvent.value(QStringLiteral("type")).toString(),
+             QStringLiteral("incident.created"));
+    QCOMPARE(incidentEvent.value(QStringLiteral("payload")).toObject()
+                 .value(QStringLiteral("siteId")).toString(), QStringLiteral("site-a"));
+
+    dataServer.setAuthContext(
+        tokenAllowed,
+        context(QStringLiteral("user-allowed"), false,
+                QJsonArray{QStringLiteral("incident.view")},
+                QJsonArray{QStringLiteral("site-b")}, 2));
+    QCOMPARE(ingest(), 200);
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 3, 5000);
+    QTest::qWait(200);
+    QCOMPARE(allowedMessages.count(), 2);
+
+    dataServer.setAuthContext(
+        tokenDenied,
+        context(QStringLiteral("user-denied"), false,
+                QJsonArray{QStringLiteral("incident.view")},
+                QJsonArray{QStringLiteral("site-a")}, 2));
+    QCOMPARE(ingest(), 200);
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 4, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(deniedMessages.count(), 2, 5000);
+
+    dataServer.setAuthContext(
+        tokenDenied,
+        context(QStringLiteral("user-denied"), false, {},
+                QJsonArray{QStringLiteral("site-a")}, 3));
+    QCOMPARE(ingest(), 200);
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 5, 5000);
+    QTest::qWait(200);
+    QCOMPARE(deniedMessages.count(), 2);
+
+    dataServer.removeAuthContext(tokenOutOfScope);
+    QCOMPARE(ingest(), 200);
+    QTRY_VERIFY_WITH_TIMEOUT(outOfScopeDisconnected.count() > 0, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 6, 5000);
+    const QJsonObject revoked = QJsonDocument::fromJson(
+        outOfScopeMessages.at(1).constFirst().toString().toUtf8()).object();
+    QCOMPARE(revoked.value(QStringLiteral("type")).toString(),
+             QStringLiteral("session.revoked"));
+
+    rootSocket.close();
+    allowedSocket.close();
+    deniedSocket.close();
+    dataServer.stop();
+    deviceServer.stop();
+    QVERIFY2(dataServer.wait(6000), "dynamic data IPC server did not stop");
+    QVERIFY2(deviceServer.wait(6000), "dynamic device IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QVERIFY2(deviceServer.failure.isEmpty(), qPrintable(deviceServer.failure));
 }
 
 void CoreSelftest::ipcClientRoundTrip() {
@@ -2420,6 +2711,7 @@ void CoreSelftest::outboxEvidenceRenderFlow() {
                      {"topic", QStringLiteral("evidence.render")},
                      {"payload", QJsonObject{{"evidenceId", QStringLiteral("evidence-1")},
                                              {"channelId", QStringLiteral("channel-1")},
+                                             {"siteId", QStringLiteral("site-a")},
                                              {"occurredAt", QStringLiteral("2026-11-30T12:00:00Z")}}}},
          {}, {}},
         {QStringLiteral("topology.channel.get"),
@@ -2493,7 +2785,9 @@ void CoreSelftest::outboxEvidenceRenderFlow() {
 
     QCOMPARE(eventSpy.count(), 1);
     const QJsonObject event = eventSpy.takeFirst().at(0).toJsonObject();
-    QCOMPARE(event.value(QStringLiteral("type")).toString(), QStringLiteral("evidence.changed"));
+    QCOMPARE(event.value(QStringLiteral("type")).toString(), QStringLiteral("evidence.ready"));
+    QCOMPARE(event.value(QStringLiteral("payload")).toObject()
+                 .value(QStringLiteral("siteId")).toString(), QStringLiteral("site-a"));
     QCOMPARE(event.value(QStringLiteral("payload")).toObject()
                  .value(QStringLiteral("status")).toString(), QStringLiteral("READY"));
 

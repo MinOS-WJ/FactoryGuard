@@ -44,7 +44,8 @@ private:
     void processEvidence(const QJsonObject& task);
     void updateEvidence(const QString& evidenceId, const QJsonObject& update);
     void completeTask(const QString& id, const QString& status, const QString& error = {});
-    void finishEvidence(const QString& evidenceId, const QJsonObject& update);
+    void finishEvidence(const QString& evidenceId, const QJsonObject& update,
+                        const QString& siteId);
     static QString errorCode(const IpcClientError& error);
 
     QString ipcDirectory_;
