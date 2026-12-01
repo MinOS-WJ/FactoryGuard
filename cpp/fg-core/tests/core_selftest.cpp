@@ -1389,6 +1389,12 @@ void CoreSelftest::systemIntegrityAndBackupRoutes() {
                      {"backupId", QStringLiteral("20261201120000000")}}, {}, {}},
         validateOperator,
         validateRoot,
+        validateRoot,
+        {QStringLiteral("system.backup"), {}, QJsonObject{{"code", QStringLiteral("UNAVAILABLE")},
+                                                          {"message", QStringLiteral("database backup failed")},
+                                                          {"retryable", true},
+                                                          {"details", QJsonObject{{"factoryguard", false},
+                                                                                  {"agentScheduler", false}}}}, {}},
     });
     dataServer.start();
     QVERIFY(dataServer.waitUntilReady());
@@ -1430,12 +1436,23 @@ void CoreSelftest::systemIntegrityAndBackupRoutes() {
         {}, systemPort);
     QCOMPARE(noCsrf.status, 403);
 
+    const HttpResult backupFailure = request(
+        "POST", QStringLiteral("/api/system/backup"), writeHeaders,
+        QByteArray(R"({"requesterUserId":"user-op"})"), systemPort);
+    QCOMPARE(backupFailure.status, 503);
+    const QJsonObject backupFailureError = QJsonDocument::fromJson(backupFailure.body)
+                                               .object().value(QStringLiteral("error")).toObject();
+    QCOMPARE(backupFailureError.value(QStringLiteral("code")).toString(),
+             QStringLiteral("UNAVAILABLE"));
+    QCOMPARE(backupFailureError.value(QStringLiteral("retryable")).toBool(), true);
+
     QVERIFY2(dataServer.wait(8000), "scripted IPC server did not stop");
     QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
     QCOMPARE(dataServer.methods,
              QStringList({QStringLiteral("auth.validate"), QStringLiteral("system.integrity"),
                           QStringLiteral("auth.validate"), QStringLiteral("system.backup"),
-                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate")}));
+                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.validate"), QStringLiteral("system.backup")}));
     const QJsonObject backupParams = dataServer.requests.at(3)
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(backupParams.value(QStringLiteral("requesterUserId")).toString(),

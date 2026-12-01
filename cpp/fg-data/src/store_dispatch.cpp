@@ -5,6 +5,8 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QFile>
+#include <QStringList>
+#include <utility>
 
 namespace {
 bool supervisorMethodAllowed(const QString& method) {
@@ -33,11 +35,58 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
             return QJsonObject{{"factoryguard",check(db_)},{"agentScheduler",check(agentDb_)}};
         }
         if(method=="system.backup"){
-            if(!isRoot(params.value("requesterUserId").toString())){e.code="FORBIDDEN";e.message="root only";return {};}
-            QDir().mkpath(dataDir_+"/backups");const QString stamp=QDateTime::currentDateTimeUtc().toString("yyyyMMddHHmmsszzz");
-            auto backup=[&](sqlite3* source,const QString& suffix)->bool{sqlite3* destination=nullptr;const QString path=dataDir_+"/backups/"+suffix+"-"+stamp+".db";if(sqlite3_open(path.toUtf8().constData(),&destination)!=SQLITE_OK)return false;sqlite3_backup* b=sqlite3_backup_init(destination,"main",source,"main");if(!b){sqlite3_close(destination);return false;}const int rc=sqlite3_backup_step(b,-1);sqlite3_backup_finish(b);sqlite3_close(destination);return rc==SQLITE_DONE;};
-            const bool one=backup(db_,"factoryguard"),two=backup(agentDb_,"agent_scheduler");
-            audit(params.value("requesterUserId").toString(),"SYSTEM_BACKUP","SYSTEM","database",one&&two?"SUCCESS":"FAILED");
+            const QString requesterId=params.value("requesterUserId").toString();
+            if(!isRoot(requesterId)){e.code="FORBIDDEN";e.message="root only";return {};}
+            const QString backupDir=QDir(dataDir_).filePath("backups");
+            if(!QDir().mkpath(backupDir)){
+                audit(requesterId,"SYSTEM_BACKUP","SYSTEM","database","FAILED","backup storage unavailable");
+                e.code="UNAVAILABLE";e.message="backup storage is unavailable";e.retryable=true;return {};
+            }
+            const QString stamp=QDateTime::currentDateTimeUtc().toString("yyyyMMddHHmmsszzz");
+            QStringList createdPaths;
+            auto backup=[&](sqlite3* source,const QString& suffix,QString& failure)->bool{
+                sqlite3* destination=nullptr;
+                const QString path=QDir(backupDir).filePath(suffix+"-"+stamp+".db");
+                int rc=source?SQLITE_OK:SQLITE_MISUSE;
+                QString detail=source?QString():QStringLiteral("source database unavailable");
+                if(source){
+                    rc=sqlite3_open_v2(path.toUtf8().constData(),&destination,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,nullptr);
+                    if(rc!=SQLITE_OK) detail=QString::fromUtf8(sqlite3_errstr(rc));
+                }
+                if(rc==SQLITE_OK){
+                    sqlite3_busy_timeout(destination,5000);
+                    sqlite3_backup* handle=sqlite3_backup_init(destination,"main",source,"main");
+                    if(!handle){
+                        rc=sqlite3_errcode(destination);
+                        detail=QString::fromUtf8(sqlite3_errmsg(destination));
+                    }else{
+                        const int step=sqlite3_backup_step(handle,-1);
+                        const int finish=sqlite3_backup_finish(handle);
+                        rc=step==SQLITE_DONE?finish:step;
+                        if(rc!=SQLITE_OK) detail=QString::fromUtf8(sqlite3_errstr(rc));
+                    }
+                }
+                if(destination) sqlite3_close(destination);
+                if(rc!=SQLITE_OK){
+                    QFile::remove(path);
+                    failure=detail;
+                    return false;
+                }
+                createdPaths.append(path);
+                return true;
+            };
+            QString oneFailure,twoFailure;
+            const bool one=backup(db_,"factoryguard",oneFailure);
+            const bool two=backup(agentDb_,"agent_scheduler",twoFailure);
+            if(!one||!two){
+                for(const QString& path:std::as_const(createdPaths)) QFile::remove(path);
+                audit(requesterId,"SYSTEM_BACKUP","SYSTEM","database","FAILED",
+                      oneFailure.isEmpty()?twoFailure:oneFailure);
+                e.code="UNAVAILABLE";e.message="database backup failed";e.retryable=true;
+                e.details=QJsonObject{{"factoryguard",one},{"agentScheduler",two}};
+                return {};
+            }
+            audit(requesterId,"SYSTEM_BACKUP","SYSTEM","database","SUCCESS");
             return QJsonObject{{"factoryguard",one},{"agentScheduler",two},{"backupId",stamp}};
         }        if(method=="auth.bootstrap_status") return methodAuthBootstrapStatus(e);
         if(method=="auth.bootstrap_root") return methodAuthBootstrapRoot(params,e);
@@ -511,6 +560,33 @@ bool DataStore::selftest(QString* error){
     methodAgent("agent.run.finish",QJsonObject{{"runId",run.value("runId")},{"status","DONE"},{"requesterUserId","user-root"}},finishError);
     if(finishError.isError()){if(error)*error="agent run finish failed: "+finishError.message;return false;}
     PeerIdentity coreIdentity;coreIdentity.module="fg-core";coreIdentity.trusted=true;
+    ProjectError backupError;
+    const QJsonObject backup=dispatch("system.backup",QJsonObject{{"requesterUserId","user-root"}},{},coreIdentity,backupError);
+    const QString backupId=backup.value("backupId").toString();
+    const QString backupDir=QDir(dataDir_).filePath("backups");
+    if(backupError.isError()||!backup.value("factoryguard").toBool()||!backup.value("agentScheduler").toBool()||backupId.isEmpty()||
+       !QFile::exists(QDir(backupDir).filePath("factoryguard-"+backupId+".db"))||
+       !QFile::exists(QDir(backupDir).filePath("agent_scheduler-"+backupId+".db"))){
+        if(error)*error="system backup round-trip failed: "+backupError.message;return false;
+    }
+    if(!QDir(backupDir).removeRecursively()){if(error)*error="backup selftest cleanup failed";return false;}
+    QFile backupBlocker(backupDir);
+    if(!backupBlocker.open(QIODevice::WriteOnly)){if(error)*error="backup failure fixture setup failed";return false;}
+    ProjectError failedBackupError;
+    const QJsonObject failedBackup=dispatch("system.backup",QJsonObject{{"requesterUserId","user-root"}},{},coreIdentity,failedBackupError);
+    backupBlocker.close();
+    QFile::remove(backupDir);
+    if(!failedBackup.isEmpty()||failedBackupError.code!="UNAVAILABLE"||!failedBackupError.retryable){
+        if(error)*error="backup storage failure was returned as success";return false;
+    }
+    ProjectError failedBackupAuditError;
+    const QJsonObject backupAudit=methodAudit("audit.query",QJsonObject{{"requesterUserId","user-root"},{"limit",1000}},failedBackupAuditError);
+    bool failedBackupAudited=false;
+    for(const auto& value:backupAudit.value("audit").toArray()){
+        const QJsonObject entry=value.toObject();
+        if(entry.value("action").toString()=="SYSTEM_BACKUP"&&entry.value("result").toString()=="FAILED") failedBackupAudited=true;
+    }
+    if(failedBackupAuditError.isError()||!failedBackupAudited){if(error)*error="failed backup was not audited";return false;}
     PeerIdentity supervisorIdentity;supervisorIdentity.module="factoryguard-supervisor";supervisorIdentity.trusted=true;
     PeerIdentity untrustedIdentity;untrustedIdentity.module="fg-core";untrustedIdentity.trusted=false;
     ProjectError untrustedDispatchError;
