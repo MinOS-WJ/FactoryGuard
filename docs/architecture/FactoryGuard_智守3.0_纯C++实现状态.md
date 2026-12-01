@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 纯 C++ 实现状态
 
 > 文档状态：迁移实施基线（Draft）
-> 快照日期：2026-11-30
-> 代码基线：`feat/cpp-core-runtime`
+> 快照日期：2026-12-01
+> 代码基线：`develop`（本文件提交时的本地基线与最新 `origin/develop` 对齐，历史分叉不再作为依据）
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -36,14 +36,14 @@ factoryguard-supervisor
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
-| C++ 固定快照 Agent | 未接入 | 无效的 `agentClient_` 过渡指针已删除；固定快照、规则报告、validator 和 HTTP 路由仍需迁入 fg-core |
+| C++ 固定快照 Agent | 部分实现 | 快照、规则报告、固定 JSON validator 与 fg-data 持久化方法已存在；`fg-core` 的 Agent HTTP 编排、来源采集和失败收口仍需接入 |
 | fg-egress 外部发送 | 部分实现 | Webhook allow-list 发送已实现并有 selftest；LLM/SMTP/短信仍需最终门禁 |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
 | fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
-| Python 退出产品运行时 | 未完成 | Python v1 Gateway/launcher 仍可作为历史回归路径；纯 C++ supervisor 启动/停止脚本和正式七模块 manifest 尚未完成 |
+| Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。正式七模块 manifest、启动/停止脚本和短时回收仍需补齐 |
 
 状态含义：
 
@@ -119,7 +119,7 @@ POST /api/agent/provider/test
 | 文档基线 | 明确“已实现 / 部分实现 / 目标”和纯 C++ 进程树 | ADR、状态文档、模块 README、契约不互相矛盾 |
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 已完成；仍需黑盒覆盖未知键、未知用户、未知场所和越权请求 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由和聚合 health 已接入；system integrity/backup 仍未实现 |
-| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 无 LLM 时可生成规则报告；不存在 tool-call/自主查询路径 |
+| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 快照/report/validator/持久化已具备；`fg-core` HTTP 编排和宿主来源采集仍为 PARTIAL |
 | 生命周期 | supervisor 正式七模块 manifest、依赖就绪、启动/停止顺序、v2 shutdown | 停止后 PID、PGID、socket、临时文件全部回收 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
 
@@ -154,7 +154,7 @@ POST /api/agent/provider/test
 - `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流和 WebSocket 夹具。
 - fg-data root 初始化、登录、Agent 持久化等 selftest。
 - fg-egress Webhook allow-list 发送 selftest。
-- `stability_test.py --help`、Linux `/proc` 进程指标测试、Python ruff/mypy/pytest 和 Vue 生产构建。
+- `stability_test.py --help`、Linux `/proc` 进程指标测试、Python 工具 ruff/mypy/pytest 和 Vue 生产构建。
 
 仍未验证或未完成：
 

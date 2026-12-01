@@ -47,9 +47,8 @@
 | `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | v2 IPC 已实现并有 CTest；系统完整性和备份 API 已具备 |
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
 | `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list 已实现；LLM/SMTP/短信为 PARTIAL |
-| `python/` | 仅模拟器、黑盒测试和开发验证工具 | 不属于产品运行时 |
 | `web/` | Vue 3 控制台，只访问 `fg-core` | 已存在 |
-| `simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留 |
+| `simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留；不属于产品运行时 |
 | `contracts/` | 当前 v2 契约 + 明确标注的历史兼容契约 | 已分版本 |
 | `docs/` | 架构、契约、审核、测试和迁移计划 | 保留 |
 

@@ -12,7 +12,7 @@
 - `contracts/ipc-v2-draft.md`
 - `contracts/http-api-v2-draft.md`
 - `contracts/agent-snapshot-v1.md`
-- 历史兼容参考：`contracts/ipc-v1.md`、`contracts/http-api-v1.md`；`python/README.md` 仅说明测试工具边界
+- 历史兼容参考：`contracts/ipc-v1.md`、`contracts/http-api-v1.md`；Python 仅保留在 `simulators/`，不属于产品运行时
 
 ## 重点审核
 
@@ -43,20 +43,20 @@ done
 ```
 
 ```bash
-cd /home/fgdev/workspace/FactoryGuard/python
-../.venv/bin/python -m ruff check .
-../.venv/bin/python -m mypy app launcher.py
-../.venv/bin/python -m pytest -q
+cd /home/fgdev/workspace/FactoryGuard
+.venv/bin/python -m ruff check simulators
+.venv/bin/python -m mypy simulators
+.venv/bin/python -m pytest -q simulators/tests
 ```
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-rg -n "fg-integration|role_template|agent\.tool_|agent\.context\." cpp python contracts docs
+rg -n "fg-integration|role_template|agent\.tool_|agent\.context\." cpp simulators contracts docs
 rg -n "FG_RUN_DIR|FG_IPC_DIR|XDG_RUNTIME_DIR|SO_PEERCRED" cpp contracts docs
-rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-supervisor cpp/fg-egress python
+rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-supervisor cpp/fg-egress simulators
 ```
 
-注意：`python/` 中的旧 Gateway/launcher 只作为历史追溯材料，不得启动或据此宣称 v2 已通过；当前产品链路只以七个 C++ 进程和黑盒结果为准。两小时稳定性测试本阶段未执行。
+注意：Python 只允许用于模拟器、黑盒测试和开发验证，不得启动或据此宣称 v2 已通过；当前产品链路只以七个 C++ 进程和黑盒结果为准。两小时稳定性测试本阶段未执行。
 
 ## 审核结论
 
