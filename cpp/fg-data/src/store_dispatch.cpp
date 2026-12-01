@@ -36,7 +36,9 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
             if(!isRoot(params.value("requesterUserId").toString())){e.code="FORBIDDEN";e.message="root only";return {};}
             QDir().mkpath(dataDir_+"/backups");const QString stamp=QDateTime::currentDateTimeUtc().toString("yyyyMMddHHmmsszzz");
             auto backup=[&](sqlite3* source,const QString& suffix)->bool{sqlite3* destination=nullptr;const QString path=dataDir_+"/backups/"+suffix+"-"+stamp+".db";if(sqlite3_open(path.toUtf8().constData(),&destination)!=SQLITE_OK)return false;sqlite3_backup* b=sqlite3_backup_init(destination,"main",source,"main");if(!b){sqlite3_close(destination);return false;}const int rc=sqlite3_backup_step(b,-1);sqlite3_backup_finish(b);sqlite3_close(destination);return rc==SQLITE_DONE;};
-            const bool one=backup(db_,"factoryguard"),two=backup(agentDb_,"agent_scheduler");audit(params.value("requesterUserId").toString(),"SYSTEM_BACKUP","SYSTEM","database","SUCCESS");return QJsonObject{{"factoryguard",one},{"agentScheduler",two},{"backupId",stamp}};
+            const bool one=backup(db_,"factoryguard"),two=backup(agentDb_,"agent_scheduler");
+            audit(params.value("requesterUserId").toString(),"SYSTEM_BACKUP","SYSTEM","database",one&&two?"SUCCESS":"FAILED");
+            return QJsonObject{{"factoryguard",one},{"agentScheduler",two},{"backupId",stamp}};
         }        if(method=="auth.bootstrap_status") return methodAuthBootstrapStatus(e);
         if(method=="auth.bootstrap_root") return methodAuthBootstrapRoot(params,e);
         if(method=="auth.login") return methodAuthLogin(params,e);
