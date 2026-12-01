@@ -293,7 +293,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - 可选 LLM 意图候选与固定 enum 约束；
 - 真实外部 Provider 联调和自然语言问询的 citation/coverage 校验；
 - 邮件草稿、自审核、内容哈希和确认发送；
-- 真实企业 SMTP、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2 和短信发送；
+- 真实企业 SMTP/短信网关联调、SMTP STARTTLS 过程夹具和 AUTH LOGIN/OAuth2；
 - LLM 回放评测集、模型/prompt 版本回归和人工抽检流程。
 
 ### 8.3 实施顺序

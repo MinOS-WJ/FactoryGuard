@@ -161,7 +161,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 - HLS AAC 音视频端到端。
 - 慢客户端背压和取消。
 - 异常崩溃、SIGKILL、UDS 半关闭、磁盘满和重复恢复。
-- 真实企业 Provider/SMTP 联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、短信发送和完整邮件业务链。
+- 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2 和完整邮件业务链。
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - 两小时稳定性测试。
 - Ubuntu 22.04/24.04 独立回归。

@@ -273,6 +273,7 @@ private slots:
     void webhookTransport();
     void llmTransport();
     void smtpTransport();
+    void smsTransport();
     void malformedFrameIsRejected();
 };
 
@@ -579,6 +580,160 @@ void EgressSelftest::llmTransport() {
     response = call(socket, "egress.llm.complete", params);
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("TIMEOUT"));
+
+    response = call(socket, "shutdown");
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+}
+
+void EgressSelftest::smsTransport() {
+    QTcpServer http;
+    QVERIFY2(http.listen(QHostAddress::LocalHost, 0), qPrintable(http.errorString()));
+    const quint16 port = http.serverPort();
+    QByteArray captured;
+    int nextStatus = 202;
+    QByteArray nextLocation;
+    QObject::connect(&http, &QTcpServer::newConnection, &http, [&] {
+        while (QTcpSocket* peer = http.nextPendingConnection()) {
+            auto* request = new QByteArray;
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer, request] {
+                request->append(peer->readAll());
+                const qsizetype headerEnd = request->indexOf("\r\n\r\n");
+                if (headerEnd < 0) return;
+                qsizetype bodyLength = 0;
+                for (const QByteArray& line : request->left(headerEnd).split('\n')) {
+                    const QByteArray trimmed = line.trimmed();
+                    if (trimmed.toLower().startsWith("content-length:")) {
+                        bodyLength = trimmed.mid(trimmed.indexOf(':') + 1).trimmed().toLongLong();
+                    }
+                }
+                if (request->size() < headerEnd + 4 + bodyLength) return;
+                captured = *request;
+                if (nextStatus == 0) return;
+                QByteArray response = "HTTP/1.1 " + QByteArray::number(nextStatus) + " Test\r\n";
+                if (!nextLocation.isEmpty()) response += "Location: " + nextLocation + "\r\n";
+                response += "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                peer->write(response);
+                peer->disconnectFromHost();
+            });
+            QObject::connect(peer, &QTcpSocket::disconnected, peer, [peer, request] {
+                delete request;
+                peer->deleteLater();
+            });
+        }
+    });
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    EgressService service;
+    QString error;
+    QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port)}, &error),
+             qPrintable(error));
+    QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
+    QLocalSocket socket;
+    socket.connectToServer(service.socketPath());
+    QVERIFY2(socket.waitForConnected(2000), qPrintable(socket.errorString()));
+
+    const QJsonObject request{
+        {"endpoint", QStringLiteral("http://127.0.0.1:%1/sms").arg(port)},
+        {"token", QStringLiteral("sms-test-token")},
+        {"recipients", QJsonArray{QStringLiteral("+8613800138000")}},
+        {"templateId", QStringLiteral("incident.alert")},
+        {"variables", QJsonObject{{"incidentId", "incident-1"},
+                                  {"severity", 3},
+                                  {"requiresAck", true}}},
+        {"idempotencyKey", QStringLiteral("notification:incident-1:sms")}
+    };
+    QJsonObject response = call(socket, "egress.sms.send", request);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    const QJsonObject result = response.value("result").toObject();
+    QCOMPARE(result.value("sent").toBool(), true);
+    QCOMPARE(result.value("recipientCount").toInt(), 1);
+    QCOMPARE(result.value("statusCode").toInt(), 202);
+    QCOMPARE(result.value("transport").toString(), QStringLiteral("http-json"));
+
+    const qsizetype capturedHeaderEnd = captured.indexOf("\r\n\r\n");
+    QVERIFY(capturedHeaderEnd > 0);
+    const QByteArray headers = captured.left(capturedHeaderEnd).toLower();
+    const QByteArray capturedBody = captured.mid(capturedHeaderEnd + 4);
+    QVERIFY(captured.startsWith("POST /sms HTTP/1.1\r\n"));
+    QVERIFY(headers.contains("authorization: bearer sms-test-token\r\n"));
+    QVERIFY(headers.contains("idempotency-key: notification:incident-1:sms\r\n"));
+    QVERIFY(!capturedBody.contains("sms-test-token"));
+    const QJsonObject gatewayPayload = QJsonDocument::fromJson(capturedBody).object();
+    QCOMPARE(gatewayPayload.value("recipients").toArray().first().toString(),
+             QStringLiteral("+8613800138000"));
+    QCOMPARE(gatewayPayload.value("templateId").toString(), QStringLiteral("incident.alert"));
+    QCOMPARE(gatewayPayload.value("variables").toObject().value("incidentId").toString(),
+             QStringLiteral("incident-1"));
+
+    response = call(socket, "egress.sms.send",
+                    {{"endpoint", "http://127.0.0.1:1/sms"},
+                     {"token", "sms-test-token"},
+                     {"recipients", QJsonArray{QStringLiteral("+8613800138000")}},
+                     {"templateId", "incident.alert"},
+                     {"idempotencyKey", "sms:forbidden"}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("FORBIDDEN"));
+
+    QJsonObject invalid = request;
+    invalid.insert(QStringLiteral("recipients"), QJsonArray{QStringLiteral("13800138000")});
+    response = call(socket, "egress.sms.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("recipients"),
+                   QJsonArray{QStringLiteral("+8613800138000"), QStringLiteral("+8613800138000")});
+    response = call(socket, "egress.sms.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("templateId"), QStringLiteral("incident\r\nalert"));
+    response = call(socket, "egress.sms.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("variables"),
+                   QJsonObject{{"incident", QJsonObject{{"id", "incident-1"}}}});
+    response = call(socket, "egress.sms.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("token"), QStringLiteral("token\r\nInjected: true"));
+    response = call(socket, "egress.sms.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("idempotencyKey"), QString());
+    response = call(socket, "egress.sms.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("unknown"), true);
+    response = call(socket, "egress.sms.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    nextStatus = 429;
+    response = call(socket, "egress.sms.send", request);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("RATE_LIMITED"));
+    QCOMPARE(response.value("error").toObject().value("retryable").toBool(), true);
+
+    nextStatus = 503;
+    response = call(socket, "egress.sms.send", request);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REJECTED"));
+    QCOMPARE(response.value("error").toObject().value("retryable").toBool(), true);
+
+    nextStatus = 302;
+    nextLocation = "/must-not-follow";
+    response = call(socket, "egress.sms.send", request);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REDIRECT_REJECTED"));
+
+    nextStatus = 0;
+    nextLocation.clear();
+    QJsonObject timedRequest = request;
+    timedRequest.insert(QStringLiteral("timeoutSeconds"), 1);
+    response = call(socket, "egress.sms.send", timedRequest);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("TIMEOUT"));
 
     response = call(socket, "shutdown");
     QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));

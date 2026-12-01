@@ -409,7 +409,23 @@ Agent 固定快照持久化：
 
 所有目标必须通过服务端 allow-list、scheme、端口和 DNS/IP 策略校验。`fg-egress` 不接受任意 URL 代理，不读取 SQLite 或媒体文件。
 
-当前实现状态：`egress.llm.complete` 和 `egress.webhook.send` 已实现并有本地 CTest；`egress.smtp.send` 已实现 SMTPS/强制 STARTTLS 传输和本地 SMTPS TLS 夹具，但真实企业 SMTP、STARTTLS 过程夹具及 AUTH LOGIN/OAuth2 尚未验证；`egress.sms.send` 返回 `NOT_IMPLEMENTED`。传输实现不等于邮件草稿、自审核、一次性确认和发送审计业务链已经完成。
+当前实现状态：`egress.llm.complete` 和 `egress.webhook.send` 已实现并有本地 CTest；`egress.smtp.send` 已实现 SMTPS/强制 STARTTLS 传输和本地 SMTPS TLS 夹具，但真实企业 SMTP、STARTTLS 过程夹具及 AUTH LOGIN/OAuth2 尚未验证；`egress.sms.send` 已实现固定 HTTP JSON 适配器和本地网关夹具，真实企业短信网关尚未联调。传输实现不等于邮件草稿、自审核、一次性确认和发送审计业务链已经完成。
+
+`egress.sms.send` 只接受以下固定字段：
+
+```json
+{
+  "endpoint": "https://sms-gateway.example.com/v1/messages",
+  "token": "runtime-only-secret",
+  "recipients": ["+8613800138000"],
+  "templateId": "incident.alert",
+  "variables": {"incidentId": "incident-1", "severity": 3},
+  "idempotencyKey": "notification:incident-1:sms",
+  "timeoutSeconds": 15
+}
+```
+
+`endpoint` 必须通过 origin allow-list，不接受查询串、片段、userinfo 或重定向；`token` 只进入 `Authorization: Bearer`，不得写入日志、响应或请求体；`recipients` 为 1–5 个去重 E.164 号码；`templateId`、`idempotencyKey` 和变量名使用字符白名单；`variables` 只允许最多 16 个扁平字符串、有限数字或布尔值。服务端固定发送 `{recipients, templateId, variables}`，不提供任意请求头、任意 JSON 或供应商 SDK 代理。
 
 ## 8. 已删除的 v2 方法
 

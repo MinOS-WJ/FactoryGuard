@@ -56,6 +56,14 @@ constexpr qsizetype kMaxSmtpPasswordBytes = 8192;
 constexpr int kMaxSmtpRecipients = 5;
 constexpr int kDefaultSmtpTimeoutSeconds = 15;
 constexpr int kMaxSmtpTimeoutSeconds = 120;
+constexpr qsizetype kMaxSmsRequestBytes = 16 * 1024;
+constexpr qsizetype kMaxSmsResponseBytes = 4096;
+constexpr qsizetype kMaxSmsTokenBytes = 8192;
+constexpr qsizetype kMaxSmsVariableValueBytes = 512;
+constexpr int kMaxSmsRecipients = 5;
+constexpr int kMaxSmsVariables = 16;
+constexpr int kDefaultSmsTimeoutSeconds = 15;
+constexpr int kMaxSmsTimeoutSeconds = 60;
 
 QJsonObject ipcError(const QString& code, const QString& message, bool retryable = false) {
     return QJsonObject{{"code", code}, {"message", message}, {"retryable", retryable}, {"details", QJsonObject{}}};
@@ -172,6 +180,48 @@ bool validSmtpCredential(const QString& value, qsizetype maxBytes, bool allowEmp
         const ushort code = character.unicode();
         return code == 0 || code == '\r' || code == '\n';
     });
+}
+
+bool validSmsEndpoint(const QUrl& url) {
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || url.hasQuery() || url.hasFragment()) {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    return scheme == QStringLiteral("http") || scheme == QStringLiteral("https");
+}
+
+bool validSmsRecipient(const QString& recipient) {
+    static const QRegularExpression pattern(QStringLiteral("^\\+[1-9][0-9]{7,14}$"));
+    return pattern.match(recipient).hasMatch();
+}
+
+bool validSmsToken(const QString& token) {
+    if (token.isEmpty() || token.toUtf8().size() > kMaxSmsTokenBytes) return false;
+    return std::none_of(token.cbegin(), token.cend(), [](QChar character) {
+        const ushort code = character.unicode();
+        return code == 0 || code == '\r' || code == '\n';
+    });
+}
+
+bool validSmsVariables(const QJsonObject& variables) {
+    if (variables.size() > kMaxSmsVariables) return false;
+    static const QRegularExpression keyPattern(QStringLiteral("^[A-Za-z][A-Za-z0-9._-]{0,63}$"));
+    for (auto it = variables.begin(); it != variables.end(); ++it) {
+        if (!keyPattern.match(it.key()).hasMatch()) return false;
+        const QJsonValue value = it.value();
+        if (value.isString()) {
+            const QString text = value.toString();
+            if (text.toUtf8().size() > kMaxSmsVariableValueBytes || text.contains(QChar::Null)) {
+                return false;
+            }
+        } else if (value.isDouble()) {
+            if (!std::isfinite(value.toDouble())) return false;
+        } else if (!value.isBool()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 QStringList smtpCapabilities(const QByteArray& response) {
@@ -1222,9 +1272,184 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
         return;
     }
     if (method == "egress.sms.send") {
-        sendResponse(socket, id, {},
-                     ipcError("NOT_IMPLEMENTED",
-                              "transport is not enabled until fixed payload validation exists"));
+        static const QSet<QString> allowedFields{
+            QStringLiteral("endpoint"), QStringLiteral("token"),
+            QStringLiteral("recipients"), QStringLiteral("templateId"),
+            QStringLiteral("variables"), QStringLiteral("idempotencyKey"),
+            QStringLiteral("timeoutSeconds")
+        };
+        for (auto it = params.begin(); it != params.end(); ++it) {
+            if (!allowedFields.contains(it.key())) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "SMS request contains an unsupported field"));
+                return;
+            }
+        }
+        for (const QString& field : QStringList{
+                 QStringLiteral("endpoint"), QStringLiteral("token"),
+                 QStringLiteral("templateId"), QStringLiteral("idempotencyKey")}) {
+            if (!params.value(field).isString()) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "SMS request fields have invalid types"));
+                return;
+            }
+        }
+        if (!params.value(QStringLiteral("recipients")).isArray()
+            || (!params.value(QStringLiteral("variables")).isUndefined()
+                && !params.value(QStringLiteral("variables")).isObject())) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMS recipients or variables have invalid types"));
+            return;
+        }
+
+        const QUrl endpoint(params.value(QStringLiteral("endpoint")).toString(), QUrl::StrictMode);
+        if (!validSmsEndpoint(endpoint)) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid SMS endpoint"));
+            return;
+        }
+        if (!isAllowed(endpoint)) {
+            sendResponse(socket, id, {}, ipcError("FORBIDDEN", "SMS endpoint is not allowed"));
+            return;
+        }
+
+        const QString token = params.value(QStringLiteral("token")).toString();
+        if (!validSmsToken(token)) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid SMS token"));
+            return;
+        }
+
+        const QJsonArray recipientValues = params.value(QStringLiteral("recipients")).toArray();
+        if (recipientValues.isEmpty() || recipientValues.size() > kMaxSmsRecipients) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "SMS recipient count is invalid"));
+            return;
+        }
+        QSet<QString> uniqueRecipients;
+        QJsonArray recipients;
+        for (const QJsonValue& value : recipientValues) {
+            if (!value.isString()) {
+                sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "SMS recipients must be strings"));
+                return;
+            }
+            const QString recipient = value.toString();
+            if (!validSmsRecipient(recipient) || uniqueRecipients.contains(recipient)) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "SMS recipient is invalid or duplicated"));
+                return;
+            }
+            uniqueRecipients.insert(recipient);
+            recipients.append(recipient);
+        }
+
+        const QString templateId = params.value(QStringLiteral("templateId")).toString();
+        static const QRegularExpression templatePattern(
+            QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"));
+        if (!templatePattern.match(templateId).hasMatch()) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid SMS templateId"));
+            return;
+        }
+
+        const QString idempotencyKey = params.value(QStringLiteral("idempotencyKey")).toString();
+        static const QRegularExpression idempotencyPattern(
+            QStringLiteral("^[A-Za-z0-9._:-]{1,128}$"));
+        if (!idempotencyPattern.match(idempotencyKey).hasMatch()) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid SMS idempotencyKey"));
+            return;
+        }
+
+        const QJsonObject variables = params.value(QStringLiteral("variables")).toObject();
+        if (!validSmsVariables(variables)) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid SMS variables"));
+            return;
+        }
+
+        const QJsonValue timeoutValue = params.value(QStringLiteral("timeoutSeconds"));
+        const double timeoutNumber = timeoutValue.isUndefined()
+            ? kDefaultSmsTimeoutSeconds : timeoutValue.toDouble(-1);
+        if ((!timeoutValue.isUndefined() && !timeoutValue.isDouble())
+            || timeoutNumber != std::floor(timeoutNumber)
+            || timeoutNumber < 1 || timeoutNumber > kMaxSmsTimeoutSeconds) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "SMS timeout is invalid"));
+            return;
+        }
+
+        const QJsonObject payload{{"recipients", recipients},
+                                  {"templateId", templateId},
+                                  {"variables", variables}};
+        const QByteArray body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        if (body.isEmpty() || body.size() > kMaxSmsRequestBytes) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "SMS payload exceeds the limit"));
+            return;
+        }
+
+        const int timeoutMs = static_cast<int>(timeoutNumber) * 1000;
+        QNetworkRequest request(endpoint);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::ManualRedirectPolicy);
+        request.setTransferTimeout(timeoutMs);
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        request.setRawHeader("Accept", "application/json");
+        request.setRawHeader("Authorization", "Bearer " + token.toUtf8());
+        request.setRawHeader("Idempotency-Key", idempotencyKey.toLatin1());
+        request.setRawHeader("User-Agent", "FactoryGuard-egress/0.1");
+
+        QNetworkReply* reply = network_->post(request, body);
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        if (!reply->isFinished()) {
+            timeout.start(timeoutMs + 1000);
+            loop.exec();
+        }
+        if (!reply->isFinished()) {
+            reply->abort();
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("TIMEOUT", "SMS request timed out", true));
+            return;
+        }
+
+        const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QNetworkReply::NetworkError networkError = reply->error();
+        const QByteArray responseBody = reply->readAll();
+        reply->deleteLater();
+        if (responseBody.size() > kMaxSmsResponseBytes) {
+            sendResponse(socket, id, {},
+                         ipcError("UPSTREAM_REJECTED", "SMS response exceeds the limit"));
+            return;
+        }
+        if (networkError != QNetworkReply::NoError && statusCode == 0) {
+            if (networkError == QNetworkReply::TimeoutError
+                || networkError == QNetworkReply::OperationCanceledError) {
+                sendResponse(socket, id, {}, ipcError("TIMEOUT", "SMS request timed out", true));
+            } else {
+                sendResponse(socket, id, {},
+                             ipcError("UNAVAILABLE", "SMS gateway connection failed", true));
+            }
+            return;
+        }
+        if (statusCode >= 300 && statusCode < 400) {
+            sendResponse(socket, id, {},
+                         ipcError("UPSTREAM_REDIRECT_REJECTED", "SMS redirects are not allowed"));
+            return;
+        }
+        if (statusCode == 429) {
+            sendResponse(socket, id, {},
+                         ipcError("RATE_LIMITED", "SMS gateway rate limit exceeded", true));
+            return;
+        }
+        if (statusCode < 200 || statusCode >= 300) {
+            sendResponse(socket, id, {},
+                         ipcError("UPSTREAM_REJECTED", "SMS gateway returned a non-2xx status",
+                                  statusCode >= 500));
+            return;
+        }
+        sendResponse(socket, id,
+                     QJsonObject{{"sent", true},
+                                 {"recipientCount", recipients.size()},
+                                 {"statusCode", statusCode},
+                                 {"transport", endpoint.scheme().toLower() + "-json"}},
+                     {});
         return;
     }
     sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "unknown egress method"));
