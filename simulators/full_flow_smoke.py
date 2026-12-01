@@ -229,6 +229,31 @@ def probe_hls_segment(ffprobe: Path, content: bytes, label: str) -> dict[str, An
     return decoded
 
 
+def decode_hls_audio(ffmpeg: Path, content: bytes, label: str) -> None:
+    """Decode the AAC track from one HLS segment without writing media output."""
+    result = subprocess.run(
+        [
+            str(ffmpeg),
+            "-v",
+            "error",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:a:0",
+            "-f",
+            "null",
+            "-",
+        ],
+        input=content,
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise SmokeError(f"{label}: AAC decode failed ({result.returncode}): {detail[:500]}")
+
+
 def parse_content_range(value: str) -> tuple[int, int, int] | None:
     match = CONTENT_RANGE_PATTERN.fullmatch(value.strip())
     if match is None:
@@ -495,6 +520,7 @@ def _open_hls_sessions(
     channels: list[str],
     timeout: float,
     ffprobe: Path,
+    ffmpeg: Path,
 ) -> dict[str, tuple[str, str, str]]:
     sessions: dict[str, tuple[str, str, str]] = {}
     for channel_id in channels:
@@ -560,6 +586,7 @@ def _open_hls_sessions(
         if not segment.content:
             raise SmokeError(f"{channel_id}: HLS segment is empty")
         probe_hls_segment(ffprobe, segment.content, f"{channel_id} first HLS segment")
+        decode_hls_audio(ffmpeg, segment.content, f"{channel_id} first HLS segment")
     return ready
 
 
@@ -766,10 +793,11 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                     expected_channels,
                     config.hls_timeout_seconds,
                     config.ffprobe,
+                    config.ffmpeg,
                 )
                 print(
                     f"[ok] {len(ready_hls)} RTSP channels published HLS segments "
-                    "with video and AAC audio",
+                    "with video and decodable AAC audio",
                     flush=True,
                 )
 
