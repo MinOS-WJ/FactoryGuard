@@ -562,18 +562,7 @@ void CoreServer::acceptWebSockets() {
     });
 }
 
-QHttpServerResponse CoreServer::health() const {
-    if (m1TestFixtures_ || !dataClient_) {
-        return jsonResponse(QJsonObject{
-            {"status", "READY"},
-            {"module", QString::fromLatin1(kModuleName)},
-            {"version", QString::fromLatin1(kVersion)},
-            {"schemaVersion", QString::fromLatin1(kSchemaVersion)},
-            {"implementation", "M1"},
-            {"features", QJsonObject{{"http", true}, {"websocket", true}, {"mediaProxy", "unavailable"}}}
-        });
-    }
-
+QJsonObject CoreServer::operationalHealthSnapshot() const {
     QJsonArray modules;
     QJsonObject moduleHealth;
     QJsonObject moduleErrors;
@@ -628,24 +617,44 @@ QHttpServerResponse CoreServer::health() const {
     appendProbe(QStringLiteral("fg-egress"),
                 [this] { return callEgress(QStringLiteral("doctor.get")); });
 
+    return QJsonObject{{"degraded", degraded},
+                       {"modules", modules},
+                       {"moduleHealth", moduleHealth},
+                       {"moduleErrors", moduleErrors}};
+}
+
+QHttpServerResponse CoreServer::health() const {
+    if (m1TestFixtures_ || !dataClient_) {
+        return jsonResponse(QJsonObject{
+            {"status", "READY"},
+            {"module", QString::fromLatin1(kModuleName)},
+            {"version", QString::fromLatin1(kVersion)},
+            {"schemaVersion", QString::fromLatin1(kSchemaVersion)},
+            {"implementation", "M1"},
+            {"features", QJsonObject{{"http", true}, {"websocket", true}, {"mediaProxy", "unavailable"}}}
+        });
+    }
+
+    const QJsonObject snapshot = operationalHealthSnapshot();
     try {
         callOps(QStringLiteral("ops.ingest_health"),
                 QJsonObject{{"source", QString::fromLatin1(kModuleName)},
                             {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-                            {"modules", moduleHealth}});
+                            {"modules", snapshot.value(QStringLiteral("moduleHealth")).toObject()}});
     } catch (const IpcClientError&) {
         // Health reporting must remain available while fg-ops is down.
     }
 
     return jsonResponse(QJsonObject{
-        {"status", degraded ? QStringLiteral("DEGRADED") : QStringLiteral("READY")},
+        {"status", snapshot.value(QStringLiteral("degraded")).toBool()
+                       ? QStringLiteral("DEGRADED") : QStringLiteral("READY")},
         {"module", QString::fromLatin1(kModuleName)},
         {"version", QString::fromLatin1(kVersion)},
         {"schemaVersion", QString::fromLatin1(kSchemaVersion)},
-        {"pid", corePid},
+        {"pid", static_cast<qint64>(QCoreApplication::applicationPid())},
         {"timestamp", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-        {"modules", modules},
-        {"moduleErrors", moduleErrors}
+        {"modules", snapshot.value(QStringLiteral("modules")).toArray()},
+        {"moduleErrors", snapshot.value(QStringLiteral("moduleErrors")).toObject()}
     });
 }
 
@@ -1678,7 +1687,19 @@ QHttpServerResponse CoreServer::opsStatus(const QHttpServerRequest& request) {
     try {
         const QJsonObject context = requireSession(request);
         requirePermission(context, QStringLiteral("ops.server.view"));
-        const QJsonObject snapshot = callOps(QStringLiteral("ops.status")).result;
+        QJsonObject snapshot = callOps(QStringLiteral("ops.status")).result;
+        if (snapshot.value(QStringLiteral("modules")).toArray().isEmpty()) {
+            const QJsonObject health = operationalHealthSnapshot();
+            try {
+                callOps(QStringLiteral("ops.ingest_health"),
+                        QJsonObject{{"source", QString::fromLatin1(kModuleName)},
+                                    {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                                    {"modules", health.value(QStringLiteral("moduleHealth")).toObject()}});
+            } catch (const IpcClientError&) {
+                // Return the live ops snapshot even if inventory reporting races a restart.
+            }
+            snapshot = callOps(QStringLiteral("ops.status")).result;
+        }
         const bool detail = hasPermission(context, QStringLiteral("ops.server.detail"));
         return jsonResponse(detail ? snapshot : redactOperationalValue(snapshot).toObject());
     } catch (const HttpFailure& failure) {

@@ -473,6 +473,7 @@ private slots:
     void userAdministrationRoutes();
     void systemIntegrityAndBackupRoutes();
     void opsRoutes();
+    void opsStatusRefreshesEmptyModuleInventory();
     void agentRunRejectsExtraFieldsBeforeBegin();
     void agentRunPersistsRulesReportAndCompletes();
     void agentRunMarksMissingSourceDegraded();
@@ -1354,6 +1355,89 @@ void CoreSelftest::systemIntegrityAndBackupRoutes() {
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(backupParams.value(QStringLiteral("requesterUserId")).toString(),
              QStringLiteral("user-root"));
+}
+
+void CoreSelftest::opsStatusRefreshesEmptyModuleInventory() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("ops-refresh-inventory"));
+    QVERIFY(QDir().mkpath(runDir));
+    const auto doctor = [](const QString& module, int pid) {
+        return QJsonObject{{"module", module}, {"status", QStringLiteral("READY")}, {"pid", pid}};
+    };
+    const QJsonObject operatorContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-ops")},
+                             {"username", QStringLiteral("ops-user")},
+                             {"displayName", QStringLiteral("Ops User")},
+                             {"isRoot", false}}},
+        {"permissions", QJsonArray{QStringLiteral("ops.server.view")}},
+        {"siteIds", QJsonArray{}},
+        {"authzVersion", 1}};
+
+    ScriptedIpcServer supervisorServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-supervisor.sock")),
+        {{QStringLiteral("supervisor.status"),
+          QJsonObject{{"module", QStringLiteral("factoryguard-supervisor")},
+                      {"status", QStringLiteral("READY")}, {"pid", 300}}, {}, {}}});
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("auth.validate"), operatorContext, {}, {}},
+         {QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-data"), 301), {}, {}}});
+    ScriptedIpcServer deviceServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-device.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-device"), 302), {}, {}}});
+    ScriptedIpcServer mediaServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-media.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-media"), 303), {}, {}}});
+    const QJsonObject populatedInventory{
+        {"status", QStringLiteral("READY")},
+        {"modules", QJsonArray{
+                        QJsonObject{{"module", QStringLiteral("fg-core")}},
+                        QJsonObject{{"module", QStringLiteral("factoryguard-supervisor")}},
+                        QJsonObject{{"module", QStringLiteral("fg-data")}},
+                        QJsonObject{{"module", QStringLiteral("fg-device")}},
+                        QJsonObject{{"module", QStringLiteral("fg-media")}},
+                        QJsonObject{{"module", QStringLiteral("fg-ops")}},
+                        QJsonObject{{"module", QStringLiteral("fg-egress")}}}}};
+    ScriptedIpcServer opsServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-ops.sock")),
+        {{QStringLiteral("ops.status"),
+          QJsonObject{{"status", QStringLiteral("READY")}, {"modules", QJsonArray{}}}, {}, {}},
+         {QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-ops"), 304), {}, {}},
+         {QStringLiteral("ops.ingest_health"), QJsonObject{{"accepted", true}}, {}, {}},
+         {QStringLiteral("ops.status"), populatedInventory, {}, {}}});
+    ScriptedIpcServer egressServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")),
+        {{QStringLiteral("doctor.get"), doctor(QStringLiteral("fg-egress"), 305), {}, {}}});
+
+    for (ScriptedIpcServer* fixture : {&supervisorServer, &dataServer, &deviceServer, &mediaServer,
+                                       &opsServer, &egressServer}) {
+        fixture->start();
+        QVERIFY(fixture->waitUntilReady());
+    }
+
+    CoreServer server;
+    server.setStaticRoot(tempDir_.path());
+    server.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(server.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+
+    const HttpResult response = request(
+        "GET", QStringLiteral("/api/ops/status"),
+        {{"Cookie", "fg_session=session-token"}}, {}, server.port());
+    QCOMPARE(response.status, 200);
+    const QJsonObject body = QJsonDocument::fromJson(response.body).object();
+    QCOMPARE(body.value(QStringLiteral("modules")).toArray().size(), 7);
+
+    for (ScriptedIpcServer* fixture : {&supervisorServer, &dataServer, &deviceServer, &mediaServer,
+                                       &opsServer, &egressServer}) {
+        QVERIFY2(fixture->wait(8000), "ops inventory fixture did not stop");
+        QVERIFY2(fixture->failure.isEmpty(), qPrintable(fixture->failure));
+    }
+    QCOMPARE(opsServer.methods,
+             QStringList({QStringLiteral("ops.status"), QStringLiteral("doctor.get"),
+                          QStringLiteral("ops.ingest_health"), QStringLiteral("ops.status")}));
+    const QJsonObject ingestParams = opsServer.requests.at(2)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(ingestParams.value(QStringLiteral("modules")).toObject().size(), 7);
 }
 
 void CoreSelftest::opsRoutes() {

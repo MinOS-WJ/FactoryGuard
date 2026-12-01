@@ -49,6 +49,7 @@ private:
     void stopOutbox();
 
     QHttpServerResponse health() const;
+    QJsonObject operationalHealthSnapshot() const;
     QHttpServerResponse bootstrapStatus() const;
     QHttpServerResponse bootstrapRoot(const QHttpServerRequest& request);
     QHttpServerResponse login(const QHttpServerRequest& request);
