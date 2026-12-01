@@ -10,7 +10,7 @@
 4. `contracts/ipc-v2-draft.md`
 5. `contracts/http-api-v2-draft.md`
 6. `contracts/agent-snapshot-v1.md`
-7. 当前任务对应的团队清单和审核清单
+7. 对应的审核清单和当前实现状态文档
 
 先写清接口、边界和验收条件，再改实现。v2 契约在对应 CTest、doctor 和黑盒验收通过前必须保持 `TARGET / NOT IMPLEMENTED`。
 

@@ -18,13 +18,6 @@
 - `../contracts/http-api-v2-draft.md`：v2 fg-core HTTP/WebSocket。
 - `../contracts/agent-snapshot-v1.md`：固定快照 Agent。
 
-## 团队任务
-
-- `team/FactoryGuard_智守3.0_队长_核心与出口_4日开发清单.md`：supervisor、fg-core 和 fg-egress。
-- `team/FactoryGuard_智守3.0_C++A_数据与运维_4日开发清单.md`
-- `team/FactoryGuard_智守3.0_C++B_设备与媒体_4日开发清单.md`
-- `team/FactoryGuard_智守3.0_前端_4日开发清单.md`
-
 ## 人工审核
 
 - `reviews/00_审核流程.md`
