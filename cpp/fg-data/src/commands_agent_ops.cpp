@@ -65,7 +65,7 @@ static QJsonArray findingFactIds(sqlite3* db,const QString& reportId,const QStri
 
 QJsonObject DataStore::loadReport(const QString& requesterId,const QString& reportId,ProjectError& e){
     if(requesterId.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
-    if(!authorize(requesterId,"agent.view","",e)||!authorize(requesterId,"agent.report.view","",e))return {};
+    if(!authorize(requesterId,"agent.report.view","",e))return {};
     if(!agentId(reportId,128)){oerr(e,"BAD_REQUEST","invalid reportId");return {};}
     sqlite3_stmt* s=nullptr;
     if(!prepare(agentDb_,"SELECT id,agent_run_id,site_id,snapshot_id,report_type,risk_level,summary,status,data_started_at,data_ended_at,published_at,generated_by,coverage_json,report_json FROM agent_report_v2 WHERE id=?",&s,nullptr)){
@@ -222,7 +222,7 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
     if(method=="agent.reports.list"){
         const QString uid=p.value("requesterUserId").toString();
         if(uid.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
-        if(!authorize(uid,"agent.view","",e)||!authorize(uid,"agent.report.view","",e))return {};
+        if(!authorize(uid,"agent.report.view","",e))return {};
         sqlite3_stmt* s=nullptr;const QString site=p.value("siteId").toString();if(!site.isEmpty()&&!agentId(site)){oerr(e,"BAD_REQUEST","invalid siteId");return {};}
         if(!site.isEmpty()&&!userInSite(uid,site)){oerr(e,"FORBIDDEN","permission denied");return {};}
         QString q="SELECT id,site_id,snapshot_id,report_type,risk_level,summary,generated_by,published_at FROM agent_report_v2";if(!site.isEmpty())q+=" WHERE site_id=?";q+=" ORDER BY published_at DESC LIMIT ?";
@@ -233,7 +233,7 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
     if(method=="agent.findings.list"){
         const QString uid=p.value("requesterUserId").toString();
         if(uid.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
-        if(!authorize(uid,"agent.view","",e)||!authorize(uid,"agent.finding.view","",e))return {};
+        if(!authorize(uid,"agent.finding.view","",e))return {};
         sqlite3_stmt* s=nullptr;const QString site=p.value("siteId").toString();if(!site.isEmpty()&&!agentId(site)){oerr(e,"BAD_REQUEST","invalid siteId");return {};}
         if(!site.isEmpty()&&!userInSite(uid,site)){oerr(e,"FORBIDDEN","permission denied");return {};}
         QString q="SELECT f.report_id,f.finding_id,f.site_id,f.severity,f.finding_type,f.status,f.title,f.detail,f.created_at,r.published_at FROM agent_report_v2_finding f JOIN agent_report_v2 r ON r.id=f.report_id";if(!site.isEmpty())q+=" WHERE f.site_id=?";q+=" ORDER BY f.created_at DESC LIMIT ?";
@@ -353,9 +353,18 @@ QJsonObject DataStore::methodProvider(const QString& method,const QJsonObject& p
     if(method=="provider.config.set"){
         const QString uid=p.value("requesterUserId").toString();if(!authorize(uid,"agent.provider.manage","",e))return {};
         QString derr;QByteArray cipher;if(p.contains("apiKey")&&!p.value("apiKey").toString().isEmpty())cipher=fgSecretProtect(p.value("apiKey").toString().toUtf8(),&derr);
+        if(!derr.isEmpty()){oerr(e,"INTERNAL","provider key encryption failed");return {};}
         sqlite3_stmt* s=nullptr;if(!prepare(db_,"INSERT INTO provider_config(id,provider_mode,base_url,model,secret_cipher,timeout_seconds,max_output_tokens,enabled,updated_at) VALUES('provider-default',?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider_mode=excluded.provider_mode,base_url=excluded.base_url,model=excluded.model,secret_cipher=CASE WHEN length(excluded.secret_cipher)>0 THEN excluded.secret_cipher ELSE provider_config.secret_cipher END,timeout_seconds=excluded.timeout_seconds,max_output_tokens=excluded.max_output_tokens,enabled=excluded.enabled,updated_at=excluded.updated_at",&s,nullptr)){oerr(e,"INTERNAL","provider config save failed");return {};}
         sqlite3_bind_text(s,1,p.value("providerMode").toString("responses").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("baseUrl").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("model").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);
-        if(cipher.isEmpty())sqlite3_bind_null(s,4);else sqlite3_bind_blob(s,4,cipher.constData(),cipher.size(),SQLITE_TRANSIENT);sqlite3_bind_int(s,5,p.value("timeoutSeconds").toInt(45));sqlite3_bind_int(s,6,p.value("maxOutputTokens").toInt(1200));sqlite3_bind_int(s,7,p.value("enabled").toBool(false)?1:0);sqlite3_bind_text(s,8,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);audit(uid,"PROVIDER_CONFIG_SET","PROVIDER","provider-default","SUCCESS");return QJsonObject{{"saved",true},{"hasApiKey",!cipher.isEmpty()}};
+        if(cipher.isEmpty())sqlite3_bind_null(s,4);else sqlite3_bind_blob(s,4,cipher.constData(),cipher.size(),SQLITE_TRANSIENT);sqlite3_bind_int(s,5,p.value("timeoutSeconds").toInt(45));sqlite3_bind_int(s,6,p.value("maxOutputTokens").toInt(1200));sqlite3_bind_int(s,7,p.value("enabled").toBool(false)?1:0);sqlite3_bind_text(s,8,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);oerr(e,"INTERNAL","provider config save failed");return {};}
+        sqlite3_finalize(s);
+        s=nullptr;
+        if(!prepare(db_,"SELECT secret_cipher IS NOT NULL FROM provider_config WHERE id='provider-default'",&s,nullptr)){oerr(e,"INTERNAL","provider config verification failed");return {};}
+        const bool hasKey=sqlite3_step(s)==SQLITE_ROW&&sqlite3_column_int(s,0)==1;
+        sqlite3_finalize(s);
+        audit(uid,"PROVIDER_CONFIG_SET","PROVIDER","provider-default","SUCCESS");
+        return QJsonObject{{"saved",true},{"hasApiKey",hasKey}};
     }
     if(method=="provider.secret.get"){
         const QString uid=p.value("requesterUserId").toString();if(!authorize(uid,"agent.provider.manage","",e))return {};

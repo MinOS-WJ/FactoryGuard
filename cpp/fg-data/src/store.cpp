@@ -352,7 +352,7 @@ QJsonObject DataStore::doctor() const {
     return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},
         {"status",db_&&agentDb_?"READY":"FAILED"},{"started_at",startedAt_},{"checks",checks},{"dependencies",QJsonArray()},
         {"last_error",lastError_.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(lastError_)},
-        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack"}},
+        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack","provider.config.get","provider.config.set","provider.secret.get","integration.secret.set","integration.secret.get","outbox.claim","outbox.complete","notification.enqueue","system.integrity","system.backup"}},
         {"metrics",QJsonObject{{"data_dir",dataDir_}}}};
 }
 

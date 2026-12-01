@@ -279,6 +279,31 @@ bool DataStore::selftest(QString* error){
     ProjectError missingRequesterError;
     methodAgent("agent.report.get",QJsonObject{{"reportId",createdReport.value("reportId")}},missingRequesterError);
     if(missingRequesterError.code!="UNAUTHORIZED"){if(error)*error="agent report read without requester was accepted";return false;}
+    ProjectError providerSetError;
+    const QJsonObject firstProviderSave=methodProvider("provider.config.set",QJsonObject{
+        {"requesterUserId","user-root"},{"providerMode","responses"},{"baseUrl","https://provider.invalid"},
+        {"model","test-model"},{"apiKey","selftest-secret-never-return"},{"enabled",true}
+    },providerSetError);
+    if(providerSetError.isError()||!firstProviderSave.value("hasApiKey").toBool()){
+        if(error)*error="provider key was not persisted: "+providerSetError.message;return false;
+    }
+    ProjectError providerUpdateError;
+    const QJsonObject retainedProviderSave=methodProvider("provider.config.set",QJsonObject{
+        {"requesterUserId","user-root"},{"providerMode","responses"},{"baseUrl","https://provider.invalid"},
+        {"model","test-model-updated"},{"enabled",true}
+    },providerUpdateError);
+    if(providerUpdateError.isError()||!retainedProviderSave.value("hasApiKey").toBool()||
+       retainedProviderSave.contains("apiKey")){
+        if(error)*error="provider key retention status was not reported correctly";return false;
+    }
+    ProjectError providerGetError;
+    const QJsonObject retainedProvider=methodProvider("provider.config.get",QJsonObject{
+        {"requesterUserId","user-root"}
+    },providerGetError);
+    if(providerGetError.isError()||!retainedProvider.value("hasApiKey").toBool()||
+       retainedProvider.value("model").toString()!="test-model-updated"||retainedProvider.contains("apiKey")){
+        if(error)*error="provider key retention round-trip failed";return false;
+    }
     ProjectError unauthorizedReportError;
     methodAgent("agent.report.get",QJsonObject{{"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")}},unauthorizedReportError);
     if(unauthorizedReportError.code!="FORBIDDEN"){if(error)*error="agent report read without permission was accepted";return false;}
