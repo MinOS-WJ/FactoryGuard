@@ -2,7 +2,7 @@
 
 > 文档版本：V1.0
 > 修订日期：2026-12-02
-> 文档状态：Provider/LLM 受控调用与规则降级已实现；意图问询、自动评测和邮件业务链仍为设计目标
+> 文档状态：Provider/LLM 受控调用与规则降级、邮件草稿/自审核/一次性确认/Outbox 投递已实现并有本地 CTest；意图问询、自动评测、前端邮件操作页和真实企业 SMTP 仍为设计目标
 > 适用模块：`fg-core` 的意图与回答编排、`fg-data` 的持久化、`fg-egress` 的 LLM HTTP 适配
 > 关联契约：`contracts/agent-snapshot-v1.md`、`contracts/http-api-v2-draft.md`、`contracts/ipc-v2-draft.md`
 
@@ -274,7 +274,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - 声称邮件已发送、险情已处置或设备已被控制；
 - 自动重试或绕过人工确认。
 
-`fg-egress` 已实现受控 SMTP 传输和本地 SMTPS TLS 夹具，但固定模板草稿、确定性自审核、内容哈希、一次性确认和发送审计业务链仍未实现。业务入口未接通前必须返回明确的 `NOT_IMPLEMENTED` 或 `UNAVAILABLE`，不得把底层传输 fixture 通过解释为真实邮件发送已验收。
+`fg-egress` 已实现受控 SMTP 传输和本地 SMTPS TLS 夹具；`fg-core`/`fg-data` 已实现固定模板草稿、确定性自审核、内容哈希、一次性确认、Outbox 投递和发送状态持久化，并有本地 CTest。前端邮件操作页、真实企业 SMTP、STARTTLS 过程夹具和现场投递仍未实现或验收，不得把底层传输 fixture 解释为真实邮件发送已验收。
 
 ## 8. 当前状态与实施门禁
 
@@ -285,6 +285,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - Provider 配置/测试路由、`egress.llm.complete`、固定快照报告的 Provider 编排和非法输出回退；
 - `agent.tool_*` 字段拒绝；
 - Webhook allow-list 和 SMTP SMTPS TLS 传输夹具；
+- 固定模板邮件草稿、确定性自审核、内容哈希、一次性确认、Outbox 投递成功/失败/超时和事件脱敏；
 - 既有权限、场所范围和审计主链。
 
 ### 8.2 尚未实现
@@ -292,8 +293,8 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - `POST /api/agent/chat` 固定意图自然语言问询；
 - 可选 LLM 意图候选与固定 enum 约束；
 - 真实外部 Provider 联调和自然语言问询的 citation/coverage 校验；
-- 邮件草稿、自审核、内容哈希和确认发送；
 - 真实企业 SMTP/短信网关联调、SMTP STARTTLS 过程夹具和 AUTH LOGIN/OAuth2；
+- 前端邮件操作页、投递回执和现场演示闭环；
 - LLM 回放评测集、模型/prompt 版本回归和人工抽检流程。
 
 ### 8.3 实施顺序
@@ -304,7 +305,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 4. 接入一个固定 Provider 做离线回放；
 5. 记录质量、延迟、token 和成本；
 6. 通过门禁后再开启自然语言问询；
-7. 最后再设计邮件草稿和人工确认发送。
+7. 最后完成前端邮件操作页、投递回执和真实企业 SMTP 现场验收。
 
 在没有完成第 1 至 5 步前，不能把“调用了一个模型”写成“完成了可用的自然语言 Agent”。
 

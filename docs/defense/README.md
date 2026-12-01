@@ -48,7 +48,7 @@
 | 外发 | 模型直接决定收件人和内容 | 固定模板草稿 + 自审核 + 内容哈希 + 一次性确认令牌 + `fg-egress` |
 | 验证 | 页面截图或手工演示 | 七工程独立构建、CTest、四路合成 RTSP/HLS、MP4 哈希、权限负向测试、数据库备份和短时全流程 |
 
-说明：表中 Agent 的固定意图问询、citation/coverage 和外发草稿是设计基线；当前已实现并完成短时验证的是固定快照规则报告、validator、规则降级和报告持久化。具体状态以本文件“当前能力状态”和验收报告为准。
+说明：表中 Agent 的固定意图问询和 citation/coverage 是设计基线；固定快照规则报告、validator、规则降级、报告持久化以及邮件草稿/自审核/一次性确认/Outbox 组件链已实现并有本地验证。具体状态以本文件“当前能力状态”和验收报告为准。
 
 ## 统一口径
 
@@ -67,11 +67,11 @@
 
 | 状态 | 内容 |
 | --- | --- |
-| 已实现并有本地验证 | 七进程启动与停止、UDS 星型通信、`fg-data` 独占 SQLite、`fg-media` 独占媒体文件、四路合成 RTSP/HLS、事件转险情、MP4 证据与 SHA-256、权限化 WebSocket、固定快照规则/Provider 报告、Provider 管理路由、Webhook allow-list、SMTP 底层传输与本地 SMTPS TLS 夹具、数据库完整性与备份 |
-| 已设计，尚待实现和验证 | `POST /api/agent/chat` 固定意图自然语言问询、授权快照重建、citation/coverage 校验、邮件固定模板草稿、自审核、内容哈希、一次性确认令牌、发送审计和完整邮件业务链 |
-| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、真实摄像头兼容矩阵、HLS AAC 音频矩阵、两小时稳定性、异常故障注入、正式安装器和 systemd 发布包 |
+| 已实现并有本地验证 | 七进程启动与停止、UDS 星型通信、`fg-data` 独占 SQLite、`fg-media` 独占媒体文件、四路合成 RTSP/HLS、事件转险情、MP4 证据与 SHA-256、权限化 WebSocket、固定快照规则/Provider 报告、Provider 管理路由、Webhook allow-list、SMTP 底层传输与本地 SMTPS TLS 夹具、邮件草稿/自审核/一次性确认/Outbox 投递、数据库完整性与备份 |
+| 已设计，尚待实现和验证 | `POST /api/agent/chat` 固定意图自然语言问询、授权快照重建、citation/coverage 校验、前端邮件操作页和现场邮件演示流程 |
+| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、真实摄像头兼容矩阵、HLS AAC 音频矩阵、两小时稳定性、异常故障注入、正式安装器和 systemd 发布包 |
 
-SMTP 底层传输已完成本地实现，但邮件草稿、自审核和确认发送业务链未完成前，确认入口必须返回明确错误，不得显示“邮件已发送”，也不得把传输夹具通过写成现场验收。
+邮件 C++ 组件链已验证到 `CONFIRMED + queued`、Outbox SMTP 成功/拒绝/超时和状态持久化；前端页面、真实企业 SMTP 和现场投递仍未验收。现场不得把本地夹具或确认动作写成“邮件已发送”。
 
 ## 资料目录
 
@@ -98,4 +98,4 @@ SMTP 底层传输已完成本地实现，但邮件草稿、自审核和确认发
 - `../architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`
 - `../architecture/FactoryGuard_智守3.0_LLM应用质量与评测设计.md`
 
-答辩材料可以概括已实现主链和明确标注的设计目标，但不得把未执行的两小时稳定性、真实摄像头兼容、HLS AAC 音频、真实企业 Provider/SMTP/短信网关联调和完整邮件业务链写成已通过。
+答辩材料可以概括已实现主链和明确标注的设计目标，但不得把未执行的两小时稳定性、真实摄像头兼容、HLS AAC 音频、真实企业 Provider/SMTP/短信网关联调、前端邮件操作页和现场投递写成已通过。

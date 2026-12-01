@@ -9,7 +9,7 @@
 - `permission-catalog-v1.md`：首版权限点目录。
 - `error-codes.md`：统一错误码和 HTTP 映射。
 
-七个产品进程统一使用 8 字节 typed v2 帧；v1 编解码只保留为显式兼容测试和历史追溯。`fg-core` 已代理 bootstrap/login、设备、频道、HLS、险情、证据、用户写权限、运维、system integrity/backup、固定快照 Agent、Provider 管理路由和权限化 WebSocket；supervisor manifest 已能拉起六个直接子模块。`egress.llm.complete`、Provider 驱动的固定快照报告、`egress.smtp.send` 和 `egress.sms.send` 传输已实现并有本地 CTest；SMTP 仍需真实企业服务器、STARTTLS 过程夹具和完整草稿/自审核/确认业务链验收，短信仍需真实网关联调。`agent.tool_*` 和 `agent.context.*` 是历史名称；当前 Agent 流程不得调用，`fg-data` 会返回 `BAD_REQUEST`。
+七个产品进程统一使用 8 字节 typed v2 帧；v1 编解码只保留为显式兼容测试和历史追溯。`fg-core` 已代理 bootstrap/login、设备、频道、HLS、险情、证据、用户写权限、运维、system integrity/backup、固定快照 Agent、Provider 管理路由、邮件草稿/查询/确认路由和权限化 WebSocket；supervisor manifest 已能拉起六个直接子模块。`egress.llm.complete`、Provider 驱动的固定快照报告、`egress.smtp.send` 和 `egress.sms.send` 传输已有本地 CTest；邮件草稿、内容策略自审核、内容哈希、一次性确认、Outbox 投递成功/失败/超时和状态持久化也已有本地夹具。真实企业 SMTP、STARTTLS 过程夹具、前端邮件操作页、现场投递回执和真实短信网关联调仍未验收。`agent.tool_*` 和 `agent.context.*` 是历史名称；当前 Agent 流程不得调用，`fg-data` 会返回 `BAD_REQUEST`。
 
 ## 当前：v2（逐项实现，未覆盖项禁止按完成验收）
 

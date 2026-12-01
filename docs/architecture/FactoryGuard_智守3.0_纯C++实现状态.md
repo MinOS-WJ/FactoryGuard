@@ -37,7 +37,7 @@ factoryguard-supervisor
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
 | C++ 固定快照 Agent | 已实现主要能力 | 快照、固定 JSON validator、fg-data 持久化、`fg-core` HTTP/WS 编排、Provider 管理路由和 Provider 报告编排已接入；规则模式、Provider 模式、非法输出降级和 tool 字段拒绝已有本地 CTest，真实外部 Provider 尚未联调 |
-| fg-egress 外部发送 | 部分实现 | Webhook、Provider LLM、SMTP 和短信 HTTP JSON 传输已实现并有 selftest；SMTP 仅完成本地 SMTPS TLS 夹具，短信仅完成本地网关夹具，真实企业服务器/网关、SMTP STARTTLS 过程夹具和完整邮件业务链未验收 |
+| fg-egress 外部发送 | 部分实现 | Webhook、Provider LLM、SMTP 和短信 HTTP JSON 传输已实现并有 selftest；邮件草稿/自审核/一次性确认/Outbox 投递也已由 fg-core/fg-data CTest 覆盖。SMTP 仍仅完成本地 SMTPS TLS 夹具，真实企业服务器/网关、STARTTLS 过程夹具、前端邮件操作页和现场投递未验收 |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
 | fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
@@ -153,7 +153,7 @@ POST /api/agent/notifications/email/send
 
 已经记录过的 Ubuntu 验证包括：
 
-- 七个 C++ 工程独立 CMake 配置、构建和 11 项 CTest，全部通过。
+- 七个 C++ 工程独立 CMake 配置、构建和 12 项 CTest，全部通过。
 - `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket 和 Agent 夹具。
 - fg-data root 初始化、登录、权限、Agent 持久化等 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
@@ -167,7 +167,7 @@ POST /api/agent/notifications/email/send
 - 异常进程崩溃、SIGKILL、磁盘满、socket 半关闭、慢客户端背压和重复故障恢复。
 - 两小时稳定性测试。
 - Ubuntu 22.04/24.04 独立回归。
-- 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2，以及邮件草稿/自审核/一次性确认/发送审计业务链。
+- 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执。
 - 正式安装、systemd 服务化、升级/回滚、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；当前只有动态链接的二进制部署测试包。
 
 ## 6. 完成门禁

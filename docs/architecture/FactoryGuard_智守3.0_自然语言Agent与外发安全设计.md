@@ -2,7 +2,7 @@
 
 > 文档版本：V1.0
 > 修订日期：2026-12-02
-> 文档状态：固定快照规则报告、Provider 受控调用和 SMTP 底层传输已实现；固定意图问询、邮件草稿、自审核和确认发送业务链仍为 `TARGET / NOT_IMPLEMENTED`
+> 文档状态：固定快照规则报告、Provider 受控调用、邮件草稿/自审核/一次性确认/Outbox 投递和 SMTP 底层传输已实现并有本地 CTest；固定意图问询、前端邮件操作页、真实企业 SMTP 和现场投递仍为 `TARGET / NOT_IMPLEMENTED`
 > 适用范围：`fg-core` 内的 Agent 固定意图问询、态势报告、外发草稿、自审核、用户确认和审计
 > 关联契约：`contracts/agent-snapshot-v1.md`、`contracts/http-api-v2-draft.md`、`contracts/ipc-v2-draft.md`、`contracts/permission-catalog-v1.md`
 
@@ -166,13 +166,11 @@ POST /api/agent/notifications/email/send
 
 ### 5.4 SMTP 能力状态
 
-`fg-egress.egress.smtp.send` 已实现 SMTPS 隐式 TLS、`smtp://` 强制 STARTTLS、TLS 1.2+ 校验、AUTH PLAIN、收件人策略和错误映射，并通过本地 SMTPS TLS 夹具。以下能力仍必须单独完成和验收：
+`fg-egress.egress.smtp.send` 已实现 SMTPS 隐式 TLS、`smtp://` 强制 STARTTLS、TLS 1.2+ 校验、AUTH PLAIN、收件人策略和错误映射，并通过本地 SMTPS TLS 夹具。
 
-- 真实企业 SMTP、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2 和投递回执；
-- 草稿生成、确定性自审核、内容哈希、一次性确认、重放拒绝和发送审计业务链；
-- 在业务链接通前，确认发送必须返回明确的 `NOT_IMPLEMENTED` 或 `UNAVAILABLE`；
-- 不得向用户显示“邮件已发送”；
-- 不得把确认动作当作发送成功，也不得自动重试产生重复外发。
+邮件业务组件链已验证：`fg-core` 生成固定模板草稿并执行内容策略自审核；`fg-data` 保存一次性确认令牌摘要、内容哈希和状态机；`notification.confirm` 在一个事务内完成确认和 Outbox 入队；Outbox Worker 只对已领取任务解密 SMTP 配置并调用 `fg-egress`，成功、拒绝和超时都会持久化 `SENT/FAILED`，事件只暴露草稿与 Outbox 标识及错误码。
+
+仍未验证：真实企业 SMTP、STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、前端邮件操作页和现场网络。确认接口成功只表示 `CONFIRMED + queued=true`，不得显示“邮件已发送”；失败邮件不自动重试，避免重复外发。
 
 ## 6. 权限
 
@@ -208,7 +206,7 @@ POST /api/agent/notifications/email/send
 4. 收件人越界、重复、非法语法和非 allow-list 域必须被拒绝。
 5. 草稿内容哈希稳定，确认令牌只保存摘要。
 6. 错误内容、错误哈希、过期、无发送权限和重放确认必须被拒绝。
-7. SMTP 传输错误和业务链未接通时必须返回真实错误，不得伪造成功。
+7. SMTP 传输错误、拒绝和超时必须持久化为失败并返回真实错误，不得伪造成功；本地夹具不能替代真实企业 SMTP 验收。
 8. HTTP 单测覆盖请求字段白名单、权限、场所范围和 CSRF。
 
 ## 9. 明确不做

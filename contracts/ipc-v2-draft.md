@@ -426,7 +426,7 @@ Agent 固定快照持久化：
 
 所有目标必须通过服务端 allow-list、scheme、端口和 DNS/IP 策略校验。`fg-egress` 不接受任意 URL 代理，不读取 SQLite 或媒体文件。
 
-当前实现状态：`egress.llm.complete` 和 `egress.webhook.send` 已实现并有本地 CTest；`egress.smtp.send` 已实现 SMTPS/强制 STARTTLS 传输和本地 SMTPS TLS 夹具，但真实企业 SMTP、STARTTLS 过程夹具及 AUTH LOGIN/OAuth2 尚未验证；`egress.sms.send` 已实现固定 HTTP JSON 适配器和本地网关夹具，真实企业短信网关尚未联调。传输实现不等于邮件草稿、自审核、一次性确认和发送审计业务链已经完成。
+当前实现状态：`egress.llm.complete` 和 `egress.webhook.send` 已实现并有本地 CTest；`egress.smtp.send` 已实现 SMTPS/强制 STARTTLS 传输和本地 SMTPS TLS 夹具；`egress.sms.send` 已实现固定 HTTP JSON 适配器和本地网关夹具。邮件草稿、内容策略自审核、SHA-256 内容哈希、一次性确认、并发状态检查、Outbox 投递成功/失败/超时和事件脱敏已有 C++ 组件链 CTest。真实企业 SMTP、STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页、投递回执和真实短信网关仍未验证。
 
 `egress.sms.send` 只接受以下固定字段：
 
