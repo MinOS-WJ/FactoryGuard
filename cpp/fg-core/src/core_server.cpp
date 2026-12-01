@@ -405,6 +405,10 @@ void CoreServer::registerCommonRoutes() {
                   });
     server_.route(QStringLiteral("/api/audit"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return audit(request); });
+    server_.route(QStringLiteral("/api/system/integrity"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return systemIntegrity(request); });
+    server_.route(QStringLiteral("/api/system/backup"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return systemBackup(request); });
     server_.route(QStringLiteral("/api/ops/status"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return opsStatus(request); });
     server_.route(QStringLiteral("/api/ops/metrics"), QHttpServerRequest::Method::Get,
@@ -1296,6 +1300,26 @@ QHttpServerResponse CoreServer::audit(const QHttpServerRequest& request) {
     const int limit = qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded).toInt(), 1000);
     return dataRead(request, QStringLiteral("audit.query"), QJsonObject{{"limit", limit}},
                     QStringLiteral("audit.view"));
+}
+
+QHttpServerResponse CoreServer::systemIntegrity(const QHttpServerRequest& request) {
+    return dataRead(request, QStringLiteral("system.integrity"), {}, {}, true);
+}
+
+QHttpServerResponse CoreServer::systemBackup(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requireRoot(context);
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                       .value(QStringLiteral("id")).toString();
+        return jsonResponse(callData(QStringLiteral("system.backup"),
+                                     QJsonObject{{"requesterUserId", requesterId}}).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
 }
 
 QHttpServerResponse CoreServer::createHlsSession(const QHttpServerRequest& request,

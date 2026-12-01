@@ -76,6 +76,8 @@ private:
     QHttpServerResponse permissions(const QHttpServerRequest& request);
     QHttpServerResponse userPermissions(const QHttpServerRequest& request, const QString& userId);
     QHttpServerResponse audit(const QHttpServerRequest& request);
+    QHttpServerResponse systemIntegrity(const QHttpServerRequest& request);
+    QHttpServerResponse systemBackup(const QHttpServerRequest& request);
     QHttpServerResponse opsStatus(const QHttpServerRequest& request);
     QHttpServerResponse opsMetrics(const QHttpServerRequest& request);
     QHttpServerResponse opsAlerts(const QHttpServerRequest& request);

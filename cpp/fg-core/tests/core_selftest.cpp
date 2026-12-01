@@ -337,6 +337,7 @@ private slots:
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
     void userAdministrationRoutes();
+    void systemIntegrityAndBackupRoutes();
     void opsRoutes();
     void agentRunRejectsExtraFieldsBeforeBegin();
     void agentRunPersistsRulesReportAndCompletes();
@@ -939,6 +940,91 @@ void CoreSelftest::userAdministrationRoutes() {
                                         .value(QStringLiteral("params")).toObject();
     QCOMPARE(scopeParams.value(QStringLiteral("userId")).toString(), QStringLiteral("user-new"));
     QCOMPARE(scopeParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+}
+
+void CoreSelftest::systemIntegrityAndBackupRoutes() {
+    const QJsonObject rootUser{{"id", QStringLiteral("user-root")},
+                               {"username", QStringLiteral("root")},
+                               {"displayName", QStringLiteral("Root")},
+                               {"isRoot", true}};
+    const QJsonObject rootContext{{"user", rootUser},
+                                  {"permissions", QJsonArray{}},
+                                  {"siteIds", QJsonArray{}},
+                                  {"authzVersion", 1}};
+    const QJsonObject operatorUser{{"id", QStringLiteral("user-op")},
+                                   {"username", QStringLiteral("operator")},
+                                   {"displayName", QStringLiteral("Operator")},
+                                   {"isRoot", false}};
+    const QJsonObject operatorContext{{"user", operatorUser},
+                                      {"permissions", QJsonArray{}},
+                                      {"siteIds", QJsonArray{}},
+                                      {"authzVersion", 2}};
+    const auto validateRoot = IpcScriptEntry{QStringLiteral("auth.validate"), rootContext, {}, {}};
+    const auto validateOperator =
+        IpcScriptEntry{QStringLiteral("auth.validate"), operatorContext, {}, {}};
+    const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    ScriptedIpcServer dataServer(dataSocket, {
+        validateRoot,
+        {QStringLiteral("system.integrity"),
+         QJsonObject{{"factoryguard", QStringLiteral("ok")},
+                     {"agentScheduler", QStringLiteral("ok")}}, {}, {}},
+        validateRoot,
+        {QStringLiteral("system.backup"),
+         QJsonObject{{"factoryguard", true}, {"agentScheduler", true},
+                     {"backupId", QStringLiteral("20261201120000000")}}, {}, {}},
+        validateOperator,
+        validateRoot,
+    });
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer systemServer;
+    systemServer.setStaticRoot(tempDir_.path());
+    systemServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(systemServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 systemPort = systemServer.port();
+    const QList<QPair<QByteArray, QByteArray>> getHeaders{
+        {"Cookie", "fg_session=session-token"}};
+    const QList<QPair<QByteArray, QByteArray>> writeHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}};
+
+    const HttpResult integrity = request(
+        "GET", QStringLiteral("/api/system/integrity"), getHeaders, {}, systemPort);
+    QCOMPARE(integrity.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(integrity.body).object()
+                 .value(QStringLiteral("factoryguard")).toString(), QStringLiteral("ok"));
+
+    const HttpResult backup = request(
+        "POST", QStringLiteral("/api/system/backup"), writeHeaders,
+        QByteArray(R"({"requesterUserId":"user-op"})"), systemPort);
+    QCOMPARE(backup.status, 200);
+    QCOMPARE(QJsonDocument::fromJson(backup.body).object()
+                 .value(QStringLiteral("backupId")).toString(),
+             QStringLiteral("20261201120000000"));
+
+    const HttpResult nonRoot = request(
+        "POST", QStringLiteral("/api/system/backup"), writeHeaders, {}, systemPort);
+    QCOMPARE(nonRoot.status, 403);
+
+    const HttpResult noCsrf = request(
+        "POST", QStringLiteral("/api/system/backup"),
+        {{"Content-Type", "application/json"}, {"Cookie", "fg_session=session-token"}},
+        {}, systemPort);
+    QCOMPARE(noCsrf.status, 403);
+
+    QVERIFY2(dataServer.wait(8000), "scripted IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("system.integrity"),
+                          QStringLiteral("auth.validate"), QStringLiteral("system.backup"),
+                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate")}));
+    const QJsonObject backupParams = dataServer.requests.at(3)
+                                         .value(QStringLiteral("params")).toObject();
+    QCOMPARE(backupParams.value(QStringLiteral("requesterUserId")).toString(),
              QStringLiteral("user-root"));
 }
 
