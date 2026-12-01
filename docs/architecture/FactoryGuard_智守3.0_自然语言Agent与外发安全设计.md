@@ -193,8 +193,10 @@ POST /api/agent/notifications/email/send
 `fg-data` 在 Agent 数据库中保存：
 
 - `agent_run`、`agent_report_v2`、finding 和 citation；
-- `agent_notification_draft`：请求者、场所、报告、模板、收件人、主题、正文、内容哈希、审核结果、确认令牌哈希、过期时间、状态和结果；
-- 审计事件：`agent.chat.ask`（仅记录意图、快照和结果，不记录原始问题）、`agent.notification.draft`、`agent.notification.confirm`、`agent.notification.send`。
+
+外发草稿 `notification_draft`、`outbox_message` 和 `notification_smtp_config` 放在主库 `factoryguard.db`。草稿创建时只读核验 `agent_scheduler.db` 中的已发布报告；确认与 Outbox 入队必须在主库内完成同一个 `BEGIN IMMEDIATE` 事务，禁止把两个独立 SQLite 连接声称为一个跨库事务。草稿保存请求者、场所、报告引用、模板、收件人、主题、正文、内容哈希、审核结果、确认令牌哈希、过期时间、状态和结果。
+
+审计事件：`notification.draft.create`、`notification.confirm`、`notification.delivery`（仅记录草稿 id、内容哈希、状态和错误码，不记录原始问题、正文、收件人或令牌）。
 
 禁止记录确认令牌明文、SMTP 密码、LLM API key、原始 prompt、完整邮件正文和收件人列表到普通日志。审计详情只记录 draftId、contentHash、状态和错误码。
 

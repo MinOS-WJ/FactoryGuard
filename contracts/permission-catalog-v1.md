@@ -33,6 +33,9 @@ The code-owned catalog is seeded into `fg-data`. Root implicitly owns all permis
 | agent | agent.finding.view | no | no |
 | agent | agent.schedule.manage | yes | no |
 | agent | agent.provider.manage | yes | no |
+| agent | agent.notification.draft | no | no |
+| agent | agent.notification.send | yes | no |
+| integration | integration.smtp.send | yes | no |
 | ops | ops.server.view | no | no |
 | ops | ops.server.detail | no | no |
 | ops | ops.media.view | no | no |
@@ -52,4 +55,6 @@ Dependency rules enforced by the C++ product runtime (`fg-core` and `fg-data`):
 - `ops.server.detail` and `ops.media.view` require `ops.server.view` as the entry permission.
 - Evidence download requires `evidence.view` and `evidence.export` plus site scope.
 - Media preview uses `media.preview.view` plus site scope; `ops.server.view` never grants media access.
+- Email confirmation requires `agent.report.view`, `agent.notification.draft`/`agent.notification.send` as applicable, and `integration.smtp.send`; none is implied by another permission.
+- Root exclusively configures the SMTP transport and recipient-domain allow-list.
 - Only root can grant/revoke permissions or set user site scopes.

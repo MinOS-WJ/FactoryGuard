@@ -345,6 +345,24 @@ Agent 固定快照持久化：
 - `agent.schedule_due`
 - `agent.task_upsert`
 
+外发邮件草稿与一次性确认：
+
+- `notification.draft.create`
+- `notification.draft.get`
+- `notification.confirm`
+- `notification.delivery.get`
+- `notification.delivery.complete`
+- `notification.smtp.config.get`
+- `notification.smtp.config.set`
+
+`notification.draft.create` 只接受已发布报告、固定模板 `situation-email/v1`、1–5 个服务端域白名单收件人、固定审核结构和 Core 计算的 SHA-256 内容哈希。`fg-data` 自行生成 32 字节一次性确认令牌，只在创建响应中返回明文一次，数据库仅保存其 SHA-256。
+
+`notification.confirm` 必须同时校验请求用户、场所范围、`agent.notification.send`、`integration.smtp.send`、草稿所有者、内容哈希、令牌摘要、过期时间和唯一幂等键。草稿状态迁移与 Outbox 入队位于同一个 `factoryguard.db` `BEGIN IMMEDIATE` 事务中；Outbox payload 只保存 `draftId`，不保存正文或收件人。重复确认返回 `CONFLICT`，不得恢复明文令牌或再次入队。
+
+`outbox.claim` 只领取 `PENDING`，以及非 `notification.send` 的到期 `FAILED` 任务；领取使用条件更新并检查影响行数。`notification.send` 一旦领取绝不自动重领。`notification.delivery.get` 仅对已领取、已确认的草稿返回一次投递材料和运行时解密后的 SMTP 配置；`notification.delivery.complete` 只允许 `SENT/FAILED`，并在同一事务更新 Outbox 与草稿状态。失败邮件只能由用户重新起草，不能自动重试。
+
+`notification.smtp.config.set` 仅 root 可调用，密码用 AES-256-GCM 加密保存；普通配置读取只返回 `hasPassword`，不返回密码或密文。审计只记录草稿 id、内容哈希、状态和错误码，禁止记录正文、收件人、令牌或 SMTP 密码。
+
 运维、审计与秘密：
 
 - `ops.ingest_batch`
@@ -357,7 +375,6 @@ Agent 固定快照持久化：
 - `provider.secret.get`
 - `integration.secret.set`
 - `integration.secret.get`
-- `notification.enqueue`
 - `outbox.claim`
 - `outbox.complete`
 - `audit.append`
@@ -448,11 +465,12 @@ v2 Agent 由 `fg-core` 一次性构建固定快照，然后调用 `fg-egress` �
 
 ## 10. 超时、幂等与取消
 
-- 状态写请求必须携带 `idempotencyKey`；重复键返回同一结果。
+- 状态写请求必须携带 `idempotencyKey`；重复键默认返回同一结果。外发确认是安全例外：所有重复确认必须返回 `CONFLICT`，不得再次入队。
 - `fg-core` 为每个请求生成 `traceId`，并在所有下游调用中传播。
 - 客户端断开时，`fg-core` 必须向正在流式传输的模块发送 `CANCEL` 或关闭连接。
 - 模块不得在客户端取消后继续无限缓冲；媒体任务是否继续录像必须由业务状态决定，而不是由 HTTP 连接决定。
 - 数据库写事务和 Outbox 状态转换由 `fg-data` 负责，`fg-core` 不假定跨模块分布式事务。
+- 邮件草稿和 Outbox 必须位于同一 SQLite 数据库，以保证确认与入队原子化；`agent_scheduler.db` 中的报告只用于创建草稿时的只读核验，不参与该事务。
 
 ## 11. 实现门禁
 

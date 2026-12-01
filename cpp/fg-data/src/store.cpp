@@ -164,6 +164,19 @@ CREATE TABLE IF NOT EXISTS outbox_message (
   attempts INTEGER NOT NULL DEFAULT 0, next_retry_at TEXT NOT NULL, lease_until TEXT, last_error TEXT,
   created_at TEXT NOT NULL, sent_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_outbox_due ON outbox_message(status,next_retry_at);
+CREATE TABLE IF NOT EXISTS notification_draft (
+  id TEXT PRIMARY KEY, requester_user_id TEXT NOT NULL, site_id TEXT NOT NULL, report_id TEXT NOT NULL,
+  template_id TEXT NOT NULL, recipients_json TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+  content_hash TEXT NOT NULL, review_json TEXT NOT NULL, confirmation_token_hash TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('DRAFT','REVIEW_FAILED','CONFIRMED','SENDING','SENT','FAILED')),
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL, outbox_id TEXT UNIQUE, sent_at TEXT,
+  failure_code TEXT, failure_detail TEXT);
+CREATE INDEX IF NOT EXISTS ix_notification_draft_requester ON notification_draft(requester_user_id,created_at);
+CREATE INDEX IF NOT EXISTS ix_notification_draft_site_status ON notification_draft(site_id,status,created_at);
+CREATE TABLE IF NOT EXISTS notification_smtp_config (
+  id TEXT PRIMARY KEY CHECK(id='default'), endpoint TEXT NOT NULL, from_address TEXT NOT NULL,
+  username TEXT NOT NULL, password_cipher BLOB NOT NULL, recipient_domains_json TEXT NOT NULL,
+  timeout_seconds INTEGER NOT NULL DEFAULT 15, enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id TEXT, action TEXT NOT NULL, resource_type TEXT NOT NULL,
   resource_id TEXT, result TEXT NOT NULL, detail TEXT, trace_id TEXT, created_at TEXT NOT NULL);
@@ -281,7 +294,10 @@ bool DataStore::seed(QString* error) {
         {"shift.manage","班次","管理班次",true,false},{"event_rule.manage","规则","事件规则",true,false},
         {"agent.view","Agent","查看态势",false,false},{"agent.report.view","Agent","查看报告",false,false},
         {"agent.finding.view","Agent","查看风险",false,false},{"agent.schedule.manage","Agent","巡检计划",true,false},
-        {"agent.provider.manage","Agent","LLM 配置",true,false},{"ops.server.view","运维","服务器总览",false,false},
+        {"agent.provider.manage","Agent","LLM 配置",true,false},
+        {"agent.notification.draft","Agent","起草外发邮件",false,false},
+        {"agent.notification.send","Agent","确认外发邮件",true,false},
+        {"integration.smtp.send","集成","SMTP 外发配置",true,false},{"ops.server.view","运维","服务器总览",false,false},
         {"ops.server.detail","运维","服务器明细",false,false},{"ops.media.view","运维","媒体指标",false,false},
         {"ops.alert.view","运维","告警查看",false,false},{"ops.alert.ack","运维","告警确认",false,false},
         {"ops.alert.manage","运维","告警规则",true,false},{"ops.export","运维","运维导出",false,false},
@@ -352,7 +368,7 @@ QJsonObject DataStore::doctor() const {
     return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},
         {"status",db_&&agentDb_?"READY":"FAILED"},{"started_at",startedAt_},{"checks",checks},{"dependencies",QJsonArray()},
         {"last_error",lastError_.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(lastError_)},
-        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.situation","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack","provider.config.get","provider.config.set","provider.secret.get","integration.secret.set","integration.secret.get","outbox.claim","outbox.complete","notification.enqueue","system.integrity","system.backup"}},
+        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.situation","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack","provider.config.get","provider.config.set","provider.secret.get","integration.secret.set","integration.secret.get","notification.draft.create","notification.draft.get","notification.confirm","notification.delivery.get","notification.delivery.complete","notification.smtp.config.get","notification.smtp.config.set","outbox.claim","outbox.complete","system.integrity","system.backup"}},
         {"metrics",QJsonObject{{"data_dir",dataDir_}}}};
 }
 

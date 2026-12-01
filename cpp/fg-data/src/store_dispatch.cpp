@@ -53,6 +53,7 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
         if(method.startsWith("agent.")) return methodAgent(method,params,e);
         if(method.startsWith("ops.")) return methodOps(method,params,e);
         if(method.startsWith("provider.") || method.startsWith("integration.secret.")) return methodProvider(method,params,e);
+        if(method.startsWith("notification.")) return methodNotification(method,params,e);
         if(method.startsWith("outbox.")) return methodOutbox(method,params,e);
         if(method.startsWith("audit.")) return methodAudit(method,params,e);
         e.code="BAD_REQUEST"; e.message="unknown method: "+method; return {};
@@ -345,6 +346,140 @@ bool DataStore::selftest(QString* error){
     if(findingsError.isError()||findings.value("findings").toArray().size()!=1){if(error)*error="agent findings list failed";return false;}
     const QJsonObject finding=findings.value("findings").toArray().first().toObject();
     if(finding.value("factIds").toArray().size()!=1||finding.contains("confidence")){if(error)*error="agent finding projection failed";return false;}
+    ProjectError unauthorizedDraftError;
+    methodNotification("notification.draft.create",QJsonObject{
+        {"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")},{"templateId","situation-email/v1"},
+        {"recipients",QJsonArray{"ops@example.com"}},{"subject","Selftest situation"},{"body","One incident requires review."},
+        {"contentHash",QString(64,'a')},{"idempotencyKey","selftest-notification:1"},
+        {"review",QJsonObject{{"status","PASSED"},{"validator","agent-outbound/v1"},{"findings",QJsonArray{QJsonObject{{"code","OUTBOUND_POLICY"},{"severity","info"},{"message","content passed outbound policy"}}}}}}
+    },unauthorizedDraftError);
+    if(unauthorizedDraftError.code!="FORBIDDEN"){if(error)*error="notification draft without permission was accepted";return false;}
+    ProjectError smtpConfigError;
+    const QJsonObject smtpConfig=methodNotification("notification.smtp.config.set",QJsonObject{
+        {"requesterUserId","user-root"},{"endpoint","smtps://127.0.0.1:8465"},{"from","factoryguard@example.com"},
+        {"username","smtp-user"},{"password","selftest-smtp-password-never-audit"},{"recipientDomains",QJsonArray{"example.com"}},
+        {"timeoutSeconds",10},{"enabled",true}
+    },smtpConfigError);
+    if(smtpConfigError.isError()||!smtpConfig.value("hasPassword").toBool()){
+        if(error)*error="SMTP configuration setup failed: "+smtpConfigError.message;return false;
+    }
+    ProjectError smtpConfigGetError;
+    const QJsonObject smtpConfigView=methodNotification("notification.smtp.config.get",QJsonObject{{"requesterUserId","user-root"}},smtpConfigGetError);
+    if(smtpConfigGetError.isError()||!smtpConfigView.value("hasPassword").toBool()||smtpConfigView.contains("password")||
+       smtpConfigView.contains("passwordCipher")||smtpConfigView.value("recipientDomains").toArray().size()!=1){
+        if(error)*error="SMTP configuration secret projection failed";return false;
+    }
+    ProjectError notificationPermissionError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},
+        {"permissionKeys",QJsonArray{"agent.view","agent.report.view","agent.notification.draft","agent.notification.send","integration.smtp.send"}}
+    },notificationPermissionError);
+    if(notificationPermissionError.isError()){if(error)*error="notification permission grant failed: "+notificationPermissionError.message;return false;}
+    ProjectError disallowedRecipientError;
+    methodNotification("notification.draft.create",QJsonObject{
+        {"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")},{"templateId","situation-email/v1"},
+        {"recipients",QJsonArray{"ops@outside.invalid"}},{"subject","Selftest situation"},{"body","One incident requires review."},
+        {"contentHash",QString(64,'a')},{"idempotencyKey","selftest-notification:bad-domain"},
+        {"review",QJsonObject{{"status","PASSED"},{"validator","agent-outbound/v1"},{"findings",QJsonArray{QJsonObject{{"code","OUTBOUND_POLICY"},{"severity","info"},{"message","content passed outbound policy"}}}}}}
+    },disallowedRecipientError);
+    if(disallowedRecipientError.code!="BAD_REQUEST"){if(error)*error="notification recipient outside allow-list was accepted";return false;}
+    ProjectError notificationDraftError;
+    const QJsonObject notificationDraft=methodNotification("notification.draft.create",QJsonObject{
+        {"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")},{"templateId","situation-email/v1"},
+        {"recipients",QJsonArray{"ops@example.com"}},{"subject","Selftest situation"},{"body","One incident requires review."},
+        {"contentHash",QString(64,'a')},{"idempotencyKey","selftest-notification:1"},
+        {"review",QJsonObject{{"status","PASSED"},{"validator","agent-outbound/v1"},{"findings",QJsonArray{QJsonObject{{"code","OUTBOUND_POLICY"},{"severity","info"},{"message","content passed outbound policy"}}}}}}
+    },notificationDraftError);
+    if(notificationDraftError.isError()||notificationDraft.value("confirmationToken").toString().isEmpty()||
+       notificationDraft.value("status").toString()!="DRAFT"){
+        if(error)*error="notification draft creation failed: "+notificationDraftError.message;return false;
+    }
+    ProjectError notificationGetError;
+    const QJsonObject notificationView=methodNotification("notification.draft.get",QJsonObject{
+        {"requesterUserId",operatorId},{"draftId",notificationDraft.value("draftId")}
+    },notificationGetError);
+    if(notificationGetError.isError()||notificationView.contains("confirmationToken")||notificationView.contains("confirmationTokenHash")||
+       notificationView.value("recipients").toArray().size()!=1||notificationView.value("body").toString().isEmpty()){
+        if(error)*error="notification draft projection failed";return false;
+    }
+    ProjectError wrongHashError;
+    methodNotification("notification.confirm",QJsonObject{
+        {"requesterUserId",operatorId},{"draftId",notificationDraft.value("draftId")},{"contentHash",QString(64,'b')},
+        {"confirmationToken",notificationDraft.value("confirmationToken")},{"idempotencyKey","selftest-notification:confirm-wrong-hash"}
+    },wrongHashError);
+    if(wrongHashError.code!="FORBIDDEN"){if(error)*error="notification confirmation with wrong hash was accepted";return false;}
+    ProjectError wrongTokenError;
+    methodNotification("notification.confirm",QJsonObject{
+        {"requesterUserId",operatorId},{"draftId",notificationDraft.value("draftId")},{"contentHash",QString(64,'a')},
+        {"confirmationToken",QString(43,'x')},{"idempotencyKey","selftest-notification:confirm-wrong-token"}
+    },wrongTokenError);
+    if(wrongTokenError.code!="FORBIDDEN"){if(error)*error="notification confirmation with wrong token was accepted";return false;}
+    ProjectError confirmError;
+    const QJsonObject confirmed=methodNotification("notification.confirm",QJsonObject{
+        {"requesterUserId",operatorId},{"draftId",notificationDraft.value("draftId")},{"contentHash",QString(64,'a')},
+        {"confirmationToken",notificationDraft.value("confirmationToken")},{"idempotencyKey","selftest-notification:confirm"}
+    },confirmError);
+    if(confirmError.isError()||confirmed.value("status").toString()!="CONFIRMED"||!confirmed.value("queued").toBool()){
+        if(error)*error="notification confirmation failed: "+confirmError.message;return false;
+    }
+    ProjectError replayError;
+    methodNotification("notification.confirm",QJsonObject{
+        {"requesterUserId",operatorId},{"draftId",notificationDraft.value("draftId")},{"contentHash",QString(64,'a')},
+        {"confirmationToken",notificationDraft.value("confirmationToken")},{"idempotencyKey","selftest-notification:confirm-replay"}
+    },replayError);
+    if(replayError.code!="CONFLICT"){if(error)*error="notification confirmation replay was accepted";return false;}
+    if(!exec(db_,"UPDATE outbox_message SET status='SENT',sent_at=created_at WHERE topic<>'notification.send';",nullptr)){
+        if(error)*error="notification outbox isolation setup failed";return false;
+    }
+    ProjectError deliveryClaimError;
+    const QJsonObject deliveryClaim=methodOutbox("outbox.claim",QJsonObject{},deliveryClaimError);
+    if(deliveryClaimError.isError()||!deliveryClaim.value("claimed").toBool()||deliveryClaim.value("topic").toString()!="notification.send"||
+       deliveryClaim.value("aggregateId").toString()!=notificationDraft.value("draftId").toString()||
+       deliveryClaim.value("payload").toObject().size()!=1){
+        if(error)*error="notification outbox claim failed: "+deliveryClaimError.message;return false;
+    }
+    ProjectError duplicateClaimError;
+    const QJsonObject duplicateClaim=methodOutbox("outbox.claim",QJsonObject{},duplicateClaimError);
+    if(duplicateClaimError.isError()||duplicateClaim.value("claimed").toBool()){
+        if(error)*error="CLAIMED notification was exposed for a duplicate send";return false;
+    }
+    ProjectError notificationDeliveryError;
+    const QJsonObject notificationDelivery=methodNotification("notification.delivery.get",QJsonObject{
+        {"outboxId",deliveryClaim.value("id")}
+    },notificationDeliveryError);
+    if(notificationDeliveryError.isError()||notificationDelivery.value("draftId").toString()!=notificationDraft.value("draftId").toString()||
+       notificationDelivery.value("subject").toString()!="Selftest situation"||notificationDelivery.value("body").toString()!="One incident requires review."||
+       notificationDelivery.value("smtp").toObject().value("password").toString()!="selftest-smtp-password-never-audit"){
+        if(error)*error="notification delivery projection failed: "+notificationDeliveryError.message;return false;
+    }
+    ProjectError genericCompleteError;
+    methodOutbox("outbox.complete",QJsonObject{{"id",deliveryClaim.value("id")},{"status","SENT"}},genericCompleteError);
+    if(genericCompleteError.code!="BAD_REQUEST"){if(error)*error="notification outbox accepted generic completion";return false;}
+    ProjectError deliveryCompleteError;
+    const QJsonObject deliveryComplete=methodNotification("notification.delivery.complete",QJsonObject{
+        {"outboxId",deliveryClaim.value("id")},{"status","SENT"}
+    },deliveryCompleteError);
+    if(deliveryCompleteError.isError()||deliveryComplete.value("status").toString()!="SENT"){
+        if(error)*error="notification delivery completion failed: "+deliveryCompleteError.message;return false;
+    }
+    ProjectError duplicateCompleteError;
+    methodNotification("notification.delivery.complete",QJsonObject{{"outboxId",deliveryClaim.value("id")},{"status","SENT"}},duplicateCompleteError);
+    if(duplicateCompleteError.code!="CONFLICT"){if(error)*error="notification delivery completion replay was accepted";return false;}
+    ProjectError sentDraftError;
+    const QJsonObject sentDraft=methodNotification("notification.draft.get",QJsonObject{
+        {"requesterUserId",operatorId},{"draftId",notificationDraft.value("draftId")}
+    },sentDraftError);
+    if(sentDraftError.isError()||sentDraft.value("status").toString()!="SENT"){if(error)*error="notification sent state was not persisted";return false;}
+    ProjectError notificationAuditError;
+    const QJsonObject notificationAudit=methodAudit("audit.query",QJsonObject{{"requesterUserId","user-root"},{"limit",1000}},notificationAuditError);
+    if(notificationAuditError.isError()){if(error)*error="notification audit query failed";return false;}
+    for(const auto& value:notificationAudit.value("audit").toArray()){
+        const QString detail=value.toObject().value("detail").toString();
+        if(detail.contains("ops@example.com")||detail.contains("One incident requires review.")||
+           detail.contains(notificationDraft.value("confirmationToken").toString())||detail.contains("selftest-smtp-password-never-audit")){
+            if(error)*error="notification audit leaked sensitive content";return false;
+        }
+    }
     ProjectError legacyError;
     methodAgent("agent.tool_query",QJsonObject{{"tool","incident.list"}},legacyError);
     if(legacyError.code!="BAD_REQUEST"){if(error)*error="legacy agent tool method was not rejected";return false;}

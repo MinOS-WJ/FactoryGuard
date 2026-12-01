@@ -412,15 +412,50 @@ QJsonObject DataStore::methodProvider(const QString& method,const QJsonObject& p
 
 QJsonObject DataStore::methodOutbox(const QString& method,const QJsonObject& p,ProjectError& e){
     if(method=="outbox.claim"){
-        sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT id,topic,aggregate_type,aggregate_id,payload,idempotency_key,attempts FROM outbox_message WHERE status IN ('PENDING','FAILED') AND next_retry_at<=? ORDER BY next_retry_at LIMIT 1",&s,nullptr)){oerr(e,"INTERNAL","outbox query failed");return {};}sqlite3_bind_text(s,1,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);return QJsonObject{{"claimed",false}};}QJsonObject out{{"claimed",true},{"id",text(s,0)},{"topic",text(s,1)},{"aggregateType",text(s,2)},{"aggregateId",text(s,3)},{"payload",QJsonDocument::fromJson(text(s,4).toUtf8()).object()},{"idempotencyKey",text(s,5)},{"attempts",integer(s,6)}};sqlite3_finalize(s);const QString lease=QDateTime::currentDateTimeUtc().addSecs(60).toString(Qt::ISODateWithMs);if(prepare(db_,"UPDATE outbox_message SET status='CLAIMED',attempts=attempts+1,lease_until=? WHERE id=?",&s,nullptr)){sqlite3_bind_text(s,1,lease.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,out.value("id").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);}return out;
+        if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){oerr(e,"INTERNAL","outbox claim transaction failed");return {};}
+        sqlite3_stmt* s=nullptr;
+        const QString ts=now();
+        if(!prepare(db_,"SELECT id,topic,aggregate_type,aggregate_id,payload,idempotency_key,attempts FROM outbox_message WHERE (status='PENDING' OR (status='FAILED' AND topic<>'notification.send')) AND next_retry_at<=? ORDER BY next_retry_at LIMIT 1",&s,nullptr)){
+            exec(db_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","outbox query failed");return {};
+        }
+        sqlite3_bind_text(s,1,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);exec(db_,"COMMIT;",nullptr);return QJsonObject{{"claimed",false}};}
+        QJsonObject out{{"claimed",true},{"id",text(s,0)},{"topic",text(s,1)},{"aggregateType",text(s,2)},{"aggregateId",text(s,3)},{"payload",QJsonDocument::fromJson(text(s,4).toUtf8()).object()},{"idempotencyKey",text(s,5)},{"attempts",integer(s,6)+1}};
+        sqlite3_finalize(s);
+        const QString lease=QDateTime::currentDateTimeUtc().addSecs(60).toString(Qt::ISODateWithMs);
+        if(!prepare(db_,"UPDATE outbox_message SET status='CLAIMED',attempts=attempts+1,lease_until=? WHERE id=? AND status IN ('PENDING','FAILED')",&s,nullptr)){
+            exec(db_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","outbox claim failed");return {};
+        }
+        sqlite3_bind_text(s,1,lease.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,out.value("id").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool updated=sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(db_)==1;sqlite3_finalize(s);
+        if(!updated){exec(db_,"ROLLBACK;",nullptr);oerr(e,"CONFLICT","outbox task changed concurrently",true);return {};}
+        if(!exec(db_,"COMMIT;",nullptr)){oerr(e,"INTERNAL","outbox claim commit failed");return {};}
+        return out;
     }
-    if(method=="notification.enqueue"){
-        const QString id=newId(),key=p.value("idempotencyKey").toString(),ts=now();if(key.isEmpty()){oerr(e,"BAD_REQUEST","idempotencyKey is required");return {};}
-        const QByteArray payload=QJsonDocument(p.value("payload").toObject()).toJson(QJsonDocument::Compact);
-        sqlite3_stmt* s=nullptr;if(!prepare(db_,"INSERT OR IGNORE INTO outbox_message(id,topic,aggregate_type,aggregate_id,payload,idempotency_key,status,attempts,next_retry_at,created_at) VALUES(?,'notification.send',?,?,?,?,'PENDING',0,?,?)",&s,nullptr)){oerr(e,"INTERNAL","notification enqueue failed");return {};}
-        sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("aggregateType").toString("INCIDENT").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("aggregateId").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,payload.constData(),payload.size(),SQLITE_TRANSIENT);sqlite3_bind_text(s,5,key.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);return QJsonObject{{"enqueued",true},{"idempotencyKey",key}};
-    }    if(method=="outbox.complete"){
-        const QString id=p.value("id").toString(),status=p.value("status").toString("SENT");sqlite3_stmt* s=nullptr;if(!prepare(db_,"UPDATE outbox_message SET status=?,last_error=?,sent_at=CASE WHEN ?='SENT' THEN ? ELSE sent_at END,next_retry_at=? WHERE id=?",&s,nullptr)){oerr(e,"INTERNAL","outbox complete failed");return {};}sqlite3_bind_text(s,1,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("error").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,QDateTime::currentDateTimeUtc().addSecs(30).toString(Qt::ISODateWithMs).toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);return QJsonObject{{"completed",true}};
+    if(method=="outbox.complete"){
+        const QString id=p.value("id").toString(),status=p.value("status").toString();
+        if(!agentId(id)||(status!="SENT"&&status!="FAILED")){oerr(e,"BAD_REQUEST","invalid outbox completion");return {};}
+        if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){oerr(e,"INTERNAL","outbox completion transaction failed");return {};}
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"SELECT topic,status FROM outbox_message WHERE id=?",&s,nullptr)){
+            exec(db_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","outbox query failed");return {};
+        }
+        sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);exec(db_,"ROLLBACK;",nullptr);oerr(e,"NOT_FOUND","outbox task not found");return {};}
+        const QString topic=text(s,0),current=text(s,1);sqlite3_finalize(s);
+        if(topic=="notification.send"){exec(db_,"ROLLBACK;",nullptr);oerr(e,"BAD_REQUEST","notification deliveries require notification.delivery.complete");return {};}
+        if(current!="CLAIMED"){exec(db_,"ROLLBACK;",nullptr);oerr(e,"CONFLICT","outbox task is not claimed");return {};}
+        const QString ts=now(),next=QDateTime::currentDateTimeUtc().addSecs(30).toString(Qt::ISODateWithMs);
+        if(!prepare(db_,"UPDATE outbox_message SET status=?,last_error=?,sent_at=CASE WHEN ?='SENT' THEN ? ELSE sent_at END,next_retry_at=? WHERE id=? AND status='CLAIMED'",&s,nullptr)){
+            exec(db_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","outbox complete failed");return {};
+        }
+        sqlite3_bind_text(s,1,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("error").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,3,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,5,next.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool updated=sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(db_)==1;sqlite3_finalize(s);
+        if(!updated){exec(db_,"ROLLBACK;",nullptr);oerr(e,"CONFLICT","outbox state changed concurrently");return {};}
+        if(!exec(db_,"COMMIT;",nullptr)){oerr(e,"INTERNAL","outbox completion commit failed");return {};}
+        return QJsonObject{{"completed",true},{"id",id},{"status",status}};
     }
     oerr(e,"BAD_REQUEST","unknown outbox method");return {};
 }

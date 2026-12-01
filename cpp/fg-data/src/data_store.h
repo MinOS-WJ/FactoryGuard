@@ -73,5 +73,6 @@ private:
     QJsonObject methodOps(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodProvider(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodOutbox(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodNotification(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodAudit(const QString& method, const QJsonObject& p, ProjectError& e);
 };
