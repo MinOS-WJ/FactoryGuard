@@ -52,6 +52,8 @@ private:
     QString hashToken(const QString& token) const;
     QJsonObject loadIncident(const QString& userId, const QString& incidentId, ProjectError& error, bool includeDetails);
     QJsonObject loadReport(const QString& requesterId, const QString& reportId, ProjectError& error);
+    QJsonObject loadReportWithPermission(const QString& requesterId, const QString& reportId,
+                                         const QString& permission, ProjectError& error);
     bool recoverIdempotent(const QString& actor, const QString& endpoint, const QString& key,
                            QJsonObject& result, ProjectError& error);
     void saveIdempotent(const QString& actor, const QString& endpoint, const QString& key,

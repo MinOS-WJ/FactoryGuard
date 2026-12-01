@@ -264,6 +264,18 @@ bool DataStore::selftest(QString* error){
     reportRequest.insert("requesterUserId","user-root");
     const QJsonObject createdReport=methodAgent("agent.report_create",reportRequest,reportError);
     if(reportError.isError()||createdReport.value("reportId").toString().isEmpty()){if(error)*error="agent report create failed: "+reportError.message;return false;}
+    ProjectError situationPermissionError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},{"permissionKeys",QJsonArray{"agent.view"}}
+    },situationPermissionError);
+    if(situationPermissionError.isError()){if(error)*error="agent situation permission grant failed: "+situationPermissionError.message;return false;}
+    ProjectError situationError;
+    const QJsonObject situation=methodAgent("agent.situation",QJsonObject{
+        {"requesterUserId",operatorId},{"siteId","site-demo"}
+    },situationError);
+    if(situationError.isError()||situation.value("report").toObject().value("id").toString()!=createdReport.value("reportId").toString()){
+        if(error)*error="agent situation did not read the scoped latest report: "+situationError.message;return false;
+    }
     ProjectError taskMismatchError;
     methodAgent("agent.task_upsert",QJsonObject{
         {"taskId","task-selftest"},{"runId",run.value("runId")},{"siteId","site-demo"},

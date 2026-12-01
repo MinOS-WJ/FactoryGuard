@@ -342,6 +342,7 @@ private slots:
     void agentRunPersistsRulesReportAndCompletes();
     void agentRunMarksMissingSourceDegraded();
     void agentRunFinishFailureDoesNotRemainRunning();
+    void agentQueryDefaultsAndSituationPermission();
     void readOnlyBusinessRoutes();
     void deviceManagementRoutes();
     void hlsProxyFlow();
@@ -1461,6 +1462,75 @@ void CoreSelftest::agentRunFinishFailureDoesNotRemainRunning() {
     QCOMPARE(finishParams.value(QStringLiteral("status")).toString(), QStringLiteral("FAILED"));
     QCOMPARE(finishParams.value(QStringLiteral("error")).toString(),
              QStringLiteral("INTERNAL: report insert failed"));
+}
+
+void CoreSelftest::agentQueryDefaultsAndSituationPermission() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-query-defaults"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject context{
+        {"user", QJsonObject{{"id", QStringLiteral("user-agent")},
+                             {"username", QStringLiteral("agent-viewer")},
+                             {"displayName", QStringLiteral("Agent Viewer")},
+                             {"isRoot", false}}},
+        {"permissions", QJsonArray{QStringLiteral("agent.view"),
+                                   QStringLiteral("agent.report.view"),
+                                   QStringLiteral("agent.finding.view")}},
+        {"siteIds", QJsonArray{QStringLiteral("site-demo")}},
+        {"authzVersion", 1}};
+    const IpcScriptEntry validate{QStringLiteral("auth.validate"), context, {}, {}};
+    ScriptedIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {validate,
+         {QStringLiteral("agent.reports.list"), QJsonObject{{"reports", QJsonArray{}}}, {}, {}},
+         validate,
+         {QStringLiteral("agent.findings.list"), QJsonObject{{"findings", QJsonArray{}}}, {}, {}},
+         validate,
+         {QStringLiteral("agent.situation"), QJsonObject{{"report", QJsonValue::Null}}, {}, {}}});
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer agentServer;
+    agentServer.setStaticRoot(tempDir_.path());
+    agentServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(agentServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const QList<QPair<QByteArray, QByteArray>> headers{
+        {"Cookie", "fg_session=session-token"}};
+
+    const HttpResult reports = request(
+        "GET", QStringLiteral("/api/agent/reports?siteId=site-demo"), headers, {},
+        agentServer.port());
+    QCOMPARE(reports.status, 200);
+    const HttpResult findings = request(
+        "GET", QStringLiteral("/api/agent/findings?siteId=site-demo"), headers, {},
+        agentServer.port());
+    QCOMPARE(findings.status, 200);
+    const HttpResult situation = request(
+        "GET", QStringLiteral("/api/agent/situation?siteId=site-demo"), headers, {},
+        agentServer.port());
+    QCOMPARE(situation.status, 200);
+    QVERIFY(QJsonDocument::fromJson(situation.body).object()
+                .value(QStringLiteral("report")).isNull());
+
+    QVERIFY2(dataServer.wait(8000), "scripted agent query IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("agent.reports.list"),
+                          QStringLiteral("auth.validate"), QStringLiteral("agent.findings.list"),
+                          QStringLiteral("auth.validate"), QStringLiteral("agent.situation")}));
+    const QJsonObject reportsParams = dataServer.requests.at(1)
+                                          .value(QStringLiteral("params")).toObject();
+    QCOMPARE(reportsParams.value(QStringLiteral("limit")).toInt(), 50);
+    QCOMPARE(reportsParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+    const QJsonObject findingsParams = dataServer.requests.at(3)
+                                           .value(QStringLiteral("params")).toObject();
+    QCOMPARE(findingsParams.value(QStringLiteral("limit")).toInt(), 100);
+    QCOMPARE(findingsParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+    const QJsonObject situationParams = dataServer.requests.at(5)
+                                            .value(QStringLiteral("params")).toObject();
+    QCOMPARE(situationParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-agent"));
+    QCOMPARE(situationParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
 }
 
 void CoreSelftest::readOnlyBusinessRoutes() {

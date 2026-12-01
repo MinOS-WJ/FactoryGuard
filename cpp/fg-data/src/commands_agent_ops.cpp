@@ -64,8 +64,12 @@ static QJsonArray findingFactIds(sqlite3* db,const QString& reportId,const QStri
 }
 
 QJsonObject DataStore::loadReport(const QString& requesterId,const QString& reportId,ProjectError& e){
+    return loadReportWithPermission(requesterId,reportId,"agent.report.view",e);
+}
+QJsonObject DataStore::loadReportWithPermission(const QString& requesterId,const QString& reportId,
+                                                const QString& permission,ProjectError& e){
     if(requesterId.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
-    if(!authorize(requesterId,"agent.report.view","",e))return {};
+    if(!authorize(requesterId,permission,"",e))return {};
     if(!agentId(reportId,128)){oerr(e,"BAD_REQUEST","invalid reportId");return {};}
     sqlite3_stmt* s=nullptr;
     if(!prepare(agentDb_,"SELECT id,agent_run_id,site_id,snapshot_id,report_type,risk_level,summary,status,data_started_at,data_ended_at,published_at,generated_by,coverage_json,report_json FROM agent_report_v2 WHERE id=?",&s,nullptr)){
@@ -218,6 +222,30 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         const QString auditActor=runRequester.isEmpty()?"factoryguard-agent":runRequester;
         audit(auditActor,"AGENT_REPORT_CREATE","AGENT_REPORT",reportId,"SUCCESS",QString("run=%1 snapshot=%2 risk=%3 findings=%4 citations=%5").arg(runId,snapshotId,risk).arg(findings.size()).arg(citations.size()));
         return QJsonObject{{"reportId",reportId},{"runId",runId},{"snapshotId",snapshotId},{"status","PUBLISHED"},{"publishedAt",publishedAt}};
+    }
+    if(method=="agent.situation"){
+        const QString uid=p.value("requesterUserId").toString();
+        const QString site=p.value("siteId").toString();
+        if(uid.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
+        if(!agentId(uid)){oerr(e,"BAD_REQUEST","invalid requesterUserId");return {};}
+        if(!site.isEmpty()&&!agentId(site)){oerr(e,"BAD_REQUEST","invalid siteId");return {};}
+        if(!authorize(uid,"agent.view",site,e))return {};
+        QString q="SELECT id,site_id FROM agent_report_v2";
+        if(!site.isEmpty())q+=" WHERE site_id=?";
+        q+=" ORDER BY published_at DESC";
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(agentDb_,q,&s,nullptr)){oerr(e,"INTERNAL","agent situation query failed");return {};}
+        if(!site.isEmpty())sqlite3_bind_text(s,1,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        QString reportId;
+        while(sqlite3_step(s)==SQLITE_ROW){
+            const QString rowSite=text(s,1);
+            if(userInSite(uid,rowSite)){reportId=text(s,0);break;}
+        }
+        sqlite3_finalize(s);
+        if(reportId.isEmpty())return QJsonObject{{"report",QJsonValue::Null}};
+        const QJsonObject report=loadReportWithPermission(uid,reportId,"agent.view",e);
+        if(e.isError())return {};
+        return QJsonObject{{"report",report}};
     }
     if(method=="agent.reports.list"){
         const QString uid=p.value("requesterUserId").toString();

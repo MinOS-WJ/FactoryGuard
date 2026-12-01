@@ -188,6 +188,12 @@ bool hasTraversal(const QString& path) {
         || path.endsWith(QStringLiteral("/..")) || path == QStringLiteral("..") || path.contains(QChar::Null);
 }
 
+int queryLimit(const QUrlQuery& query, int defaultValue, int maximum) {
+    const QString raw = query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded);
+    if (raw.isEmpty()) return defaultValue;
+    return qBound(1, raw.toInt(), maximum);
+}
+
 ByteRange parseByteRange(const QByteArray& value, qsizetype size) {
     ByteRange result;
     if (value.isEmpty()) return result;
@@ -1641,12 +1647,6 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
                               "reportType must be situation and siteId is required"};
         }
         requirePermission(context, QStringLiteral("agent.view"), siteId);
-        if (!context.value(QStringLiteral("siteIds")).toArray().contains(siteId)
-            && !context.value(QStringLiteral("user")).toObject()
-                    .value(QStringLiteral("isRoot")).toBool()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
-                              "permission denied"};
-        }
 
         requesterId = context.value(QStringLiteral("user")).toObject()
                           .value(QStringLiteral("id")).toString();
@@ -1812,22 +1812,13 @@ QHttpServerResponse CoreServer::agentSituation(const QHttpServerRequest& request
     try {
         const QJsonObject context = requireSession(request);
         requirePermission(context, QStringLiteral("agent.view"));
-        const QString requesterId = context.value(QStringLiteral("user")).toObject()
-                                        .value(QStringLiteral("id")).toString();
-        const QJsonObject listed = callData(
-            QStringLiteral("agent.reports.list"),
-            QJsonObject{{"requesterUserId", requesterId}, {"limit", 1}}).result;
-        const QJsonArray reports = listed.value(QStringLiteral("reports")).toArray();
-        if (reports.isEmpty()) return jsonResponse(QJsonObject{{"report", QJsonValue::Null}});
-        const QString reportId = reports.first().toObject()
-                                     .value(QStringLiteral("id")).toString();
-        if (reportId.isEmpty()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent report list returned an invalid report"};
-        }
-        return jsonResponse(callData(
-            QStringLiteral("agent.report.get"),
-            QJsonObject{{"requesterUserId", requesterId}, {"reportId", reportId}}).result);
+        const QUrlQuery query(request.url());
+        QJsonObject params{{"requesterUserId",
+                            context.value(QStringLiteral("user")).toObject()
+                                .value(QStringLiteral("id")).toString()}};
+        const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
+        if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
+        return jsonResponse(callData(QStringLiteral("agent.situation"), params).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -1837,11 +1828,7 @@ QHttpServerResponse CoreServer::agentSituation(const QHttpServerRequest& request
 
 QHttpServerResponse CoreServer::agentReports(const QHttpServerRequest& request) {
     const QUrlQuery query(request.url());
-    QJsonObject params{
-        {"limit", qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded)
-                                .toInt(),
-                         100)}
-    };
+    QJsonObject params{{"limit", queryLimit(query, 50, 100)}};
     const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
     if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
     return dataRead(request, QStringLiteral("agent.reports.list"), params,
@@ -1861,11 +1848,7 @@ QHttpServerResponse CoreServer::agentReport(const QHttpServerRequest& request,
 
 QHttpServerResponse CoreServer::agentFindings(const QHttpServerRequest& request) {
     const QUrlQuery query(request.url());
-    QJsonObject params{
-        {"limit", qBound(1, query.queryItemValue(QStringLiteral("limit"), QUrl::FullyDecoded)
-                                .toInt(),
-                         200)}
-    };
+    QJsonObject params{{"limit", queryLimit(query, 100, 200)}};
     const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
     if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
     return dataRead(request, QStringLiteral("agent.findings.list"), params,
