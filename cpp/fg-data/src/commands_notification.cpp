@@ -313,7 +313,11 @@ QJsonObject DataStore::methodNotification(const QString& method,const QJsonObjec
             {"password",QString::fromUtf8(password)},{"timeoutSeconds",static_cast<int>(integer(s,17))}});
         sqlite3_finalize(s);
         if(!prepare(db_,"UPDATE notification_draft SET status='SENDING' WHERE id=? AND status='CONFIRMED'",&s,nullptr)){nerr(e,"INTERNAL","notification state update failed");return {};}
-        sqlite3_bind_text(s,1,draftId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
+        sqlite3_bind_text(s,1,draftId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_DONE||sqlite3_changes(db_)!=1){
+            sqlite3_finalize(s);nerr(e,"CONFLICT","notification state changed concurrently");return {};
+        }
+        sqlite3_finalize(s);
         return out;
     }
     if(method==QStringLiteral("notification.delivery.complete")){

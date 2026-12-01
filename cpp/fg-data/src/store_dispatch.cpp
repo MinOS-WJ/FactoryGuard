@@ -428,6 +428,30 @@ bool DataStore::selftest(QString* error){
         {"confirmationToken",notificationDraft.value("confirmationToken")},{"idempotencyKey","selftest-notification:confirm-replay"}
     },replayError);
     if(replayError.code!="CONFLICT"){if(error)*error="notification confirmation replay was accepted";return false;}
+    ProjectError expiringDraftError;
+    const QJsonObject expiringDraft=methodNotification("notification.draft.create",QJsonObject{
+        {"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")},{"templateId","situation-email/v1"},
+        {"recipients",QJsonArray{"ops@example.com"}},{"subject","Selftest expired situation"},{"body","One incident requires review."},
+        {"contentHash",QString(64,'c')},{"idempotencyKey","selftest-notification:expired-create"},
+        {"review",QJsonObject{{"status","PASSED"},{"validator","agent-outbound/v1"},{"findings",QJsonArray{QJsonObject{{"code","OUTBOUND_POLICY"},{"severity","info"},{"message","content passed outbound policy"}}}}}}
+    },expiringDraftError);
+    if(expiringDraftError.isError()){
+        if(error)*error="expired draft setup failed: "+expiringDraftError.message;return false;
+    }
+    sqlite3_stmt* expiryStatement=nullptr;
+    if(!prepare(db_,"UPDATE notification_draft SET expires_at='2000-01-01T00:00:00.000Z' WHERE id=?",&expiryStatement,nullptr)){
+        if(error)*error="expired draft setup update failed";return false;
+    }
+    sqlite3_bind_text(expiryStatement,1,expiringDraft.value("draftId").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+    const bool expiryUpdated=sqlite3_step(expiryStatement)==SQLITE_DONE&&sqlite3_changes(db_)==1;
+    sqlite3_finalize(expiryStatement);
+    if(!expiryUpdated){if(error)*error="expired draft setup did not update one row";return false;}
+    ProjectError expiredConfirmError;
+    methodNotification("notification.confirm",QJsonObject{
+        {"requesterUserId",operatorId},{"draftId",expiringDraft.value("draftId")},{"contentHash",QString(64,'c')},
+        {"confirmationToken",expiringDraft.value("confirmationToken")},{"idempotencyKey","selftest-notification:expired-confirm"}
+    },expiredConfirmError);
+    if(expiredConfirmError.code!="CONFLICT"){if(error)*error="expired notification draft was confirmed";return false;}
     if(!exec(db_,"UPDATE outbox_message SET status='SENT',sent_at=created_at WHERE topic<>'notification.send';",nullptr)){
         if(error)*error="notification outbox isolation setup failed";return false;
     }
