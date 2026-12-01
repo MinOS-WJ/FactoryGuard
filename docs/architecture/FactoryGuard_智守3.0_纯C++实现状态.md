@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0 纯 C++ 实现状态
 
-> 文档状态：迁移实施基线（Draft）
+> 文档状态：Ubuntu 短时验证基线
 > 快照日期：2026-12-01
 > 代码基线：`develop`（本文件提交时的本地基线与最新 `origin/develop` 对齐，历史分叉不再作为依据）
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
@@ -32,18 +32,18 @@ factoryguard-supervisor
 | 能力 | 状态 | 当前事实 |
 | --- | --- | --- |
 | 七个独立 CMake 工程 | 已建立 | supervisor、fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 均可独立构建 |
-| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；`fg-core` 已提供 owner-only typed v2 生命周期 UDS，正式七模块 manifest 与全流程回收尚待验收 |
+| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；正式七模块 manifest 与正常停止资源回收已通过短时黑盒流程，异常故障注入仍未验证 |
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
-| C++ 固定快照 Agent | 部分实现 | 快照、规则报告、固定 JSON validator 与 fg-data 持久化方法已存在；`fg-core` 的 Agent HTTP 编排、来源采集和失败收口仍需接入 |
+| C++ 固定快照 Agent | 已实现规则主链 | 快照、固定规则报告、固定 JSON validator、fg-data 持久化和 `fg-core` HTTP/WS 编排已接入；tool 字段拒绝和规则模式已通过黑盒流程，LLM Provider 管理路由仍未实现 |
 | fg-egress 外部发送 | 部分实现 | Webhook allow-list 发送已实现并有 selftest；LLM/SMTP/短信仍需最终门禁 |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
 | fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
-| Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。正式七模块 manifest、启动/停止脚本和短时回收仍需补齐 |
+| Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。正式七模块 manifest、启动/停止脚本和正常短时回收已通过黑盒流程 |
 
 状态含义：
 
@@ -90,12 +90,6 @@ GET  /api/ops/metrics
 GET  /api/ops/alerts
 POST /api/ops/alerts/{id}/ack
 POST /api/ops/modules/{name}/restart
-WS   /ws/events
-```
-
-仍未接入的 v2 路由：
-
-```text
 GET  /api/system/integrity
 POST /api/system/backup
 GET  /api/agent/situation
@@ -103,6 +97,12 @@ POST /api/agent/reports/run
 GET  /api/agent/reports
 GET  /api/agent/reports/{id}
 GET  /api/agent/findings
+WS   /ws/events
+```
+
+仍未接入的 v2 路由：
+
+```text
 GET  /api/agent/provider
 PUT  /api/agent/provider
 POST /api/agent/provider/test
@@ -117,10 +117,10 @@ POST /api/agent/provider/test
 | 增量 | 目标 | 完成门禁 |
 | --- | --- | --- |
 | 文档基线 | 明确“已实现 / 部分实现 / 目标”和纯 C++ 进程树 | ADR、状态文档、模块 README、契约不互相矛盾 |
-| 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 已完成；仍需黑盒覆盖未知键、未知用户、未知场所和越权请求 |
-| 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由和聚合 health 已接入；system integrity/backup 仍未实现 |
-| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 快照/report/validator/持久化已具备；`fg-core` HTTP 编排和宿主来源采集仍为 PARTIAL |
-| 生命周期 | supervisor 正式七模块 manifest、依赖就绪、启动/停止顺序、v2 shutdown | 停止后 PID、PGID、socket、临时文件全部回收 |
+| 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 写路由、单 root、逐用户权限和场所范围已通过短时黑盒流程 |
+| 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由、聚合 health、system integrity 和 runtime-only backup 已通过短时黑盒流程 |
+| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；LLM Provider 管理仍未实现 |
+| 生命周期 | supervisor 正式七模块 manifest、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，异常故障注入未验证 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
 
 ### 3.2 Agent 的最小语义
@@ -144,26 +144,26 @@ POST /api/agent/provider/test
 
 已冻结采用统一 8 字节 typed v2 帧：业务模块只接受 v2 JSON 控制帧，supervisor 与各模块管理面也使用 v2。v1 编解码只供显式兼容测试，不是产品默认协议。
 
-正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；正式七模块 manifest 仍是当前生命周期收口的首要缺口。
+正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；正式七模块 manifest 和正常停止回收已通过短时黑盒流程，异常进程故障注入仍待补验。
 
 ## 5. 已验证与未验证
 
 已经记录过的 Ubuntu 验证包括：
 
-- 七个 C++ 工程独立 CMake 配置、构建和 CTest。
-- `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流和 WebSocket 夹具。
-- fg-data root 初始化、登录、Agent 持久化等 selftest。
+- 七个 C++ 工程独立 CMake 配置、构建和 11 项 CTest，全部通过。
+- `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket 和 Agent 夹具。
+- fg-data root 初始化、登录、权限、Agent 持久化等 selftest。
 - fg-egress Webhook allow-list 发送 selftest。
-- `stability_test.py --help`、Linux `/proc` 进程指标测试、Python 工具 ruff/mypy/pytest 和 Vue 生产构建。
+- Python 工具 ruff/mypy/pytest、`stability_test.py --help` 和 Vue 生产构建。
+- `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、事件、险情、10652678 字节 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告、integrity/backup、权限/场所边界和正常停止回收。
 
 仍未验证或未完成：
 
-- 七模块正式 manifest 的完整启动、依赖就绪、停止和重复重启。
-- 真实 `fg-core` 主链的 4 路 RTSP、HLS 音视频、事件到 MP4、Range、SHA-256 和 WebSocket 全流程。
-- fg-core 的 C++ Agent 路由、系统完整性和备份路由。
+- HLS AAC 音频端到端、真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
+- 异常进程崩溃、SIGKILL、磁盘满、socket 半关闭、慢客户端背压和重复故障恢复。
 - 两小时稳定性测试。
-- 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
 - Ubuntu 22.04/24.04 独立回归。
+- fg-egress LLM/SMTP/短信发送和 `/api/agent/provider*` 路由。
 
 ## 6. 完成门禁
 

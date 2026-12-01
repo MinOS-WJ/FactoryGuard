@@ -1,16 +1,51 @@
 # Simulators
 
-外部测试工具，不属于产品安装包。
+外部测试工具，不属于产品安装包或正式 supervisor 进程树。
+
+## 工具
 
 - `rtsp_source.py`：MediaMTX/FFmpeg 推流运行时，默认读取 `videos-for-test/` 下的 MP4/MOV/MKV，不足 4 路时循环复用；没有素材时退回 testsrc2 合成画面，可用 `--synthetic` 强制合成源。
-- `rtsp_cli.py`：图形化启动入口。直接运行会打开控制窗口，可选择 1-4 路通道并启动/停止推流；加 `--headless` 时作为主程序启动器的隐藏运行时。
-- `stability_test.py`：创建 4 路 HLS、触发一次事件切片、每 30 秒记录健康/媒体/进程指标，输出 `logs/stability-*`。
+- `rtsp_cli.py`：图形化启动入口。直接运行会打开控制窗口，可选择 1-4 路通道并启动/停止推流；加 `--headless` 时作为测试运行时。
+- `stability_test.py`：创建 4 路 HLS、触发一次事件切片、每 30 秒记录健康/媒体/进程指标，输出 `logs/stability-*`。本轮未执行两小时压测。
+- `event_control_sim.py`：向运行中的 fg-core 发送模拟设备事件。
+- `full_flow_smoke.py`：七进程纯 C++ 短时黑盒验收，启动 4 路合成 RTSP，验证登录、HLS、事件、险情、MP4 证据、权限、WebSocket、Agent、integrity/backup 和停止回收。
 
-MediaMTX 是独立 Linux x86_64 可执行程序，不是 Python 库。FFmpeg 默认使用系统 `/usr/bin/ffmpeg`，可用 `FG_FFMPEG` 覆盖；FFmpeg CLI 只用于测试源，产品媒体路径由 `fg-media` 直接链接系统 libav。
+MediaMTX 是独立 Linux x86_64 可执行程序，不是 Python 库。FFmpeg 默认使用系统 `/usr/bin/ffmpeg`，可用 `FG_FFMPEG` 覆盖；FFmpeg CLI 只用于测试源，产品媒体路径由 `fg-media` 直接链接系统 libav。MediaMTX 可用 `FG_MEDIAMTX` 指定。
+
+## 依赖
+
+- Python 3.12+。
+- 测试依赖由仓库 `requirements-test.txt` 固定：`httpx`、`websockets`、`pytest`、`ruff`、`mypy`。
+- 系统 FFmpeg 与 Linux MediaMTX 可执行文件。
+- 七个 C++ 工程已构建到 `cpp/<module>/build/`，Vue 已生成 `web/dist/`。
+
+## 七进程短时全流程
+
+先完成构建与前端产物：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+./scripts/verify_linux.sh
+```
+
+再执行黑盒流程：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+.venv/bin/python simulators/full_flow_smoke.py
+```
+
+默认流程包含约 50 秒证据预录，通常需要约 1.5-3 分钟；成功输出包含 incident、evidence、Agent report 和 backup ID。可用 `--pre-roll-seconds`、`--hls-timeout-seconds`、`--evidence-timeout-seconds` 调整测试窗口，用 `--json` 输出机器可读摘要。
+
+该脚本使用临时数据目录、随机端口和运行时生成的秘密，不会把数据库、密钥、媒体或证据写入仓库。它验证短时视频主链和正常停止回收，不覆盖两小时稳定性、真实摄像头、HLS AAC 音频、异常崩溃或慢客户端背压。
 
 ## 图形化使用
 
-在 Linux 开发环境中运行 `python3 simulators/rtsp_cli.py` 打开控制窗口：
+在 Linux 开发环境中运行：
+
+```bash
+.venv/bin/python simulators/rtsp_cli.py
+```
 
 Linux 下需要 `python3-tk` 和 `xdg-utils`；日志目录通过 `xdg-open` 打开。
 

@@ -24,9 +24,9 @@
 
 ### v2 当前运行依赖
 
-- `qt6-httpserver-dev`：Ubuntu 系统包版本 `6.10.2-4build1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` M1 HTTP 原型，内部夹具验证 keep-alive、SPA fallback、Range/HEAD 和分块流；真实 HLS/MP4、背压和慢客户端主链仍需验收。
-- `qt6-websockets-dev`：Ubuntu 系统包版本 `6.10.2-1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` M1 WebSocket hello/ping/pong 原型；鉴权、撤销和慢客户端主链仍需验收。
-- M1 夹具通过不等于真实产品主链通过。若后续主链无法满足流式、背压和取消要求，必须先通过 ADR 变更选择替代方案，不得静默恢复 Python 网络层。
+- `qt6-httpserver-dev`：Ubuntu 系统包版本 `6.10.2-4build1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` HTTP、SPA、Range/HEAD、分块流、HLS/MP4 代理和七进程短时黑盒流程；慢客户端背压和异常取消仍未验证。
+- `qt6-websockets-dev`：Ubuntu 系统包版本 `6.10.2-1`，来源 Ubuntu `resolute/universe`。已用于 `fg-core` 鉴权 WebSocket、权限/场所过滤和短时事件推送；慢客户端和异常断连压力仍未验证。
+- 短时主链通过不等于长期稳定性和慢客户端验收通过。若后续主链无法满足流式、背压和取消要求，必须先通过 ADR 变更选择替代方案，不得静默恢复 Python 网络层。
 - 发布前仍必须复核实际链接模块的版权文件、许可证和发行合规结论。
 
 ## OpenSSL
@@ -52,17 +52,13 @@ Linux 发行或重新打包前必须复核最终分发组合，并随附许可�
 
 ## Python 工具依赖（非产品运行时）
 
-- FastAPI 0.165.0 — MIT
-- Uvicorn 0.54.0 — BSD-3-Clause
-- Pydantic 2.14.4 — MIT
 - HTTPX 0.29.0 — BSD-3-Clause
 - websockets 17.4 — BSD-3-Clause
-- python-dotenv 1.2.4 — BSD-3-Clause
 - pytest 9.1.1 — MIT
-- pytest-asyncio 1.5.0 — Apache-2.0
+- mypy 2.4.1 — MIT
 - Ruff 0.17.6 — MIT
 
-这些依赖只用于模拟器、黑盒测试和开发验证，不属于七个 C++ 产品进程；不得直接访问产品 SQLite、媒体/证据文件或设备协议。
+这些依赖只用于模拟器、黑盒测试和开发验证，不属于七个 C++ 产品进程；不得直接访问产品 SQLite、媒体/证据文件或设备协议。测试依赖版本固定在 `requirements-test.txt` 和 `pyproject.toml`。
 
 ## Frontend
 

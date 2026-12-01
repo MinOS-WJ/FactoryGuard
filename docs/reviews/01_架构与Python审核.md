@@ -56,8 +56,8 @@ rg -n "FG_RUN_DIR|FG_IPC_DIR|XDG_RUNTIME_DIR|SO_PEERCRED" cpp contracts docs
 rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-supervisor cpp/fg-egress simulators
 ```
 
-注意：Python 只允许用于模拟器、黑盒测试和开发验证，不得启动或据此宣称 v2 已通过；当前产品链路只以七个 C++ 进程和黑盒结果为准。两小时稳定性测试本阶段未执行。
+注意：Python 只允许用于模拟器、黑盒测试和开发验证；可以运行黑盒流程，但不得进入产品进程树或产品网络路径。当前产品链路只以七个 C++ 进程和 `simulators/full_flow_smoke.py` 的可复现结果为准。两小时稳定性测试本阶段未执行。
 
 ## 审核结论
 
-架构边界、权限、Agent 写权限、密钥泄露、模块绕过 `fg-core`、v2 契约被误报为已实现一律 P0。HLS/WS/停止回收或依赖门禁不完整为 P1。
+架构边界、权限、Agent 写权限、密钥泄露、模块绕过 `fg-core`、v2 契约被误报为已实现一律 P0。HLS AAC 音频、慢客户端背压、异常恢复或依赖门禁不完整为 P1。

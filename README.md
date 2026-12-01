@@ -8,7 +8,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 - 运行时目标：`factoryguard-supervisor` + `fg-core` + `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
 - Python 只用于模拟器、黑盒测试和开发验证，不进入正式启动脚本、产品进程树或产品网络路径。
-- 核心路由、七模块 IPC、SQLite、媒体字节代理、权限和固定快照 Agent 正在按状态文档逐项收口；未通过短时全流程的能力仍标为 `PARTIAL`。
+- 七进程 manifest、核心路由、七模块 IPC、SQLite、媒体字节代理、权限和固定快照 Agent 已通过短时黑盒流程；两小时稳定性、真实摄像头、HLS 音频和 fg-egress LLM/SMTP/短信仍未完成。
 - Agent 是“固定状态快照 + 固定提示词 + 固定 JSON 报告 + validator + 规则降级”；不存在 tool-call、自由查询、历史会话或自动处置。
 
 目标拓扑：
@@ -66,7 +66,7 @@ docs/                   架构、审核、测试和迁移文档
 - Python 3.14.4 仅用于模拟器、黑盒测试和开发验证。
 - Node/npm 仅作为 Linux 构建工具。
 
-Qt HttpServer `6.10.2-4build1` 和 Qt WebSockets `6.10.2-1` 已作为 Ubuntu 系统包安装。`fg-core-selftest` 覆盖 HTTP/WS、Range/HEAD 和分块流夹具；真实 HLS/MP4、权限化 WS 推送和短时全流程仍以最新验收报告为准。不得把夹具结果写成完整主链通过，也不得回退到 Python 网络层。
+Qt HttpServer `6.10.2-4build1` 和 Qt WebSockets `6.10.2-1` 已作为 Ubuntu 系统包安装。`fg-core-selftest` 覆盖 HTTP/WS、Range/HEAD 和分块流夹具；七进程短时流程已验证 HLS/视频 MP4、权限化 WS、Agent、integrity/backup 和正常停止回收。慢客户端背压、HLS 音频、长期稳定性和真实摄像头仍以最新验收报告为准，不得回退到 Python 网络层。
 
 安装基础依赖：
 
@@ -121,7 +121,14 @@ cd /home/fgdev/workspace/FactoryGuard
 
 正式入口只允许启动 `factoryguard-supervisor`；由正式七模块 manifest 拉起 `fg-data → fg-ops → fg-device → fg-media → fg-egress → fg-core`，停止顺序相反。启动/停止脚本以仓库 `scripts/start_linux.sh`、`scripts/stop_linux.sh` 和验收报告为准。
 
-模拟 RTSP、事件和黑盒 HTTP/WS 测试可以由 Python 工具独立启动，但 Python 不得成为 supervisor 的子进程或产品网络依赖。测试账号与 root 初始化密钥只在运行时生成，禁止提交或打印秘密。本轮只跑短时全流程，不执行两小时稳定性压测。
+模拟 RTSP、事件和黑盒 HTTP/WS 测试可以由 Python 工具独立启动，但 Python 不得成为 supervisor 的子进程或产品网络依赖。测试账号、root 初始化密钥和模拟器令牌只在运行时生成，禁止提交或打印秘密。本轮只跑短时全流程，不执行两小时稳定性压测。
+
+完整短时黑盒流程：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+.venv/bin/python simulators/full_flow_smoke.py
+```
 
 ## 标准验收
 
@@ -131,8 +138,10 @@ git diff --check
 bash -n scripts/verify_linux.sh
 ./scripts/verify_linux.sh
 .venv/bin/python simulators/stability_test.py --help
-.venv/bin/python -m pytest simulators/tests/test_stability_test.py -q
+.venv/bin/python simulators/full_flow_smoke.py --help
 .venv/bin/python -m ruff check simulators
+.venv/bin/python -m mypy simulators
+.venv/bin/python -m pytest -q simulators/tests
 ```
 
 验收事实、已知缺陷和未执行项见 `docs/testing/验收报告.md` 与 `docs/testing/已知问题.md`。

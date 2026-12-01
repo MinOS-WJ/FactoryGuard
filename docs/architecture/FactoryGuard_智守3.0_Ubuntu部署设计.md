@@ -1,7 +1,7 @@
 # FactoryGuard 智守 3.0 Ubuntu 部署设计
 
-> 文档版本：V2.0
-> 修订日期：2026-11-30
+> 文档版本：V2.1
+> 修订日期：2026-12-01
 > 状态：纯 C++ 当前部署基线；未完成能力按 PARTIAL/TARGET 标记
 > 关联：`ADR-001-pure-cpp-backend.md`、`contracts/ipc-v2-draft.md`
 
@@ -228,9 +228,9 @@ testbuild-linux/
 1. 七个 C++ 工程均独立配置、构建通过，CTest 通过；夹具通过不等于产品主链完成。
 2. Python ruff/mypy/pytest 只检查模拟器、黑盒测试和开发工具。
 3. Vue 生产构建通过。
-4. 纯 C++ 短时全流程：登录、4 路模拟 RTSP、HLS、事件、险情、MP4、权限、WebSocket、Agent、停止回收。
+4. 纯 C++ 短时视频全流程：登录、4 路模拟 RTSP、HLS 视频、事件、险情、MP4、权限、WebSocket、Agent、正常停止回收。
 5. 未覆盖项在报告中标注 `PARTIAL / TARGET / NOT RUN`。
-6. 额外验证 HLS 音频、MP4 Range、慢客户端、WS 权限过滤和 supervisor 停止回收。
+6. HLS AAC 音频、慢客户端背压、异常退出和重复恢复仍需单独验证；本轮只有短时视频主链和正常停止回收证据。
 7. 本轮不执行两小时稳定性压测、真实摄像头兼容矩阵、正式安装包和 systemd 服务化。
 8. 测试账号和初始化密钥只在运行时生成；不得写入文档、日志或提交。
 

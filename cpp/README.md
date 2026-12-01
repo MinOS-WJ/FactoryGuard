@@ -32,7 +32,7 @@ factoryguard-supervisor
 - 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
 - 每个模块独立 CMake、独立进程、独立 UDS、独立 `doctor`、独立 CTest 和独立重启。
 - 七个产品进程统一使用 8 字节 typed v2 控制帧；v1 的 4 字节长度前缀只保留在显式兼容测试和历史契约中，不是产品默认协议。
-- 用户写入、运维/系统聚合、固定快照 Agent、正式七模块生命周期和短时全流程仍按状态文档逐项收口。
+- 用户写入、运维/系统聚合、固定快照 Agent、正式七模块生命周期和正常短时回收已通过黑盒流程；异常故障注入、HLS AAC 音频矩阵和长期稳定性仍按状态文档保留为未验证。
 - 迁移状态以 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md` 为单一事实来源。
 
 ## 构建
@@ -47,3 +47,12 @@ done
 ```
 
 构建只使用 Ubuntu 原生 GCC/G++、系统 Qt/OpenSSL/libav 和仓库内 SQLite amalgamation；不提交 Windows DLL、import library、构建目录或第三方二进制压缩包。
+
+短时全流程入口：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+.venv/bin/python simulators/full_flow_smoke.py
+```
+
+该命令要求七个工程已构建、`web/dist` 已生成，并准备 Linux MediaMTX 与系统 FFmpeg 测试工具；两者不属于产品运行时。

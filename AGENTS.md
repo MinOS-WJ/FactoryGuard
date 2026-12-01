@@ -40,10 +40,10 @@
 
 | 目录 | 产品职责 | 当前状态 |
 | --- | --- | --- |
-| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | 核心能力已实现；正式七模块 manifest 与短时全流程回收为 PARTIAL |
-| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 主要 HTTP/WS 路由已实现；Agent/system 路由与权限化 WS 推送为 PARTIAL |
+| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | 正式七模块 manifest、依赖就绪、正常停止和短时资源回收已通过黑盒流程；异常故障注入未验证 |
+| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 主要 HTTP/WS 路由已实现；system、固定快照 Agent 和权限化 WS 已通过短时黑盒流程；Provider 管理路由未实现 |
 | `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | v2 IPC 原型已实现；真实厂商矩阵未验证 |
-| `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC 与字节传输原型已实现；HLS 音视频和真实媒体矩阵未验证 |
+| `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC、HLS 视频和 MP4 证据已通过短时黑盒流程；HLS AAC 音频、慢客户端和真实媒体矩阵未验证 |
 | `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | v2 IPC 已实现并有 CTest；系统完整性和备份 API 已具备 |
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
 | `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list 已实现；LLM/SMTP/短信为 PARTIAL |
@@ -78,12 +78,11 @@
 
 ## 6. 当前收口顺序
 
-1. 完成 fg-core 的 system/Provider/固定快照 Agent 路由和失败收口。
-2. 完成 WebSocket 权限与场所过滤、可信 siteId 和 `evidence.ready`。
-3. 完成 supervisor `--shutdown`、正式七模块 manifest、Linux 启动/停止脚本和回收测试。
-4. 清理 Web、模拟器和文档中的 Python 当前运行时语义。
-5. 运行七模块构建/CTest、静态检查、Vue 构建和短时全流程黑盒验收。
-6. 两小时稳定性、真实摄像头兼容和 Ubuntu 22.04/24.04 回归保持未执行。
+1. 完成 `fg-egress` 的 LLM、SMTP、短信发送和 `/api/agent/provider*` 路由。
+2. 补齐 HLS AAC 音频端到端验证，并明确视频通过不能替代音视频矩阵。
+3. 执行异常崩溃、SIGKILL、磁盘满、UDS 半关闭、慢客户端背压和重复恢复测试。
+4. 七模块构建/CTest、静态检查、Vue 构建和短时全流程黑盒验收已通过；后续修改须重跑受影响门禁。
+5. 两小时稳定性、真实摄像头兼容和 Ubuntu 22.04/24.04 回归保持未执行。
 
 不得为真实摄像头兼容、复杂日报、多智能体、正式安装包或未验证的“纯 C++ 完成”声明牺牲主链。M1 原型不通过时必须先修改 ADR，不得静默换方案或回退 Python 网络层。
 

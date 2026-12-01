@@ -1,6 +1,6 @@
 # ADR-001：FactoryGuard 3.0 纯 C++ 后端与总分模块拓扑
 
-- 状态：Accepted for implementation；M1 原型已通过，M2 骨架部分完成，M3+ 尚未完成
+- 状态：Accepted for implementation；纯 C++ 七进程短时视频主链已通过，完整产品门禁仍待音频、出口能力和长期稳定性验收
 - 日期：2026-11-30
 - 决策者：项目负责人
 - 影响范围：运行架构、IPC、构建、Agent、测试、部署和后续模块拆分
@@ -45,23 +45,23 @@ factoryguard-supervisor
 
 因此：
 
-- `fg-core` 已代理 bootstrap/login、频道、设备、HLS、事件、险情、证据和主要查询路由，均有 CTest 夹具。
+- `fg-core` 已代理 bootstrap/login、频道、设备、HLS、事件、险情、证据、权限、运维、系统、Agent 和 WebSocket 主路由，并有 CTest 与短时黑盒覆盖。
 - fg-core、四个业务模块、fg-egress 与 supervisor 已统一使用 typed v2 帧；v1 编解码只在显式兼容测试中保留。
 - `fg-data` 已持久化固定 Agent 报告，并拒绝旧 `agent.tool_*` / `agent.context.*` 请求。
-- Python v1 Gateway/launcher 仍可作为历史回归和工具路径，但不再是纯 C++ 产品验收依据。
-- 用户写入、运维/系统聚合、固定快照 Agent、正式七模块 manifest、依赖就绪和停止顺序仍须收口。
+- `python/` 产品栈已删除；Python 只保留模拟器、黑盒测试和开发工具。
+- 用户写入、运维/系统聚合、固定快照 Agent、正式七模块 manifest、依赖就绪、正常停止回收和短时视频主链已通过黑盒流程。
 
 ### 2.2 当前实施进度
 
 | 阶段 | 状态 | 事实 |
 | --- | --- | --- |
 | M0 文档与契约冻结 | 已建立 | ADR、IPC v2、HTTP v2、Agent Snapshot 契约已建立；按实现进度逐项标记 `IMPLEMENTED / PARTIAL / TARGET`。 |
-| M1 HTTP/WS 与服务边界 | 部分通过 | `fg-core-selftest` 覆盖 health、SPA 路径安全、Keep-Alive、Range/HEAD、分块流和 WebSocket；产品 HLS/MP4 仍需真实短时流程。 |
-| M2 supervisor / fg-egress | 骨架已实现，集成待完成 | 进程组、PID、日志、重启和服务端 CTest 已有；正式七模块 manifest、依赖就绪和业务 shutdown 兼容待完成。Webhook allow-list 已实现，LLM/SMTP/短信仍待门禁。 |
+| M1 HTTP/WS 与服务边界 | 短时主链通过 | `fg-core-selftest` 覆盖 health、SPA 路径安全、Keep-Alive、Range/HEAD、分块流和 WebSocket；七进程流程已验证 HLS/视频 MP4 和权限化 WS。HLS 音频、慢客户端与长期稳定性未验证。 |
+| M2 supervisor / fg-egress | 生命周期短时通过；出口部分完成 | 正式七模块 manifest、依赖就绪、停止顺序和正常资源回收已通过黑盒流程；异常故障注入待补。Webhook allow-list 已验证，LLM/SMTP/短信和 Provider 管理路由仍未实现。 |
 | M3 四模块协议 | 已实现 | fg-core 与四个业务模块统一使用 typed v2；fg-media 使用 transfer UUID、BINARY_CHUNK 和 BINARY_END。 |
-| M4-M7 业务迁移与收口 | 部分完成 | login、频道、媒体、险情、证据和事件已有路由；用户写权限、运维/系统、C++ Agent 和停止回收仍在收口。 |
+| M4-M7 业务迁移与收口 | 短时视频主链完成 | login、频道、媒体、险情、证据、事件、用户写权限、运维/系统、C++ Agent、权限化 WS 和停止回收均已通过短时黑盒流程；音频、真实设备、异常恢复和长期稳定性仍待验证。 |
 
-因此当前仓库正处在“C++ 主链可验证、产品入口尚未正式切换”的阶段。任何文档、doctor 或验收报告都必须引用实现状态文档，不得把部分能力写成纯 C++ 全流程已完成。
+因此当前仓库已经完成“纯 C++ 七进程短时视频主链”验收，但尚未满足完整产品完成门禁：HLS 音频、fg-egress LLM/SMTP/短信、异常故障注入、真实摄像头和两小时稳定性仍未验证。任何文档、doctor 或验收报告都必须引用实现状态文档，不得把短时主链写成完整产品验收通过。
 
 ### 2.3 v2 完成条件
 
@@ -261,7 +261,7 @@ Agent 不是自主工具型 Agent。v2 首版不创建独立 Agent 进程，也�
 - OpenSSL 3.5.5 已安装。
 - 系统 libav/FFmpeg 8.0.1 已安装，`fg-media` 使用 `pkg-config` 直接链接系统 shared libav。
 - SQLite 3.54.1 amalgamation 已固定在仓库，只有 `fg-data` 编译并打开。
-- Qt HttpServer 6.10.2 和 Qt WebSockets 6.10.2 已通过 Ubuntu 官方包安装；`fg-core-selftest` 已实际通过，但只证明协议/服务端能力，不证明真实媒体链接入。
+- Qt HttpServer 6.10.2 和 Qt WebSockets 6.10.2 已通过 Ubuntu 官方包安装；CTest 和七进程短时流程均已实际通过，慢客户端、背压和长期稳定性仍未验证。
 
 构建约束：
 
@@ -275,7 +275,7 @@ Agent 不是自主工具型 Agent。v2 首版不创建独立 Agent 进程，也�
 | 阶段 | 目标 | 不满足时的处理 |
 | --- | --- | --- |
 | M0 | 冻结 v2 ADR、IPC、HTTP、Agent 快照和验收边界 | 不开始删除 Python |
-| M1 | 安装并验证 Qt HttpServer/WebSockets；完成 HTTP/Range/WS/分块流原型 | 已通过内部夹具；真实 HLS/MP4 仍属 M4 |
+| M1 | 安装并验证 Qt HttpServer/WebSockets；完成 HTTP/Range/WS/分块流原型 | HTTP/WS 和短时媒体主链已通过；音频与长期稳定性仍属后续验证 |
 | M2 | 建立 supervisor、fg-core、fg-egress 独立骨架和 doctor | 不接入业务 |
 | M3 | 将 fg-data/fg-ops/fg-device/fg-media 适配 v2 星型 IPC | 保留 v1 契约，不破坏现状 |
 | M4 | `fg-core` 完成登录、频道、HLS、险情、证据、权限、运维、WS | 逐路由迁移，保持前端可用 |
@@ -288,7 +288,7 @@ Agent 不是自主工具型 Agent。v2 首版不创建独立 Agent 进程，也�
 ### 11.1 必须实际执行
 
 - 7 个 v2 进程独立构建、独立 CTest、独立 doctor。
-- `fg-core` HTTP/WS/HLS/Range 原型和完整主链。
+- `fg-core` HTTP/WS/HLS/Range selftest 和七进程短时完整视频主链。
 - 4 路模拟 RTSP、HLS 视频和音频、事件到险情、MP4 证据、下载和 SHA-256。
 - 权限、场所范围、WebSocket、Agent 快照、规则降级、停止回收。
 - `git diff --check`、`bash -n scripts/verify_linux.sh`、`./scripts/verify_linux.sh`、`stability_test.py --help`。
@@ -304,12 +304,12 @@ Agent 不是自主工具型 Agent。v2 首版不创建独立 Agent 进程，也�
 
 | 风险 | 影响 | 控制 |
 | --- | --- | --- |
-| Qt HttpServer 只在夹具上验证流式和背压 | 真实 HLS/MP4 仍可能失败 | M1 夹具已通过；M4 必须用真实媒体片段复验 Range、取消和慢客户端 |
+| Qt HttpServer 慢客户端和异常取消尚未验证 | 长时间播放或网络抖动下可能出现阻塞/资源累积 | 短时 HLS/MP4 主链已通过；后续必须做真实媒体 Range、取消、慢客户端和故障注入 |
 | `fg-core` 职责过大 | 变成单体核心 | 只保留编排和代理；数据、媒体、设备、出口分离；按契约测试 |
 | 7 个进程增加运维复杂度 | 启动和停止更复杂 | supervisor 统一生命周期；独立 doctor；无共享库 |
 | 固定快照信息不足 | Agent 报告质量受限 | 明确信息缺口；规则降级；不赋予 LLM 查询能力 |
 | libav 音频路径缺陷 | HLS 音频不可用 | 列为当前 P1；v2 媒体验收必须覆盖 AAC |
-| 进程停止不可靠 | 孤儿进程和 socket 残留 | 强制 shutdown → TERM → KILL → PID 复核 |
+| 异常进程停止不可靠 | 孤儿进程和 socket 残留 | 正常短时回收已验证；继续执行 shutdown → TERM → KILL → PID 复核并补故障注入 |
 | Ubuntu 包许可和发行组合 | 合规风险 | 记录来源/版本/许可证；发行前复核 |
 
 ## 13. 结论
