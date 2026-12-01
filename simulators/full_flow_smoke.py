@@ -1,0 +1,1006 @@
+#!/usr/bin/env python3
+"""Black-box smoke test for the seven-process FactoryGuard C++ runtime."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar, cast
+
+import httpx
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CORE_MODULES = (
+    "fg-data",
+    "fg-ops",
+    "fg-device",
+    "fg-media",
+    "fg-egress",
+    "fg-core",
+)
+ALL_PROJECTS = ("factoryguard-supervisor", *CORE_MODULES)
+SOCKET_MODULES = ("data", "ops", "device", "media", "egress", "core")
+HLS_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}\.(?:ts|m4s)$")
+CONTENT_RANGE_PATTERN = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
+T = TypeVar("T")
+
+
+class SmokeError(RuntimeError):
+    """A failed acceptance assertion with an actionable message."""
+
+
+@dataclass(frozen=True)
+class SmokeConfig:
+    repo_root: Path = REPO_ROOT
+    ffmpeg: Path = Path("/usr/bin/ffmpeg")
+    mediamtx: Path = Path("/home/fgdev/workspace/deps/mediamtx")
+    channel_count: int = 4
+    pre_roll_seconds: float = 50.0
+    startup_timeout_seconds: float = 90.0
+    hls_timeout_seconds: float = 120.0
+    evidence_timeout_seconds: float = 180.0
+    simulator_duration_seconds: int = 600
+
+
+@dataclass
+class SmokeSummary:
+    channel_count: int
+    hls_channels: int
+    incident_id: str
+    evidence_id: str
+    evidence_size: int
+    evidence_sha256: str
+    agent_mode: str
+    backup_id: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "channelCount": self.channel_count,
+            "hlsChannels": self.hls_channels,
+            "incidentId": self.incident_id,
+            "evidenceId": self.evidence_id,
+            "evidenceSize": self.evidence_size,
+            "evidenceSha256": self.evidence_sha256,
+            "agentMode": self.agent_mode,
+            "backupId": self.backup_id,
+        }
+
+
+class WebSocketCollector:
+    """Collect WebSocket events on a background thread while HTTP polling runs."""
+
+    def __init__(self, url: str, origin: str, cookie: str) -> None:
+        self.url = url
+        self.origin = origin
+        self.cookie = cookie
+        self.events: list[dict[str, Any]] = []
+        self.error: BaseException | None = None
+        self._condition = threading.Condition()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="fg-smoke-websocket", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+        self.wait_for("hello", timeout=15.0)
+
+    def _run(self) -> None:
+        from websockets.exceptions import ConnectionClosed
+        from websockets.sync.client import connect
+        from websockets.typing import Origin
+
+        try:
+            with connect(
+                self.url,
+                origin=Origin(self.origin),
+                additional_headers={"Cookie": self.cookie},
+                proxy=None,
+                open_timeout=15.0,
+                close_timeout=3.0,
+            ) as websocket:
+                while not self._stop.is_set():
+                    try:
+                        message = websocket.recv(timeout=0.25)
+                    except TimeoutError:
+                        continue
+                    except ConnectionClosed:
+                        break
+                    if not isinstance(message, str):
+                        raise SmokeError("WebSocket returned a non-text message")
+                    event = json.loads(message)
+                    if not isinstance(event, dict):
+                        raise SmokeError("WebSocket event is not a JSON object")
+                    with self._condition:
+                        self.events.append(cast(dict[str, Any], event))
+                        self._condition.notify_all()
+                    if event.get("type") == "hello":
+                        websocket.send(json.dumps({"type": "ping"}))
+        except BaseException as exc:  # surfaced by wait/stop on the main thread
+            self.error = exc
+            with self._condition:
+                self._condition.notify_all()
+
+    def wait_for(self, event_type: str, timeout: float) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        seen = 0
+        with self._condition:
+            while True:
+                for event in self.events[seen:]:
+                    if event.get("type") == event_type:
+                        return event
+                seen = len(self.events)
+                if self.error is not None:
+                    raise SmokeError(f"WebSocket failed while waiting for {event_type}: {self.error}")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    types = [str(event.get("type")) for event in self.events]
+                    raise SmokeError(
+                        f"timed out waiting for WebSocket event {event_type}; received {types}"
+                    )
+                self._condition.wait(timeout=min(remaining, 0.5))
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=5.0)
+        if self._thread.is_alive():
+            raise SmokeError("WebSocket collector did not stop")
+
+
+def extract_hls_segments(playlist: str) -> list[str]:
+    """Return validated media segment names from an HLS playlist."""
+    segments: list[str] = []
+    for raw_line in playlist.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if HLS_SEGMENT_PATTERN.fullmatch(line):
+            segments.append(line)
+    return segments
+
+
+def parse_content_range(value: str) -> tuple[int, int, int] | None:
+    match = CONTENT_RANGE_PATTERN.fullmatch(value.strip())
+    if match is None:
+        return None
+    start, end, total = (int(part) for part in match.groups())
+    if start < 0 or end < start or total <= end:
+        return None
+    return start, end, total
+
+
+def cookie_header(cookies: Mapping[str, str]) -> str:
+    return "; ".join(f"{name}={value}" for name, value in cookies.items())
+
+
+def evidence_from_incident(
+    incident: Mapping[str, Any], evidence_id: str
+) -> dict[str, Any] | None:
+    evidence = incident.get("evidence")
+    if not isinstance(evidence, list):
+        return None
+    for item in evidence:
+        if isinstance(item, dict) and item.get("id") == evidence_id:
+            return cast(dict[str, Any], item)
+    return None
+
+
+def count_audit_entries(payload: Mapping[str, Any], action: str, resource_id: str) -> int:
+    audit = payload.get("audit")
+    if not isinstance(audit, list):
+        return 0
+    return sum(
+        1
+        for item in audit
+        if isinstance(item, dict)
+        and item.get("action") == action
+        and item.get("resourceId") == resource_id
+    )
+
+
+def _json_object(response: httpx.Response, label: str) -> dict[str, Any]:
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise SmokeError(f"{label}: response is not JSON: {response.text[:300]}") from exc
+    if not isinstance(payload, dict):
+        raise SmokeError(f"{label}: response JSON is not an object")
+    return cast(dict[str, Any], payload)
+
+
+def _require_status(response: httpx.Response, expected: int, label: str) -> dict[str, Any]:
+    if response.status_code != expected:
+        raise SmokeError(
+            f"{label}: expected HTTP {expected}, got {response.status_code}: "
+            f"{response.text[:500]}"
+        )
+    return _json_object(response, label)
+
+
+def _wait_for(
+    label: str,
+    operation: Callable[[], T | None],
+    timeout: float,
+    interval: float = 0.5,
+) -> T:
+    deadline = time.monotonic() + timeout
+    last_error: BaseException | None = None
+    while time.monotonic() < deadline:
+        try:
+            result = operation()
+        except (httpx.HTTPError, ConnectionError) as exc:
+            last_error = exc
+        else:
+            if result is not None:
+                return result
+        time.sleep(interval)
+    detail = f"; last error: {last_error}" if last_error else ""
+    raise SmokeError(f"{label}: timed out after {timeout:.0f}s{detail}")
+
+
+def _free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return cast(int, sock.getsockname()[1])
+
+
+def _port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _read_required_files(paths: list[Path], label: str) -> None:
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        raise SmokeError(f"{label} missing: {', '.join(missing)}")
+
+
+def _preflight(config: SmokeConfig) -> None:
+    scripts = [
+        config.repo_root / "scripts" / "start_linux.sh",
+        config.repo_root / "scripts" / "stop_linux.sh",
+    ]
+    _read_required_files(
+        [*scripts, config.repo_root / "web" / "dist" / "index.html"],
+        "runtime inputs",
+    )
+    executables = [
+        config.repo_root / "cpp" / project / "build" / project for project in ALL_PROJECTS
+    ]
+    missing = [str(path) for path in executables if not os.access(path, os.X_OK)]
+    if missing:
+        raise SmokeError(f"runtime executables missing: {', '.join(missing)}")
+    if not os.access(config.ffmpeg, os.X_OK):
+        raise SmokeError(f"FFmpeg test dependency is not executable: {config.ffmpeg}")
+    if not os.access(config.mediamtx, os.X_OK):
+        raise SmokeError(f"MediaMTX test dependency is not executable: {config.mediamtx}")
+    if _port_open(8554):
+        raise SmokeError("TCP port 8554 is already in use; stop the existing simulator first")
+
+
+def _load_simulator(config: SmokeConfig) -> Any:
+    os.environ["FG_REPO_ROOT"] = str(config.repo_root)
+    os.environ["FG_FFMPEG"] = str(config.ffmpeg)
+    os.environ["FG_MEDIAMTX"] = str(config.mediamtx)
+    if str(config.repo_root) not in sys.path:
+        sys.path.insert(0, str(config.repo_root))
+    from simulators.rtsp_source import SimulatorRuntime
+
+    return SimulatorRuntime(
+        channels=config.channel_count,
+        duration=config.simulator_duration_seconds,
+        synthetic=True,
+    )
+
+
+def _wait_simulator_publishers(runtime: Any, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not runtime.running():
+            raise SmokeError("MediaMTX exited during RTSP simulator startup")
+        publishers = list(runtime.publishers)
+        expected = int(runtime.channels)
+        if len(publishers) < expected:
+            time.sleep(0.2)
+            continue
+        exited = [index for index, process, _ in publishers if process.poll() is not None]
+        if exited:
+            raise SmokeError(f"RTSP publisher(s) exited during startup: {exited}")
+        return
+    raise SmokeError(f"RTSP simulator did not start {runtime.channels} publishers")
+
+
+def _start_runtime(
+    config: SmokeConfig, environment: Mapping[str, str], timeout: float
+) -> None:
+    command = [str(config.repo_root / "scripts" / "start_linux.sh")]
+    result = subprocess.run(
+        command,
+        cwd=config.repo_root,
+        env=dict(environment),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise SmokeError(f"runtime startup failed ({result.returncode}): {detail[:1000]}")
+
+
+def _stop_runtime(
+    config: SmokeConfig, environment: Mapping[str, str]
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(config.repo_root / "scripts" / "stop_linux.sh")],
+        cwd=config.repo_root,
+        env=dict(environment),
+        capture_output=True,
+        text=True,
+        timeout=35.0,
+        check=False,
+    )
+
+
+def _poll_health(client: httpx.Client, timeout: float) -> dict[str, Any]:
+    def attempt() -> dict[str, Any] | None:
+        response = client.get("/health")
+        if response.status_code != 200:
+            return None
+        payload = _json_object(response, "health")
+        if payload.get("status") != "READY":
+            return None
+        return payload
+
+    return _wait_for("fg-core health", attempt, timeout, interval=0.5)
+
+
+def _bootstrap_and_login(client: httpx.Client, data_dir: Path) -> tuple[str, dict[str, Any]]:
+    bootstrap_key = (data_dir / ".bootstrap-key").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", bootstrap_key):
+        raise SmokeError("runtime bootstrap key has an invalid format")
+
+    status = _require_status(client.get("/api/bootstrap/status"), 200, "bootstrap status")
+    if status.get("initialized") is True:
+        raise SmokeError("fresh runtime unexpectedly reports an initialized root")
+
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    bootstrap = _require_status(
+        client.post(
+            "/api/bootstrap/root",
+            headers={"X-FactoryGuard-Setup": "1"},
+            json={
+                "username": "root",
+                "displayName": "FactoryGuard Root",
+                "password": password,
+                "bootstrapKey": bootstrap_key,
+            },
+        ),
+        200,
+        "bootstrap root",
+    )
+    if bootstrap.get("initialized") is not True:
+        raise SmokeError("bootstrap root did not report initialized=true")
+
+    login = _require_status(
+        client.post("/api/auth/login", json={"username": "root", "password": password}),
+        200,
+        "root login",
+    )
+    csrf_token = login.get("csrfToken")
+    if not isinstance(csrf_token, str) or not csrf_token:
+        raise SmokeError("root login did not return a CSRF token")
+    return csrf_token, login
+
+
+def _verify_frontend(client: httpx.Client) -> None:
+    root = client.get("/")
+    if root.status_code != 200 or "text/html" not in root.headers.get("content-type", ""):
+        raise SmokeError(f"Vue production entry did not load: HTTP {root.status_code}")
+    fallback = client.get("/preview")
+    if fallback.status_code != 200 or "text/html" not in fallback.headers.get(
+        "content-type", ""
+    ):
+        raise SmokeError(f"Vue SPA fallback did not load: HTTP {fallback.status_code}")
+
+
+def _open_hls_sessions(
+    client: httpx.Client,
+    csrf_headers: Mapping[str, str],
+    channels: list[str],
+    timeout: float,
+) -> dict[str, tuple[str, str, str]]:
+    sessions: dict[str, tuple[str, str, str]] = {}
+    for channel_id in channels:
+        created = _require_status(
+            client.post(
+                f"/api/channels/{channel_id}/hls-session",
+                headers=csrf_headers,
+            ),
+            200,
+            f"create HLS session for {channel_id}",
+        )
+        session_id = created.get("sessionId")
+        playlist_url = created.get("playlistUrl")
+        if not isinstance(session_id, str) or not session_id:
+            raise SmokeError(f"{channel_id}: HLS session id is missing")
+        if not isinstance(playlist_url, str) or not playlist_url:
+            raise SmokeError(f"{channel_id}: HLS playlist URL is missing")
+        sessions[channel_id] = (session_id, playlist_url, "")
+
+    def poll_channel(channel_id: str) -> tuple[str, str, str] | None:
+        session_id, playlist_url, _ = sessions[channel_id]
+        response = client.get(playlist_url)
+        if response.status_code == 409:
+            return None
+        if response.status_code != 200:
+            raise SmokeError(
+                f"{channel_id}: HLS playlist failed with HTTP {response.status_code}: "
+                f"{response.text[:300]}"
+            )
+        content_type = response.headers.get("content-type", "").split(";", 1)[0]
+        if content_type != "application/vnd.apple.mpegurl":
+            raise SmokeError(f"{channel_id}: unexpected playlist MIME type {content_type}")
+        segments = extract_hls_segments(response.text)
+        if not segments:
+            return None
+        return session_id, playlist_url, segments[0]
+
+    ready: dict[str, tuple[str, str, str]] = {}
+    deadline = time.monotonic() + timeout
+    pending = list(channels)
+    while pending and time.monotonic() < deadline:
+        for channel_id in list(pending):
+            result = poll_channel(channel_id)
+            if result is None:
+                continue
+            ready[channel_id] = result
+            pending.remove(channel_id)
+        if pending:
+            time.sleep(1.0)
+    if pending:
+        raise SmokeError(f"HLS playlists did not become ready for: {', '.join(pending)}")
+
+    for channel_id, (session_id, _, first_segment) in ready.items():
+        segment = client.get(f"/api/hls/{session_id}/{first_segment}")
+        if segment.status_code != 200:
+            raise SmokeError(
+                f"{channel_id}: HLS segment failed with HTTP {segment.status_code}: "
+                f"{segment.text[:300]}"
+            )
+        content_type = segment.headers.get("content-type", "").split(";", 1)[0]
+        if content_type != "video/mp2t":
+            raise SmokeError(f"{channel_id}: unexpected segment MIME type {content_type}")
+        if not segment.content:
+            raise SmokeError(f"{channel_id}: HLS segment is empty")
+    return ready
+
+
+def _create_limited_user(
+    client: httpx.Client, csrf_headers: Mapping[str, str]
+) -> tuple[str, str]:
+    username = f"smoke-{secrets.token_hex(4)}"
+    password = secrets.token_urlsafe(20) + "Aa1!"
+    created = _require_status(
+        client.post(
+            "/api/users",
+            headers=csrf_headers,
+            json={
+                "username": username,
+                "displayName": "Runtime Smoke User",
+                "password": password,
+            },
+        ),
+        200,
+        "create runtime user",
+    )
+    user = created.get("user")
+    if not isinstance(user, dict) or not isinstance(user.get("id"), str):
+        raise SmokeError("create runtime user did not return a user id")
+    user_id = cast(str, user["id"])
+    _require_status(
+        client.put(
+            f"/api/users/{user_id}/permissions",
+            headers=csrf_headers,
+            json={"permissionKeys": ["incident.view"]},
+        ),
+        200,
+        "grant runtime user permission",
+    )
+    _require_status(
+        client.put(
+            f"/api/users/{user_id}/scopes",
+            headers=csrf_headers,
+            json={"siteIds": ["site-demo"]},
+        ),
+        200,
+        "grant runtime user scope",
+    )
+    return username, password
+
+
+def _verify_limited_user(
+    base_url: str,
+    username: str,
+    password: str,
+    incident_id: str,
+    evidence_id: str,
+) -> None:
+    with httpx.Client(base_url=base_url, timeout=20.0, follow_redirects=False) as client:
+        login = _require_status(
+            client.post("/api/auth/login", json={"username": username, "password": password}),
+            200,
+            "limited user login",
+        )
+        if login.get("permissions") != ["incident.view"]:
+            raise SmokeError(f"limited user permissions are not explicit: {login.get('permissions')}")
+        incidents = _require_status(client.get("/api/incidents"), 200, "limited user incidents")
+        rows = incidents.get("incidents")
+        if not isinstance(rows, list) or not any(
+            isinstance(row, dict) and row.get("id") == incident_id for row in rows
+        ):
+            raise SmokeError("limited user cannot see the incident inside its granted scope")
+        if any(isinstance(row, dict) and row.get("siteId") != "site-demo" for row in rows):
+            raise SmokeError("limited user received an incident outside its granted scope")
+        denied_download = client.get(
+            f"/api/incidents/{incident_id}/evidence/{evidence_id}/download"
+        )
+        if denied_download.status_code != 403:
+            raise SmokeError(
+                "limited user evidence export expected HTTP 403, got "
+                f"{denied_download.status_code}"
+            )
+        denied_agent = client.get("/api/agent/situation")
+        if denied_agent.status_code != 403:
+            raise SmokeError(
+                f"limited user Agent access expected HTTP 403, got {denied_agent.status_code}"
+            )
+
+
+def _wait_evidence_ready(
+    client: httpx.Client,
+    incident_id: str,
+    evidence_id: str,
+    timeout: float,
+) -> dict[str, Any]:
+    def attempt() -> dict[str, Any] | None:
+        response = client.get(f"/api/incidents/{incident_id}")
+        if response.status_code != 200:
+            return None
+        detail = _json_object(response, "incident detail")
+        evidence = evidence_from_incident(detail, evidence_id)
+        if evidence is None:
+            return None
+        status = evidence.get("status")
+        if status == "FAILED":
+            raise SmokeError(f"evidence generation failed: {evidence}")
+        if status != "READY":
+            return None
+        return evidence
+
+    return _wait_for("evidence READY", attempt, timeout, interval=1.0)
+
+
+def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
+    _preflight(config)
+    with tempfile.TemporaryDirectory(prefix="factoryguard-full-flow-") as temp_name:
+        temp_root = Path(temp_name)
+        data_dir = temp_root / "data"
+        run_dir = temp_root / "run"
+        data_dir.mkdir(mode=0o700)
+        run_dir.mkdir(mode=0o700)
+        port = _free_tcp_port()
+        base_url = f"http://127.0.0.1:{port}"
+        environment = {
+            **os.environ,
+            "FG_REPO_ROOT": str(config.repo_root),
+            "FG_DATA_DIR": str(data_dir),
+            "FG_RUN_DIR": str(run_dir),
+            "FG_HOST": "127.0.0.1",
+            "FG_PORT": str(port),
+            "FG_WEB_ROOT": str(config.repo_root / "web" / "dist"),
+            "FG_COOKIE_SECURE": "false",
+            "FG_FFMPEG": str(config.ffmpeg),
+            "FG_MEDIAMTX": str(config.mediamtx),
+        }
+        simulator = _load_simulator(config)
+        collector: WebSocketCollector | None = None
+        runtime_attempted = False
+        primary_error: BaseException | None = None
+        summary: SmokeSummary | None = None
+        try:
+            code, message = simulator.start()
+            if code != 0:
+                raise SmokeError(f"RTSP simulator failed to start: {message}")
+            _wait_simulator_publishers(simulator, config.startup_timeout_seconds)
+            time.sleep(3.0)
+
+            runtime_attempted = True
+            _start_runtime(config, environment, config.startup_timeout_seconds)
+
+            with httpx.Client(
+                base_url=base_url,
+                timeout=30.0,
+                follow_redirects=False,
+            ) as client:
+                _poll_health(client, config.startup_timeout_seconds)
+                csrf_token, root_login = _bootstrap_and_login(client, data_dir)
+                if root_login.get("user", {}).get("isRoot") is not True:
+                    raise SmokeError("root login did not return the application root identity")
+                csrf_headers = {"X-CSRF-Token": csrf_token}
+                me = _require_status(client.get("/api/me"), 200, "root session")
+                if me.get("user", {}).get("id") != "user-root":
+                    raise SmokeError("root session identity is not user-root")
+
+                _verify_frontend(client)
+                sites = _require_status(client.get("/api/sites"), 200, "sites")
+                site_rows = sites.get("sites")
+                if not isinstance(site_rows, list) or not any(
+                    isinstance(row, dict) and row.get("id") == "site-demo" for row in site_rows
+                ):
+                    raise SmokeError("default site-demo is missing")
+
+                channels_payload = _require_status(client.get("/api/channels"), 200, "channels")
+                channel_rows = channels_payload.get("channels")
+                if not isinstance(channel_rows, list):
+                    raise SmokeError("channel response is missing the channels array")
+                channels = [
+                    cast(str, row["id"])
+                    for row in channel_rows
+                    if isinstance(row, dict)
+                    and isinstance(row.get("id"), str)
+                    and cast(str, row["id"]).startswith("ch-")
+                ]
+                expected_channels = [f"ch-{index}" for index in range(1, config.channel_count + 1)]
+                if channels[: config.channel_count] != expected_channels:
+                    raise SmokeError(
+                        f"expected channels {expected_channels}, got {channels[:config.channel_count]}"
+                    )
+
+                cookies = {
+                    cookie.name: cookie.value
+                    for cookie in client.cookies.jar
+                    if cookie.value is not None
+                }
+                session_cookie = cookies.get("fg_session")
+                if not session_cookie:
+                    raise SmokeError("root login did not set fg_session")
+                collector = WebSocketCollector(
+                    f"ws://127.0.0.1:{port}/ws/events",
+                    base_url,
+                    cookie_header(cookies),
+                )
+                collector.start()
+                collector.wait_for("pong", timeout=10.0)
+
+                ready_hls = _open_hls_sessions(
+                    client,
+                    csrf_headers,
+                    expected_channels,
+                    config.hls_timeout_seconds,
+                )
+                print(f"[ok] {len(ready_hls)} RTSP channels published HLS playlists and segments", flush=True)
+
+                print(f"[wait] evidence pre-roll {config.pre_roll_seconds:.0f}s", flush=True)
+                time.sleep(config.pre_roll_seconds)
+
+                simulator_token = (data_dir / ".simulator-token").read_text(
+                    encoding="utf-8"
+                ).strip()
+                ingest = _require_status(
+                    client.post(
+                        "/api/events/ingest",
+                        headers={"X-Simulator-Token": simulator_token},
+                        json={
+                            "channelId": "ch-1",
+                            "eventType": "intrusion",
+                            "severity": "high",
+                            "payload": {"simulator": "full_flow_smoke"},
+                        },
+                    ),
+                    200,
+                    "event ingest",
+                )
+                incident = ingest.get("incident")
+                if not isinstance(incident, dict):
+                    raise SmokeError("event ingest did not return an incident")
+                incident_id = incident.get("id")
+                evidence = incident.get("evidence")
+                if not isinstance(incident_id, str) or not isinstance(evidence, dict):
+                    raise SmokeError("event ingest did not return incident/evidence ids")
+                evidence_id = evidence.get("id")
+                if not isinstance(evidence_id, str) or not evidence_id:
+                    raise SmokeError("event ingest did not return an evidence id")
+                collector.wait_for("incident.created", timeout=15.0)
+                print(f"[ok] incident {incident_id} created from simulated event", flush=True)
+
+                ready_evidence = _wait_evidence_ready(
+                    client, incident_id, evidence_id, config.evidence_timeout_seconds
+                )
+                collector.wait_for("evidence.ready", timeout=15.0)
+                expected_sha = ready_evidence.get("sha256")
+                file_size = ready_evidence.get("fileSize")
+                coverage = ready_evidence.get("coverageRatio")
+                if not isinstance(expected_sha, str) or not re.fullmatch(
+                    r"[0-9a-fA-F]{64}", expected_sha
+                ):
+                    raise SmokeError("evidence sha256 is missing or invalid")
+                if not isinstance(file_size, int) or file_size <= 0:
+                    raise SmokeError("evidence file size is missing or invalid")
+                if not isinstance(coverage, (int, float)) or coverage < 0.8:
+                    raise SmokeError(f"evidence coverage is too low: {coverage}")
+                print(f"[ok] evidence READY ({file_size} bytes, coverage={coverage:.2f})", flush=True)
+
+                download_path = f"/api/incidents/{incident_id}/evidence/{evidence_id}/download"
+                head = client.head(download_path)
+                if head.status_code != 200 or head.content:
+                    raise SmokeError(
+                        f"evidence HEAD expected empty 200 response, got {head.status_code}"
+                    )
+                if len(head.headers.get_list("content-length")) != 1:
+                    raise SmokeError("evidence HEAD returned duplicate Content-Length headers")
+                if head.headers.get("content-length") != str(file_size):
+                    raise SmokeError("evidence HEAD Content-Length does not match metadata")
+                if head.headers.get("accept-ranges") != "bytes":
+                    raise SmokeError("evidence HEAD is missing Accept-Ranges: bytes")
+                if head.headers.get("x-content-sha256") != expected_sha:
+                    raise SmokeError("evidence HEAD SHA-256 does not match metadata")
+
+                before_partial = _require_status(
+                    client.get("/api/audit", params={"limit": 500}), 200, "audit before range"
+                )
+                partial = client.get(download_path, headers={"Range": "bytes=0-0"})
+                if partial.status_code != 206 or len(partial.content) != 1:
+                    raise SmokeError(
+                        "evidence partial GET expected 206 with a one-byte body, got "
+                        f"{partial.status_code}/{len(partial.content)}"
+                    )
+                parsed_range = parse_content_range(partial.headers.get("content-range", ""))
+                if parsed_range != (0, 0, file_size):
+                    raise SmokeError(f"unexpected Content-Range: {partial.headers.get('content-range')}")
+                if partial.headers.get("content-length") != "1":
+                    raise SmokeError("evidence partial GET returned an invalid Content-Length")
+                after_partial = _require_status(
+                    client.get("/api/audit", params={"limit": 500}),
+                    200,
+                    "audit after range",
+                )
+                if count_audit_entries(after_partial, "EVIDENCE_DOWNLOAD", evidence_id) != count_audit_entries(
+                    before_partial, "EVIDENCE_DOWNLOAD", evidence_id
+                ):
+                    raise SmokeError("partial evidence GET incorrectly wrote a download audit")
+
+                full = client.get(download_path)
+                if full.status_code != 200:
+                    raise SmokeError(f"full evidence GET failed with HTTP {full.status_code}")
+                actual_sha = hashlib.sha256(full.content).hexdigest()
+                if actual_sha != expected_sha or full.headers.get("x-content-sha256") != expected_sha:
+                    raise SmokeError("full evidence GET SHA-256 does not match metadata")
+                if len(full.content) != file_size:
+                    raise SmokeError("full evidence GET size does not match metadata")
+                audit = _require_status(
+                    client.get("/api/audit", params={"limit": 500}), 200, "audit after download"
+                )
+                if count_audit_entries(audit, "EVIDENCE_DOWNLOAD", evidence_id) != 1:
+                    raise SmokeError("completed evidence GET did not write exactly one download audit")
+                print("[ok] evidence HEAD, Range, SHA-256 and download audit", flush=True)
+
+                invalid_agent = client.post(
+                    "/api/agent/reports/run",
+                    headers=csrf_headers,
+                    json={"reportType": "situation", "siteId": "site-demo", "tool": "forbidden"},
+                )
+                if invalid_agent.status_code != 400:
+                    raise SmokeError(
+                        "Agent run accepted a forbidden tool field: "
+                        f"HTTP {invalid_agent.status_code}"
+                    )
+                agent = _require_status(
+                    client.post(
+                        "/api/agent/reports/run",
+                        headers=csrf_headers,
+                        json={"reportType": "situation", "siteId": "site-demo"},
+                    ),
+                    200,
+                    "Agent situation report",
+                )
+                if agent.get("mode") != "rules":
+                    raise SmokeError(f"Agent report mode is not rules: {agent.get('mode')}")
+                report_id = agent.get("reportId")
+                if not isinstance(report_id, str) or not report_id:
+                    raise SmokeError("Agent report id is missing")
+                _require_status(client.get("/api/agent/situation"), 200, "Agent situation")
+                _require_status(client.get("/api/agent/reports"), 200, "Agent reports")
+                _require_status(
+                    client.get(f"/api/agent/reports/{report_id}"), 200, "Agent report detail"
+                )
+                _require_status(client.get("/api/agent/findings"), 200, "Agent findings")
+                collector.wait_for("agent.report.ready", timeout=15.0)
+                print(f"[ok] Agent rules report {report_id} generated and broadcast", flush=True)
+
+                integrity = _require_status(
+                    client.get("/api/system/integrity"), 200, "system integrity"
+                )
+                if integrity.get("factoryguard") != "ok" or integrity.get("agentScheduler") != "ok":
+                    raise SmokeError(f"system integrity is not healthy: {integrity}")
+                backup = _require_status(
+                    client.post("/api/system/backup", headers=csrf_headers), 200, "system backup"
+                )
+                if backup.get("factoryguard") is not True or backup.get("agentScheduler") is not True:
+                    raise SmokeError(f"system backup failed: {backup}")
+                backup_id = backup.get("backupId")
+                if not isinstance(backup_id, str) or not backup_id:
+                    raise SmokeError("system backup id is missing")
+                if not any((data_dir / "backups").glob(f"*{backup_id}*")):
+                    raise SmokeError("system backup did not create runtime-only backup files")
+                print(f"[ok] system integrity and backup {backup_id}", flush=True)
+
+                username, password = _create_limited_user(client, csrf_headers)
+                _verify_limited_user(base_url, username, password, incident_id, evidence_id)
+                print("[ok] explicit user permission and site scope boundaries", flush=True)
+
+                summary = SmokeSummary(
+                    channel_count=len(ready_hls),
+                    hls_channels=len(ready_hls),
+                    incident_id=incident_id,
+                    evidence_id=evidence_id,
+                    evidence_size=file_size,
+                    evidence_sha256=expected_sha.lower(),
+                    agent_mode=cast(str, agent["mode"]),
+                    backup_id=backup_id,
+                )
+        except BaseException as exc:
+            primary_error = exc
+        finally:
+            cleanup_errors: list[str] = []
+            if collector is not None:
+                try:
+                    collector.stop()
+                except BaseException as exc:
+                    cleanup_errors.append(f"WebSocket cleanup failed: {exc}")
+            if runtime_attempted:
+                try:
+                    stopped = _stop_runtime(config, environment)
+                    if stopped.returncode != 0:
+                        cleanup_errors.append(
+                            f"runtime stop failed ({stopped.returncode}): "
+                            f"{(stopped.stderr or stopped.stdout).strip()[:500]}"
+                        )
+                except BaseException as exc:
+                    cleanup_errors.append(f"runtime stop raised: {exc}")
+
+                supervisor_pid_path = run_dir / "supervisor.pid"
+                if supervisor_pid_path.exists():
+                    raw_pid = supervisor_pid_path.read_text(encoding="utf-8").strip()
+                    if raw_pid.isdigit() and _pid_alive(int(raw_pid)):
+                        cleanup_errors.append(f"supervisor PID {raw_pid} is still alive")
+                for pid_file in (run_dir / "pids").glob("*.pid"):
+                    raw_pid = pid_file.read_text(encoding="utf-8").strip()
+                    if raw_pid.isdigit() and _pid_alive(int(raw_pid)):
+                        cleanup_errors.append(f"module PID {raw_pid} is still alive ({pid_file.name})")
+                for module in SOCKET_MODULES:
+                    socket_path = run_dir / f"factoryguard-{module}.sock"
+                    if socket_path.exists():
+                        cleanup_errors.append(f"runtime socket was not removed: {socket_path}")
+            try:
+                simulator.stop()
+            except BaseException as exc:
+                cleanup_errors.append(f"RTSP simulator cleanup raised: {exc}")
+            deadline = time.monotonic() + 10.0
+            while _port_open(8554) and time.monotonic() < deadline:
+                time.sleep(0.2)
+            if _port_open(8554):
+                cleanup_errors.append("TCP port 8554 is still open after simulator cleanup")
+
+            if primary_error is not None:
+                if cleanup_errors:
+                    print("[cleanup] " + "; ".join(cleanup_errors), file=sys.stderr, flush=True)
+                raise primary_error
+            if cleanup_errors:
+                raise SmokeError("; ".join(cleanup_errors))
+
+        if summary is None:
+            raise SmokeError("full-flow smoke ended without a summary")
+        return summary
+
+
+def _resolve_path(value: str | None, fallback: Path) -> Path:
+    if value:
+        return Path(value).expanduser().resolve()
+    return fallback.resolve()
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Run the FactoryGuard seven-process C++ black-box smoke test. "
+            "The test starts four synthetic RTSP channels, exercises HLS, evidence, "
+            "WebSocket, Agent, permissions, backup and process cleanup."
+        )
+    )
+    parser.add_argument(
+        "--ffmpeg",
+        default=os.environ.get("FG_FFMPEG") or shutil.which("ffmpeg") or "/usr/bin/ffmpeg",
+        help="FFmpeg executable used only by the external RTSP simulator",
+    )
+    local_mediamtx = Path("/home/fgdev/workspace/deps/mediamtx")
+    bundled_mediamtx = REPO_ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64"
+    mediamtx_default = (
+        os.environ.get("FG_MEDIAMTX")
+        or str(local_mediamtx if local_mediamtx.exists() else bundled_mediamtx)
+    )
+    parser.add_argument(
+        "--mediamtx",
+        default=mediamtx_default,
+        help="MediaMTX executable used only by the external RTSP simulator",
+    )
+    parser.add_argument("--pre-roll-seconds", type=float, default=50.0)
+    parser.add_argument("--hls-timeout-seconds", type=float, default=120.0)
+    parser.add_argument("--evidence-timeout-seconds", type=float, default=180.0)
+    parser.add_argument("--startup-timeout-seconds", type=float, default=90.0)
+    parser.add_argument("--json", action="store_true", help="print the result summary as JSON")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    config = SmokeConfig(
+        ffmpeg=_resolve_path(args.ffmpeg, Path("/usr/bin/ffmpeg")),
+        mediamtx=_resolve_path(
+            args.mediamtx,
+            REPO_ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64",
+        ),
+        pre_roll_seconds=args.pre_roll_seconds,
+        startup_timeout_seconds=args.startup_timeout_seconds,
+        hls_timeout_seconds=args.hls_timeout_seconds,
+        evidence_timeout_seconds=args.evidence_timeout_seconds,
+    )
+    try:
+        summary = _run_smoke_in_temp(config)
+        if args.json:
+            print(json.dumps(summary.as_dict(), ensure_ascii=False, indent=2))
+        else:
+            print("FactoryGuard full-flow smoke passed", flush=True)
+            print(
+                f"channels={summary.channel_count} hlsChannels={summary.hls_channels} "
+                f"evidence={summary.evidence_size}B "
+                f"agent={summary.agent_mode} backup={summary.backup_id}",
+                flush=True,
+            )
+        return 0
+    except KeyboardInterrupt:
+        print("FactoryGuard full-flow smoke interrupted", file=sys.stderr)
+        return 130
+    except BaseException as exc:
+        print(f"FactoryGuard full-flow smoke failed: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
