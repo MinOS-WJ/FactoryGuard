@@ -59,6 +59,8 @@ code { font-family: "DejaVu Sans Mono", monospace; }
 .nav-item.active { color: var(--fg-primary); background: var(--fg-primary-soft); font-weight: 650; }
 .sidebar-foot { margin-top: auto; padding: 13px 10px 4px; border-top: 1px solid var(--fg-border); display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 11px; }
 .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #12b76a; box-shadow: 0 0 0 3px rgba(18,183,106,.12); flex: 0 0 auto; }
+.pulse-dot.connecting { background: #f79009; box-shadow: 0 0 0 3px rgba(247,144,9,.14); }
+.pulse-dot.offline { background: #d92d20; box-shadow: 0 0 0 3px rgba(217,45,32,.14); }
 .main-area { margin-left: 220px; width: calc(100% - 220px); }
 .topbar { height: 64px; padding: 0 26px; display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,.96); backdrop-filter: blur(8px); border-bottom: 1px solid var(--fg-border); position: sticky; top: 0; z-index: 8; }
 .topbar h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
@@ -80,6 +82,7 @@ code { font-family: "DejaVu Sans Mono", monospace; }
 .panel-head small { color: var(--fg-muted); font-size: 11px; margin-top: 3px; }
 .empty-state { display: grid; place-items: center; min-height: 110px; color: var(--fg-subtle); font-size: 12px; border: 1px dashed #d0d5dd; border-radius: 8px; }
 .empty-state.compact { min-height: 56px; }
+.empty-state.table-empty { min-height: 96px; border: 0; }
 
 .section-toolbar { min-height: 38px; display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 0 2px; }
 .section-toolbar p { max-width: 920px; margin: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.6; }

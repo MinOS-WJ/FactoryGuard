@@ -1,84 +1,54 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Connection, Cpu, DataLine, Refresh, Setting } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
+import type { RuntimeModule } from '../api/types'
+import { isRestartableModule, moduleLabel, moduleStatusLabel, moduleStatusType } from '../utils/runtime'
 
-interface HealthModule { name: string; status: string; running: boolean; pid?: number; version?: string }
-interface HealthResponse { status: string; pythonPid: number; modules: HealthModule[] }
+interface HealthResponse { status: string; module: string; modules: RuntimeModule[] }
 
-const provider = reactive({ providerMode: 'responses', baseUrl: '', model: '', apiKey: '', timeoutSeconds: 45, maxOutputTokens: 1200, enabled: false, hasApiKey: false, configured: false })
 const health = ref<HealthResponse | null>(null)
 const integrity = ref<Record<string, string>>({})
 const loading = ref(true)
-const saving = ref(false)
-const testing = ref(false)
 const restarting = ref('')
 const backingUp = ref(false)
 const lastBackup = ref('')
 
-function moduleLabel(name: string) {
-  return ({ data: '数据服务', ops: '运维服务', device: '设备服务', media: '媒体服务', agent: '安全助手' } as Record<string, string>)[name] || name
-}
+const modules = computed(() => (health.value?.modules || []).map((item) => ({
+  ...item,
+  key: item.module || item.name || 'unknown',
+})))
+const allIntegrityOk = computed(() => integrity.value.factoryguard === 'ok' && integrity.value.agentScheduler === 'ok')
 
-function moduleStatusLabel(status: string) {
-  return ({ READY: '正常', DEGRADED: '降级', FAILED: '异常', UNAVAILABLE: '不可用' } as Record<string, string>)[status] || status
-}
-
-function moduleStatusType(status: string) {
-  if (status === 'READY') return 'success'
-  if (status === 'DEGRADED') return 'warning'
-  return 'danger'
+function moduleName(item: RuntimeModule) {
+  return item.module || item.name || 'unknown'
 }
 
 async function load() {
   loading.value = true
   try {
-    const [healthData, providerData, integrityData] = await Promise.all([
+    const [healthResult, integrityResult] = await Promise.allSettled([
       api<HealthResponse>('/health'),
-      api<Record<string, unknown>>('/api/agent/provider'),
       api<Record<string, string>>('/api/system/integrity'),
     ])
-    health.value = healthData
-    integrity.value = integrityData
-    Object.assign(provider, providerData, { apiKey: '' })
-  } catch (error) {
-    ElMessage.error(errorMessage(error))
+    if (healthResult.status === 'fulfilled') health.value = healthResult.value
+    if (integrityResult.status === 'fulfilled') integrity.value = integrityResult.value
+    const failures = [healthResult, integrityResult]
+      .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      .map((result) => errorMessage(result.reason))
+    if (failures.length) ElMessage.warning(`部分维护数据读取失败：${failures[0]}`)
   } finally {
     loading.value = false
   }
 }
 
-async function saveProvider() {
-  saving.value = true
-  try {
-    await api('/api/agent/provider', { method: 'put', data: { ...provider, apiKey: provider.apiKey || undefined } })
-    ElMessage.success('LLM 配置已由 fg-data 加密保存')
-    await load()
-  } catch (error) {
-    ElMessage.error(errorMessage(error))
-  } finally {
-    saving.value = false
-  }
-}
-
-async function testProvider() {
-  testing.value = true
-  try {
-    const result = await api<{ preview: string }>('/api/agent/provider/test', { method: 'post', timeout: (provider.timeoutSeconds + 10) * 1000 })
-    ElMessage.success(`连接成功：${result.preview.slice(0, 60)}`)
-  } catch (error) {
-    ElMessage.error(errorMessage(error))
-  } finally {
-    testing.value = false
-  }
-}
-
 async function restartModule(name: string) {
+  if (!isRestartableModule(name)) return
   restarting.value = name
   try {
     await api(`/api/ops/modules/${name}/restart`, { method: 'post' })
-    ElMessage.success(`${name} 已独立重启`)
+    ElMessage.success(`${moduleLabel(name)}已独立重启`)
     await load()
   } catch (error) {
     ElMessage.error(errorMessage(error))
@@ -93,6 +63,7 @@ async function backup() {
     const result = await api<{ backupId: string; factoryguard: boolean; agentScheduler: boolean }>('/api/system/backup', { method: 'post' })
     lastBackup.value = result.backupId
     ElMessage.success('两个 SQLite 数据库已完成在线备份')
+    await load()
   } catch (error) {
     ElMessage.error(errorMessage(error))
   } finally {
@@ -112,43 +83,40 @@ onMounted(load)
 
     <section class="settings-grid">
       <article class="panel settings-provider">
-        <div class="panel-head"><div><span>AI 服务配置</span><small>用于固定态势报告的模型服务</small></div><el-icon class="settings-icon"><Connection /></el-icon></div>
-        <el-form label-position="top">
-          <div class="settings-form-grid">
-            <el-form-item label="接口模式"><el-select v-model="provider.providerMode"><el-option label="OpenAI Responses" value="responses" /><el-option label="Chat Completions" value="chat_completions" /></el-select></el-form-item>
-            <el-form-item label="模型"><el-input v-model="provider.model" placeholder="例如 gpt-5.1" /></el-form-item>
-            <el-form-item label="Base URL" class="span-2"><el-input v-model="provider.baseUrl" placeholder="https://api.example.com/v1" /></el-form-item>
-            <el-form-item label="API Key" class="span-2"><el-input v-model="provider.apiKey" type="password" show-password :placeholder="provider.hasApiKey ? '密钥已保存，留空不修改' : '输入 API Key'" /></el-form-item>
-            <el-form-item label="超时（秒）"><el-input-number v-model="provider.timeoutSeconds" :min="5" :max="300" /></el-form-item>
-            <el-form-item label="最大输出长度"><el-input-number v-model="provider.maxOutputTokens" :min="128" :max="8192" :step="128" /></el-form-item>
-          </div>
-          <div class="settings-actions">
-            <el-switch v-model="provider.enabled" active-text="启用 LLM 增强" />
-            <el-button type="primary" :loading="saving" @click="saveProvider">保存配置</el-button>
-            <el-button :loading="testing" :disabled="!provider.configured || !provider.enabled" @click="testProvider">测试连通性</el-button>
-          </div>
-        </el-form>
-        <p class="settings-hint">Python 仅在单次请求期间临时取用密钥；浏览器、日志和 IPC 事件不会返回明文。</p>
+        <div class="panel-head"><div><span>AI 服务配置</span><small>固定快照报告的可选增强能力</small></div><el-icon class="settings-icon"><Connection /></el-icon></div>
+        <el-alert
+          title="LLM Provider 配置尚未开放"
+          type="info"
+          show-icon
+          :closable="false"
+          description="当前产品版本使用确定性规则生成态势报告，不会向外部模型发送数据。Provider 读写与连通性测试完成安全门禁后再开放。"
+        />
+        <div class="settings-actions">
+          <el-tag type="success" effect="plain">规则报告可用</el-tag>
+          <el-tag type="info" effect="plain">不保存 Provider 凭据</el-tag>
+        </div>
+        <p class="settings-hint">后续启用时，Provider 配置和密钥只会由 fg-data 加密保存；浏览器、日志和 IPC 事件不会返回明文。</p>
       </article>
 
       <article class="panel">
         <div class="panel-head"><div><span>数据库维护</span><small>唯一 SQLite 模块负责备份与完整性</small></div><el-icon class="settings-icon"><DataLine /></el-icon></div>
         <div class="integrity-row"><span>factoryguard.db</span><el-tag :type="integrity.factoryguard === 'ok' ? 'success' : 'danger'">{{ integrity.factoryguard || '-' }}</el-tag></div>
         <div class="integrity-row"><span>agent_scheduler.db</span><el-tag :type="integrity.agentScheduler === 'ok' ? 'success' : 'danger'">{{ integrity.agentScheduler || '-' }}</el-tag></div>
-        <div class="settings-actions"><el-button :icon="Refresh" @click="load">重新检查</el-button><el-button type="primary" :loading="backingUp" @click="backup">在线备份</el-button></div>
+        <div class="settings-actions"><el-button :icon="Refresh" @click="load">重新检查</el-button><el-button type="primary" :loading="backingUp" :disabled="!allIntegrityOk" @click="backup">在线备份</el-button></div>
         <p v-if="lastBackup" class="settings-hint">备份编号：{{ lastBackup }}</p>
       </article>
     </section>
 
     <section class="panel">
-      <div class="panel-head"><div><span>运行模块</span><small>每个 C++ 模块独立进程，可独立重启</small></div><el-icon class="settings-icon"><Cpu /></el-icon></div>
-      <div class="settings-module-grid">
-        <article v-for="module in health?.modules" :key="module.name" class="settings-module" :class="module.status">
-          <div><span class="module-dot" /><b>{{ moduleLabel(module.name) }}</b><el-tag size="small" :type="moduleStatusType(module.status)">{{ moduleStatusLabel(module.status) }}</el-tag></div>
-          <small>PID {{ module.pid || '-' }} · {{ module.version || 'managed' }}</small>
-          <el-button v-if="['data','ops','device','media'].includes(module.name)" size="small" text :loading="restarting === module.name" @click="restartModule(module.name)">独立重启</el-button>
+      <div class="panel-head"><div><span>运行模块</span><small>七个独立 C++ 进程，业务模块可由 supervisor 独立重启</small></div><el-icon class="settings-icon"><Cpu /></el-icon></div>
+      <div v-if="modules.length" class="settings-module-grid">
+        <article v-for="module in modules" :key="module.key" class="settings-module" :class="module.status">
+          <div><span class="module-dot" /><b>{{ moduleLabel(moduleName(module)) }}</b><el-tag size="small" :type="moduleStatusType(module.status)">{{ moduleStatusLabel(module.status) }}</el-tag></div>
+          <small>PID {{ module.pid || '-' }} · {{ module.key }}</small>
+          <el-button v-if="isRestartableModule(moduleName(module))" size="small" text :loading="restarting === moduleName(module)" @click="restartModule(moduleName(module))">独立重启</el-button>
         </article>
       </div>
+      <div v-else class="empty-state">尚未收到运行模块状态</div>
     </section>
   </div>
 </template>

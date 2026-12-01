@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
+import { formatDateTime } from '../utils/format'
 import type { Incident } from '../api/types'
 
 const router = useRouter()
@@ -58,14 +59,14 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
     </section>
     <section class="panel table-panel" v-loading="loading">
       <el-table :data="filtered" @row-click="(row: Incident) => router.push(`/incidents/${row.id}`)">
+        <template #empty><div class="empty-state table-empty">没有符合条件的险情</div></template>
         <el-table-column prop="incidentNo" label="编号" width="190" />
         <el-table-column prop="title" label="险情" min-width="180" />
         <el-table-column prop="channelName" label="频道" width="140" />
         <el-table-column label="等级" width="100"><template #default="{ row }"><el-tag effect="dark" :type="['high','critical'].includes(row.severity) ? 'danger' : 'warning'">{{ severityLabel(row.severity) }}</el-tag></template></el-table-column>
         <el-table-column label="状态" width="120"><template #default="{ row }"><span class="status-text" :class="row.status">{{ statusLabel(row.status) }}</span></template></el-table-column>
-        <el-table-column prop="occurredAt" label="发生时间" width="210"><template #default="{ row }">{{ new Date(row.occurredAt).toLocaleString() }}</template></el-table-column>
+        <el-table-column prop="occurredAt" label="发生时间" width="210"><template #default="{ row }">{{ formatDateTime(row.occurredAt) }}</template></el-table-column>
       </el-table>
-      <div v-if="!filtered.length" class="empty-state">没有符合条件的险情</div>
     </section>
   </div>
 </template>

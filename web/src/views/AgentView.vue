@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { DocumentChecked, Refresh } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
+import { formatDateTime } from '../utils/format'
 import type { AgentReport } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
@@ -108,7 +109,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
           <div class="agent-report-meta">
             <span>{{ report.siteId }}</span>
             <span>{{ generatedByLabel(report.generatedBy) }}</span>
-            <span v-if="report.publishedAt">{{ new Date(report.publishedAt).toLocaleString() }}</span>
+            <span v-if="report.publishedAt">{{ formatDateTime(report.publishedAt) }}</span>
           </div>
           <p>{{ report.summary }}</p>
         </div>

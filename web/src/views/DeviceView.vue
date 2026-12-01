@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Connection, EditPen, Refresh, Search } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
+import { formatDateTime } from '../utils/format'
 import type { DiscoveredDevice, ManagedDevice } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
@@ -73,7 +74,7 @@ async function scan() {
   try {
     const result = await api<DiscoveryResponse>('/api/devices/discover', { method: 'post' })
     discovered.value = result.devices
-    discoveryTime.value = new Date(result.discoveredAt).toLocaleString()
+    discoveryTime.value = formatDateTime(result.discoveredAt)
     selectedDiscovery.value = []
     discoveryVisible.value = true
     if (!result.devices.length) ElMessage.info('当前网络未发现 ONVIF 设备')
@@ -176,6 +177,7 @@ onMounted(load)
 
     <section class="panel table-panel device-table">
       <el-table :data="devices" row-key="id">
+        <template #empty><div class="empty-state table-empty">尚未纳管设备。点击“发现设备”搜索当前网络中的 ONVIF 摄像机。</div></template>
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="device-channel-list">
@@ -199,10 +201,9 @@ onMounted(load)
         <el-table-column label="地址" width="170"><template #default="{ row }">{{ row.address }}<span v-if="row.port">:{{ row.port }}</span></template></el-table-column>
         <el-table-column label="频道" width="110"><template #default="{ row }"><span>{{ row.onlineChannelCount }}/{{ row.channelCount }} 在线</span></template></el-table-column>
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="statusType(row.healthStatus)">{{ statusLabel(row.healthStatus) }}</el-tag></template></el-table-column>
-        <el-table-column label="更新时间" width="175"><template #default="{ row }">{{ row.updatedAt ? new Date(row.updatedAt).toLocaleString() : '-' }}</template></el-table-column>
+        <el-table-column label="更新时间" width="175"><template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template></el-table-column>
         <el-table-column v-if="canManage" label="操作" width="88" fixed="right"><template #default="{ row }"><el-button text :icon="EditPen" @click="openEdit(row)">编辑</el-button></template></el-table-column>
       </el-table>
-      <div v-if="!devices.length" class="empty-state">尚未纳管设备。点击“发现设备”搜索当前网络中的 ONVIF 摄像机。</div>
     </section>
 
     <el-dialog v-model="discoveryVisible" title="发现的设备" width="900px" destroy-on-close>
@@ -211,6 +212,7 @@ onMounted(load)
         <span>已选择 {{ selectedDiscovery.length }} 台</span>
       </div>
       <el-table :data="discovered" row-key="externalId" max-height="430" @selection-change="onDiscoverySelection">
+        <template #empty><div class="empty-state table-empty">当前网络未发现可纳管的 ONVIF 设备</div></template>
         <el-table-column type="selection" width="46" :selectable="canImport" />
         <el-table-column label="设备" min-width="210"><template #default="{ row }"><b>{{ row.name }}</b><small class="block-muted">{{ row.manufacturer }} · {{ row.model }}</small></template></el-table-column>
         <el-table-column prop="address" label="地址" width="150" />

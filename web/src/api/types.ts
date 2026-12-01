@@ -157,19 +157,32 @@ export interface AgentReport {
   publishedAt: string
 }
 
-export interface OpsModule {
-  name: string
-  running: boolean
+export interface RuntimeModule {
+  module?: string
+  name?: string
+  running?: boolean
   status: string
   pid?: number
   version?: string
   last_error?: string | null
 }
 
+export interface OpsAlert {
+  id: string
+  siteId: string
+  alertKey: string
+  severity: string
+  status: string
+  message: string
+  startedAt: string
+  acknowledgedAt?: string | null
+  acknowledgedBy?: string | null
+}
+
 export interface OpsStatus {
   status: string
   sampledAt: string
-  host: {
+  host?: {
     cpuPercent: number
     memoryPercent: number
     memoryUsedBytes: number
@@ -178,8 +191,6 @@ export interface OpsStatus {
     handleCount: number
     processId: number
   }
-  modules: Array<{ module: string; status: string; pid?: number }>
-  moduleDoctors: Record<string, OpsModule>
+  modules: RuntimeModule[]
   summary: { onlineModules: number; activeAlerts: number }
-  alerts: Array<Record<string, unknown>>
 }

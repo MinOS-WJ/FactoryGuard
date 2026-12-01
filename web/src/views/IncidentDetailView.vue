@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, RefreshLeft, Select, UserFilled } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
+import { formatDateTime } from '../utils/format'
 import { useAuthStore } from '../stores/auth'
 import type { Evidence, Incident } from '../api/types'
 
@@ -80,7 +81,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
         <div>
           <span class="record-id">{{ incident.incidentNo }}</span>
           <h2>{{ incident.title }}</h2>
-          <p>{{ incident.siteName }} · {{ incident.channelName }} · {{ new Date(incident.occurredAt).toLocaleString() }}</p>
+          <p>{{ incident.siteName }} · {{ incident.channelName }} · {{ formatDateTime(incident.occurredAt) }}</p>
         </div>
         <div class="incident-tags">
           <el-tag effect="dark" :type="['high','critical'].includes(incident.severity) ? 'danger' : 'warning'">{{ severityLabel(incident.severity) }}</el-tag>
@@ -121,7 +122,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', load))
       <section class="panel">
         <div class="panel-head"><div><span>动作时间线</span><small>不可变业务记录</small></div></div>
         <el-timeline v-if="incident.actions?.length">
-          <el-timeline-item v-for="action in incident.actions" :key="String(action.createdAt)" :timestamp="new Date(String(action.createdAt)).toLocaleString()">
+          <el-timeline-item v-for="action in incident.actions" :key="String(action.createdAt)" :timestamp="formatDateTime(String(action.createdAt))">
             <b>{{ String(action.actionType) }}</b> · {{ String(action.actorUserId) }}<div class="muted">{{ String(action.note || action.result || '') }}</div>
           </el-timeline-item>
         </el-timeline>

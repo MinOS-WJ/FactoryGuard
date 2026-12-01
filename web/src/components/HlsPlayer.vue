@@ -7,8 +7,12 @@ const video = ref<HTMLVideoElement>()
 const state = ref<'idle' | 'loading' | 'playing' | 'error'>('idle')
 const message = ref('')
 let hls: Hls | null = null
+let retryTimer: number | undefined
+let retryAttempt = 0
 
 function destroy() {
+  window.clearTimeout(retryTimer)
+  retryTimer = undefined
   hls?.destroy()
   hls = null
   if (video.value) {
@@ -18,6 +22,7 @@ function destroy() {
 }
 
 async function load() {
+  retryAttempt = 0
   destroy()
   state.value = 'loading'
   message.value = '正在建立 HLS 会话'
@@ -28,15 +33,37 @@ async function load() {
     hls.loadSource(props.src)
     hls.attachMedia(video.value)
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      window.clearTimeout(retryTimer)
+      retryTimer = undefined
+      retryAttempt = 0
       state.value = 'playing'
       message.value = ''
       video.value?.play().catch(() => undefined)
     })
     hls.on(Hls.Events.ERROR, (_event, data) => {
       if (!data.fatal) return
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hls) {
+        const delay = Math.min(1000 * 2 ** retryAttempt, 8000)
+        retryAttempt += 1
+        state.value = 'loading'
+        message.value = `媒体流尚未就绪，${Math.ceil(delay / 1000)} 秒后重试`
+        window.clearTimeout(retryTimer)
+        retryTimer = window.setTimeout(() => {
+          if (!hls) return
+          state.value = 'loading'
+          message.value = '正在重新连接媒体流'
+          if (
+            data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+            data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT
+          ) {
+            hls.loadSource(props.src)
+          }
+          hls.startLoad()
+        }, delay)
+        return
+      }
       state.value = 'error'
       message.value = data.details || 'HLS 播放失败'
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls?.startLoad()
     })
   } else if (video.value.canPlayType('application/vnd.apple.mpegurl')) {
     video.value.src = props.src

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Connection, DataAnalysis, House, Lock, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
@@ -9,13 +9,20 @@ const route = useRoute()
 const router = useRouter()
 let socket: WebSocket | null = null
 let retryTimer = 0
+let stopped = false
+const connectionState = ref<'connecting' | 'online' | 'offline'>('connecting')
+const connectionText = computed(() => ({
+  connecting: '实时连接中',
+  online: '实时连接正常',
+  offline: '实时连接中断',
+} as const)[connectionState.value])
 
 const navItems = computed(() => [
   { to: '/', label: '安全总览', icon: House, show: true },
   { to: '/preview', label: '实时预览', icon: Monitor, show: auth.can('media.preview.view') },
   { to: '/devices', label: '设备管理', icon: Connection, show: auth.can('device.view') },
   { to: '/incidents', label: '险情处置', icon: Warning, show: auth.can('incident.view') },
-  { to: '/agent', label: 'Agent 对话', icon: DataAnalysis, show: auth.can('agent.view') },
+  { to: '/agent', label: '安全态势', icon: DataAnalysis, show: auth.can('agent.view') },
   { to: '/ops', label: '运维监控', icon: Operation, show: auth.can('ops.server.view') },
   { to: '/users', label: '用户权限', icon: User, show: auth.isRoot },
   { to: '/settings', label: '系统设置', icon: Setting, show: auth.isRoot },
@@ -23,8 +30,16 @@ const navItems = computed(() => [
 ])
 
 function connectSocket() {
+  if (stopped) return
+  connectionState.value = 'connecting'
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   socket = new WebSocket(`${protocol}//${location.host}/ws/events`)
+  socket.onopen = () => {
+    connectionState.value = 'online'
+  }
+  socket.onerror = () => {
+    connectionState.value = 'offline'
+  }
   socket.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data)
@@ -36,7 +51,8 @@ function connectSocket() {
     }
   }
   socket.onclose = () => {
-    retryTimer = window.setTimeout(connectSocket, 3000)
+    connectionState.value = 'offline'
+    if (!stopped) retryTimer = window.setTimeout(connectSocket, 3000)
   }
 }
 
@@ -47,6 +63,7 @@ async function logout() {
 
 onMounted(connectSocket)
 onBeforeUnmount(() => {
+  stopped = true
   window.clearTimeout(retryTimer)
   socket?.close()
 })
@@ -75,8 +92,8 @@ onBeforeUnmount(() => {
         </router-link>
       </nav>
       <div class="sidebar-foot">
-        <span>安全态势在线</span>
-        <div class="pulse-dot" />
+        <span>{{ connectionText }}</span>
+        <div class="pulse-dot" :class="connectionState" />
       </div>
     </aside>
     <section class="main-area">
