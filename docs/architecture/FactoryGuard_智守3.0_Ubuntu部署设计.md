@@ -299,7 +299,7 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 
 - 两小时稳定性压测。
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
-- HLS AAC 音频端到端。
+- 真实摄像头 HLS AAC/非 AAC 编码矩阵、浏览器端音频播放和长时音画同步。
 - 慢客户端背压、异常崩溃、SIGKILL、UDS 半关闭、磁盘满和重复恢复。
 - 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执。
 - Ubuntu 22.04/24.04 独立回归。

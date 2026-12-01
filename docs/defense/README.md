@@ -69,7 +69,7 @@
 | --- | --- |
 | 已实现并有本地验证 | 七进程启动与停止、UDS 星型通信、`fg-data` 独占 SQLite、`fg-media` 独占媒体文件、四路合成 RTSP/HLS、事件转险情、MP4 证据与 SHA-256、权限化 WebSocket、固定快照规则/Provider 报告、Provider 管理路由、Webhook allow-list、SMTP 底层传输与本地 SMTPS TLS 夹具、邮件草稿/自审核/一次性确认/Outbox 投递、数据库完整性与备份 |
 | 已设计，尚待实现和验证 | `POST /api/agent/chat` 固定意图自然语言问询、授权快照重建、citation/coverage 校验、前端邮件操作页和现场邮件演示流程 |
-| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、真实摄像头兼容矩阵、HLS AAC 音频矩阵、两小时稳定性、异常故障注入、正式安装器和 systemd 发布包 |
+| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、真实摄像头兼容矩阵、真实设备音频编码矩阵、浏览器端音频播放、两小时稳定性、异常故障注入、正式安装器和 systemd 发布包 |
 
 邮件 C++ 组件链已验证到 `CONFIRMED + queued`、Outbox SMTP 成功/拒绝/超时和状态持久化；前端页面、真实企业 SMTP 和现场投递仍未验收。现场不得把本地夹具或确认动作写成“邮件已发送”。
 
@@ -98,4 +98,4 @@
 - `../architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`
 - `../architecture/FactoryGuard_智守3.0_LLM应用质量与评测设计.md`
 
-答辩材料可以概括已实现主链和明确标注的设计目标，但不得把未执行的两小时稳定性、真实摄像头兼容、HLS AAC 音频、真实企业 Provider/SMTP/短信网关联调、前端邮件操作页和现场投递写成已通过。
+答辩材料可以概括已实现主链和明确标注的设计目标，但不得把未执行的两小时稳定性、真实摄像头兼容、真实设备音频编码矩阵、浏览器端音频播放、真实企业 Provider/SMTP/短信网关联调、前端邮件操作页和现场投递写成已通过。合成 RTSP 的首分片 AAC→HLS 转封装与解码通过不能扩大解释为真实摄像头音频矩阵通过。

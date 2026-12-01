@@ -61,4 +61,4 @@ rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-
 
 ## 审核结论
 
-架构边界、权限、Agent 写权限、密钥泄露、模块绕过 `fg-core`、v2 契约被误报为已实现一律 P0。HLS AAC 音频、慢客户端背压、异常恢复或依赖门禁不完整为 P1。
+架构边界、权限、Agent 写权限、密钥泄露、模块绕过 `fg-core`、v2 契约被误报为已实现一律 P0。真实设备音频编码矩阵、浏览器端音频播放、慢客户端背压、异常恢复或依赖门禁不完整为 P1。合成 RTSP 的首分片 AAC→HLS 转封装与解码已有短时证据，但不得扩大为现场音频能力。

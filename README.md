@@ -8,7 +8,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 - 运行时目标：`factoryguard-supervisor` + `fg-core` + `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
 - Python 只用于模拟器、黑盒测试和开发验证，不进入正式启动脚本、产品进程树或产品网络路径。
-- 七进程 manifest、核心路由、七模块 IPC、SQLite、媒体字节代理、权限、固定快照 Agent 和邮件草稿→自审核→一次性确认→Outbox→SMTP 组件链已通过短时或夹具验证；Provider/LLM、SMTP 和短信 HTTP JSON 传输及降级路径已有本地 CTest。两小时稳定性、真实摄像头、HLS 音频、前端邮件操作页、真实企业 Provider/SMTP/短信网关和现场邮件投递仍未完成。
+- 七进程 manifest、核心路由、七模块 IPC、SQLite、媒体字节代理、权限、固定快照 Agent 和邮件草稿→自审核→一次性确认→Outbox→SMTP 组件链已通过短时或夹具验证；Provider/LLM、SMTP 和短信 HTTP JSON 传输及降级路径已有本地 CTest；4 路合成 RTSP 的 HLS 首分片已验证 H.264 + AAC，AAC 轨可实际解码。两小时稳定性、真实摄像头、真实设备音频编码矩阵、前端邮件操作页、真实企业 Provider/SMTP/短信网关和现场邮件投递仍未完成。
 - Agent 是“固定状态快照 + 固定提示词 + 固定 JSON 报告 + validator + 规则降级”；不存在 tool-call、自由查询、历史会话或自动处置。
 
 目标拓扑：
@@ -66,7 +66,7 @@ docs/                   架构、审核、测试和迁移文档
 - Python 3.14.4 仅用于模拟器、黑盒测试和开发验证。
 - Node/npm 仅作为 Linux 构建工具。
 
-Qt HttpServer `6.10.2-4build1` 和 Qt WebSockets `6.10.2-1` 已作为 Ubuntu 系统包安装。`fg-core-selftest` 覆盖 HTTP/WS、Range/HEAD 和分块流夹具；七进程短时流程已验证 HLS/视频 MP4、权限化 WS、Agent、integrity/backup 和正常停止回收。慢客户端背压、HLS 音频、长期稳定性和真实摄像头仍以最新验收报告为准，不得回退到 Python 网络层。
+Qt HttpServer `6.10.2-4build1` 和 Qt WebSockets `6.10.2-1` 已作为 Ubuntu 系统包安装。`fg-core-selftest` 覆盖 HTTP/WS、Range/HEAD 和分块流夹具；七进程短时流程已验证 HLS 视频与可解码 AAC、视频 MP4 证据、权限化 WS、Agent、integrity/backup 和正常停止回收。慢客户端背压、浏览器端音频播放、真实设备音频编码矩阵、长期稳定性和真实摄像头仍以最新验收报告为准，不得回退到 Python 网络层。
 
 安装基础依赖：
 

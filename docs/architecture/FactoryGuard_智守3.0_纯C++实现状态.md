@@ -40,7 +40,7 @@ factoryguard-supervisor
 | fg-egress 外部发送 | 部分实现 | Webhook、Provider LLM、SMTP 和短信 HTTP JSON 传输已实现并有 selftest；邮件草稿/自审核/一次性确认/Outbox 投递也已由 fg-core/fg-data CTest 覆盖。SMTP 仍仅完成本地 SMTPS TLS 夹具，真实企业服务器/网关、STARTTLS 过程夹具、前端邮件操作页和现场投递未验收 |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
-| fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、证据生成和字节读取已有实现；真实摄像头、音频矩阵和长期稳定性未验证 |
+| fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、视频 MP4 证据和字节读取已有实现；合成 RTSP 的首分片 H.264+AAC 与 AAC 解码已验证，真实摄像头、音频编码矩阵和长期稳定性未验证 |
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
@@ -158,12 +158,13 @@ POST /api/agent/notifications/email/send
 - fg-data root 初始化、登录、权限、Agent 持久化等 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
 - Python 工具 ruff/mypy/pytest、`stability_test.py --help` 和 Vue 生产构建。
-- `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、事件、险情、10652678 字节 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告、integrity/backup、权限/场所边界和正常停止回收。
+- `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告、integrity/backup、权限/场所边界和正常停止回收。
 - `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
 
 仍未验证或未完成：
 
-- HLS AAC 音频端到端、真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
+- 真实摄像头 AAC/非 AAC 编码矩阵、浏览器端音频播放、音画同步和现场时延。
+- 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
 - 异常进程崩溃、SIGKILL、磁盘满、socket 半关闭、慢客户端背压和重复故障恢复。
 - 两小时稳定性测试。
 - Ubuntu 22.04/24.04 独立回归。

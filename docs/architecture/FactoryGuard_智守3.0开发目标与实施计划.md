@@ -130,7 +130,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 交付：
 
-- 4 路模拟 RTSP、HLS 视频、模拟事件、险情、MP4 证据、下载校验、权限、WebSocket、Agent 和正常停止回收。
+- 4 路模拟 RTSP、HLS 视频与 AAC、模拟事件、险情、视频 MP4 证据、下载校验、权限、WebSocket、Agent 和正常停止回收。
 - Python 模拟器独立运行，不属于产品进程树。
 
 门禁：
@@ -158,7 +158,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 必须单独立项并通过后才可宣称完整产品验收：
 
-- HLS AAC 音视频端到端。
+- 真实摄像头 AAC/非 AAC 编码矩阵、浏览器端音频播放、长时音画同步和现场时延。
 - 慢客户端背压和取消。
 - 异常崩溃、SIGKILL、UDS 半关闭、磁盘满和重复恢复。
 - 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执。
