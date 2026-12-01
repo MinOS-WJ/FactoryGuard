@@ -121,7 +121,7 @@ POST /api/agent/provider/test
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 写路由、单 root、逐用户权限和场所范围已通过短时黑盒流程 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由、聚合 health、system integrity 和 runtime-only backup 已通过短时黑盒流程 |
 | 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；LLM Provider 管理仍未实现 |
-| 生命周期 | supervisor supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，异常故障注入未验证 |
+| 生命周期 | supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，异常故障注入未验证 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
 
 ### 3.2 Agent 的最小语义
@@ -172,7 +172,7 @@ POST /api/agent/provider/test
 
 只有以下条件全部具备，才可把产品运行时标记为“纯 C++ 已完成”：
 
-1. 七模块由正式 supervisor manifest 启动，依赖 ready 后才开放 fg-core 监听。
+1. supervisor manifest 启动六个直接子模块（总计七个产品进程），依赖 ready 后才开放 fg-core 监听。
 2. 浏览器只访问 fg-core，业务模块只接受 fg-core 的星型 UDS 请求。
 3. fg-data 是唯一 SQLite 打开者；fg-media 是唯一媒体/证据文件打开者。
 4. fg-core 不直接连接 SQLite、媒体目录、摄像头或外部应用网络。
