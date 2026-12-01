@@ -45,6 +45,18 @@ QJsonObject module(const QString& name, const QString& protocol, const QStringLi
                        {"termTimeoutMs", 500}};
 }
 
+QJsonArray completeFormalModules(const QString& recordPath,
+                                 const QString& dataProtocol = QStringLiteral("v2")) {
+    return QJsonArray{
+        module("fg-data", dataProtocol, {}, recordPath),
+        module("fg-ops", "v2", {"fg-data"}, recordPath),
+        module("fg-device", "v2", {"fg-data"}, recordPath),
+        module("fg-media", "v2", {"fg-data", "fg-device"}, recordPath),
+        module("fg-egress", "v2", {"fg-data"}, recordPath),
+        module("fg-core", "v2", {"fg-data", "fg-ops", "fg-device", "fg-media", "fg-egress"},
+               recordPath)};
+}
+
 bool writeManifest(const QString& path, const QJsonArray& modules) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return false;
@@ -78,9 +90,57 @@ class SupervisorSelftest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void formalManifestRequiresFixedModules();
+    void formalManifestRejectsV1Protocol();
+    void formalManifestRejectsDisabledCoreModule();
     void dependencyReadyOrderAndCleanup();
     void readyGateFailureRollsBack();
 };
+
+void SupervisorSelftest::formalManifestRequiresFixedModules() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    QJsonArray modules = completeFormalModules(record);
+    modules.removeLast();
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, modules));
+
+    SupervisorService service;
+    QString error;
+    QVERIFY(!service.loadManifest(manifestPath, &error));
+    QVERIFY2(error.contains(QStringLiteral("missing required module: fg-core")), qPrintable(error));
+}
+
+void SupervisorSelftest::formalManifestRejectsV1Protocol() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, completeFormalModules(record, QStringLiteral("v1"))));
+
+    SupervisorService service;
+    QString error;
+    QVERIFY(!service.loadManifest(manifestPath, &error));
+    QVERIFY2(error.contains(QStringLiteral("must use protocol v2")), qPrintable(error));
+}
+
+void SupervisorSelftest::formalManifestRejectsDisabledCoreModule() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    QJsonArray modules = completeFormalModules(record);
+    QJsonObject core = modules.last().toObject();
+    core.insert(QStringLiteral("autoStart"), false);
+    modules[modules.size() - 1] = core;
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, modules));
+
+    SupervisorService service;
+    QString error;
+    QVERIFY(!service.loadManifest(manifestPath, &error));
+    QVERIFY2(error.contains(QStringLiteral("must set autoStart=true")), qPrintable(error));
+}
 
 void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
     QTemporaryDir temp;
@@ -99,7 +159,8 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
 
     SupervisorService service;
     QString error;
-    QVERIFY2(service.loadManifest(manifestPath, &error), qPrintable(error));
+    QVERIFY2(service.loadManifest(manifestPath, &error, factoryguard::supervisor::ManifestValidation::Fixture),
+             qPrintable(error));
     const QString runDir = QDir(temp.path()).filePath("run");
     QVERIFY2(service.listen(runDir, &error), qPrintable(error));
     QCOMPARE(service.moduleNames(),
@@ -177,7 +238,8 @@ void SupervisorSelftest::readyGateFailureRollsBack() {
 
     SupervisorService service;
     QString error;
-    QVERIFY2(service.loadManifest(manifestPath, &error), qPrintable(error));
+    QVERIFY2(service.loadManifest(manifestPath, &error, factoryguard::supervisor::ManifestValidation::Fixture),
+             qPrintable(error));
     const QString runDir = QDir(temp.path()).filePath("run");
     QVERIFY2(service.listen(runDir, &error), qPrintable(error));
     QVERIFY(!service.startAll(&error));

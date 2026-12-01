@@ -15,6 +15,8 @@ class QLocalSocket;
 
 namespace factoryguard::supervisor {
 
+enum class ManifestValidation { Formal, Fixture };
+
 struct ModuleSpec {
     QString name;
     QString executable;
@@ -37,7 +39,8 @@ public:
     explicit SupervisorService(QObject* parent = nullptr);
     ~SupervisorService() override;
 
-    bool loadManifest(const QString& path, QString* errorMessage);
+    bool loadManifest(const QString& path, QString* errorMessage,
+                      ManifestValidation validation = ManifestValidation::Formal);
     bool listen(const QString& runtimeDirectory, QString* errorMessage);
     QString socketPath() const;
     QString runtimeDirectory() const;

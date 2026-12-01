@@ -182,7 +182,8 @@ QString SupervisorService::resolveRuntimeDirectory() const {
     return QDir::tempPath() + QString("/factoryguard-%1").arg(::geteuid());
 }
 
-bool SupervisorService::loadManifest(const QString& path, QString* errorMessage) {
+bool SupervisorService::loadManifest(const QString& path, QString* errorMessage,
+                                     ManifestValidation validation) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         *errorMessage = "cannot open supervisor manifest: " + path;
@@ -286,6 +287,33 @@ bool SupervisorService::loadManifest(const QString& path, QString* errorMessage)
             if (dependency == spec.name || !parsed.contains(dependency)) {
                 *errorMessage = QStringLiteral("manifest dependency %1 for %2 does not exist")
                                     .arg(dependency, spec.name);
+                return false;
+            }
+        }
+    }
+
+    if (validation == ManifestValidation::Formal) {
+        static const QStringList required{
+            QStringLiteral("fg-data"), QStringLiteral("fg-ops"), QStringLiteral("fg-device"),
+            QStringLiteral("fg-media"), QStringLiteral("fg-egress"), QStringLiteral("fg-core")};
+        for (const QString& name : required) {
+            if (!parsed.contains(name)) {
+                *errorMessage = QStringLiteral("formal manifest is missing required module: %1").arg(name);
+                return false;
+            }
+        }
+        if (parsed.size() != required.size()) {
+            *errorMessage = QStringLiteral("formal manifest contains modules outside the fixed six-module set");
+            return false;
+        }
+        for (auto it = parsed.cbegin(); it != parsed.cend(); ++it) {
+            const ModuleSpec& spec = it.value();
+            if (spec.protocol != QStringLiteral("v2")) {
+                *errorMessage = QStringLiteral("formal manifest module %1 must use protocol v2").arg(spec.name);
+                return false;
+            }
+            if (!spec.autoStart) {
+                *errorMessage = QStringLiteral("formal manifest module %1 must set autoStart=true").arg(spec.name);
                 return false;
             }
         }
