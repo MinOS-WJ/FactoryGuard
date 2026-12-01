@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalServer>
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <csignal>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -36,6 +38,15 @@ constexpr quint8 kJsonFrame = 0x01;
 constexpr qsizetype kMaxWebhookPayloadBytes = 256 * 1024;
 constexpr qsizetype kMaxWebhookResponseBytes = 4096;
 constexpr int kWebhookTimeoutMs = 10'000;
+constexpr qsizetype kMaxLlmPromptBytes = 256 * 1024;
+constexpr qsizetype kMaxLlmRequestBytes = 320 * 1024;
+constexpr qsizetype kMaxLlmResponseBytes = 512 * 1024;
+constexpr qsizetype kMaxLlmContentBytes = 128 * 1024;
+constexpr qsizetype kMaxProviderApiKeyBytes = 8192;
+constexpr int kDefaultLlmTimeoutSeconds = 45;
+constexpr int kMaxLlmTimeoutSeconds = 300;
+constexpr int kDefaultLlmOutputTokens = 1200;
+constexpr int kMaxLlmOutputTokens = 32 * 1024;
 
 QJsonObject ipcError(const QString& code, const QString& message, bool retryable = false) {
     return QJsonObject{{"code", code}, {"message", message}, {"retryable", retryable}, {"details", QJsonObject{}}};
@@ -115,6 +126,116 @@ QString normalizedOrigin(const QUrl& url, bool* valid) {
     if (port <= 0 || port > 65535) return {};
     *valid = true;
     return QStringLiteral("%1://%2:%3").arg(scheme, url.host().toLower()).arg(port);
+}
+
+bool validProviderBaseUrl(const QUrl& url) {
+    if (!url.isValid() || url.toString(QUrl::FullyEncoded).size() > 2048
+        || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || url.hasQuery() || url.hasFragment()) {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    const QHostAddress address(url.host());
+    const bool loopback = address.isLoopback()
+        || url.host().compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0;
+    if (scheme != QStringLiteral("https")
+        && !(scheme == QStringLiteral("http") && loopback)) {
+        return false;
+    }
+    static const QRegularExpression pathPattern(
+        QStringLiteral("^(?:/[A-Za-z0-9._~-]+)*/?$"));
+    return pathPattern.match(url.path()).hasMatch();
+}
+
+bool validProviderModel(const QString& model) {
+    static const QRegularExpression modelPattern(
+        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"));
+    return modelPattern.match(model).hasMatch();
+}
+
+bool validProviderApiKey(const QString& apiKey) {
+    if (apiKey.isEmpty() || apiKey.toUtf8().size() > kMaxProviderApiKeyBytes) return false;
+    return std::all_of(apiKey.cbegin(), apiKey.cend(), [](QChar character) {
+        const ushort code = character.unicode();
+        return code >= 0x21 && code <= 0x7e;
+    });
+}
+
+QUrl llmEndpoint(const QUrl& baseUrl, const QString& providerMode) {
+    QUrl endpoint = baseUrl;
+    QString path = endpoint.path();
+    while (path.endsWith(QChar('/'))) path.chop(1);
+    path += providerMode == QStringLiteral("responses")
+        ? QStringLiteral("/responses") : QStringLiteral("/chat/completions");
+    endpoint.setPath(path);
+    return endpoint;
+}
+
+bool extractLlmContent(const QByteArray& body, const QString& providerMode,
+                       QString* content, QString* errorMessage) {
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        *errorMessage = "provider response is not a JSON object";
+        return false;
+    }
+    const QJsonObject root = document.object();
+    QString extracted;
+    if (providerMode == QStringLiteral("responses")) {
+        extracted = root.value(QStringLiteral("output_text")).toString();
+        if (extracted.isEmpty()) {
+            for (const QJsonValue& outputValue : root.value(QStringLiteral("output")).toArray()) {
+                const QJsonObject output = outputValue.toObject();
+                if (output.isEmpty()) continue;
+                for (const QJsonValue& contentValue :
+                     output.value(QStringLiteral("content")).toArray()) {
+                    const QJsonObject part = contentValue.toObject();
+                    if (part.value(QStringLiteral("type")).toString()
+                        != QStringLiteral("output_text")) {
+                        continue;
+                    }
+                    const QString text = part.value(QStringLiteral("text")).toString();
+                    if (!text.isEmpty()) extracted += text;
+                }
+            }
+        }
+    } else {
+        const QJsonArray choices = root.value(QStringLiteral("choices")).toArray();
+        if (!choices.isEmpty()) {
+            extracted = choices.first().toObject()
+                            .value(QStringLiteral("message")).toObject()
+                            .value(QStringLiteral("content")).toString();
+        }
+    }
+    if (extracted.trimmed().isEmpty()) {
+        *errorMessage = "provider response does not contain text content";
+        return false;
+    }
+    if (extracted.toUtf8().size() > kMaxLlmContentBytes) {
+        *errorMessage = "provider response content exceeds the limit";
+        return false;
+    }
+    *content = extracted;
+    return true;
+}
+
+QByteArray llmRequestBody(const QString& providerMode, const QString& model,
+                          const QString& prompt, int maxOutputTokens) {
+    if (providerMode == QStringLiteral("responses")) {
+        return QJsonDocument(QJsonObject{
+            {"model", model},
+            {"input", prompt},
+            {"max_output_tokens", maxOutputTokens},
+            {"store", false}
+        }).toJson(QJsonDocument::Compact);
+    }
+    return QJsonDocument(QJsonObject{
+        {"model", model},
+        {"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", prompt}}}},
+        {"max_tokens", maxOutputTokens},
+        {"temperature", 0},
+        {"stream", false}
+    }).toJson(QJsonDocument::Compact);
 }
 
 } // namespace
@@ -314,6 +435,162 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
                      {});
         return;
     }
+    if (method == "egress.llm.complete") {
+        static const QSet<QString> allowedFields{
+            QStringLiteral("baseUrl"), QStringLiteral("providerMode"),
+            QStringLiteral("model"), QStringLiteral("apiKey"), QStringLiteral("prompt"),
+            QStringLiteral("timeoutSeconds"), QStringLiteral("maxOutputTokens")
+        };
+        for (auto it = params.begin(); it != params.end(); ++it) {
+            if (!allowedFields.contains(it.key())) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "LLM request contains an unsupported field"));
+                return;
+            }
+        }
+        for (const QString& field : QStringList{
+                 QStringLiteral("baseUrl"), QStringLiteral("providerMode"),
+                 QStringLiteral("model"), QStringLiteral("apiKey"), QStringLiteral("prompt")}) {
+            if (!params.value(field).isString()) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "LLM request fields have invalid types"));
+                return;
+            }
+        }
+
+        const QString providerMode = params.value(QStringLiteral("providerMode")).toString();
+        if (providerMode != QStringLiteral("responses")
+            && providerMode != QStringLiteral("chat_completions")) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "unsupported providerMode"));
+            return;
+        }
+        const QUrl baseUrl(params.value(QStringLiteral("baseUrl")).toString(), QUrl::StrictMode);
+        if (!validProviderBaseUrl(baseUrl) || !isAllowed(baseUrl)) {
+            sendResponse(socket, id, {},
+                         ipcError("FORBIDDEN", "LLM baseUrl is not allowed"));
+            return;
+        }
+        const QString model = params.value(QStringLiteral("model")).toString();
+        if (!validProviderModel(model)) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid model identifier"));
+            return;
+        }
+        const QString apiKey = params.value(QStringLiteral("apiKey")).toString();
+        if (!validProviderApiKey(apiKey)) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid provider API key"));
+            return;
+        }
+        const QString prompt = params.value(QStringLiteral("prompt")).toString();
+        if (prompt.trimmed().isEmpty() || prompt.toUtf8().size() > kMaxLlmPromptBytes) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "LLM prompt exceeds the limit"));
+            return;
+        }
+
+        const QJsonValue timeoutValue = params.value(QStringLiteral("timeoutSeconds"));
+        const QJsonValue outputValue = params.value(QStringLiteral("maxOutputTokens"));
+        const double timeoutNumber = timeoutValue.isUndefined()
+            ? kDefaultLlmTimeoutSeconds : timeoutValue.toDouble(-1);
+        const double outputNumber = outputValue.isUndefined()
+            ? kDefaultLlmOutputTokens : outputValue.toDouble(-1);
+        if ((!timeoutValue.isUndefined() && !timeoutValue.isDouble())
+            || (!outputValue.isUndefined() && !outputValue.isDouble())
+            || timeoutNumber != std::floor(timeoutNumber)
+            || outputNumber != std::floor(outputNumber)
+            || timeoutNumber < 1 || timeoutNumber > kMaxLlmTimeoutSeconds
+            || outputNumber < 1 || outputNumber > kMaxLlmOutputTokens) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "LLM limits are invalid"));
+            return;
+        }
+
+        const QByteArray body = llmRequestBody(providerMode, model, prompt,
+                                               static_cast<int>(outputNumber));
+        if (body.isEmpty() || body.size() > kMaxLlmRequestBytes) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "LLM request exceeds the limit"));
+            return;
+        }
+
+        QNetworkRequest request(llmEndpoint(baseUrl, providerMode));
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::ManualRedirectPolicy);
+        request.setTransferTimeout(static_cast<int>(timeoutNumber) * 1000 + 1000);
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        request.setRawHeader("Accept", "application/json");
+        request.setRawHeader("User-Agent", "FactoryGuard-egress/0.1");
+        request.setRawHeader("Authorization", "Bearer " + apiKey.toUtf8());
+
+        QNetworkReply* reply = network_->post(request, body);
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        bool timedOut = false;
+        bool responseTooLarge = false;
+        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        QObject::connect(&timeout, &QTimer::timeout, &loop, [&] {
+            timedOut = true;
+            reply->abort();
+            loop.quit();
+        });
+        QObject::connect(reply, &QNetworkReply::downloadProgress, &loop,
+                         [&](qint64 received, qint64) {
+            if (received <= kMaxLlmResponseBytes) return;
+            responseTooLarge = true;
+            reply->abort();
+            loop.quit();
+        });
+        if (!reply->isFinished()) {
+            timeout.start(static_cast<int>(timeoutNumber) * 1000);
+            loop.exec();
+        }
+        if (timedOut) {
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("TIMEOUT", "LLM request timed out", true));
+            return;
+        }
+        if (responseTooLarge) {
+            reply->deleteLater();
+            sendResponse(socket, id, {},
+                         ipcError("UPSTREAM_REJECTED", "LLM response exceeds the limit"));
+            return;
+        }
+
+        const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QNetworkReply::NetworkError networkError = reply->error();
+        if (networkError != QNetworkReply::NoError && statusCode == 0) {
+            const QString message = reply->errorString();
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("UNAVAILABLE", message, true));
+            return;
+        }
+        if (statusCode >= 300 && statusCode < 400) {
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("UPSTREAM_REDIRECT_REJECTED",
+                                                 "LLM redirects are not allowed"));
+            return;
+        }
+        if (statusCode < 200 || statusCode >= 300) {
+            reply->deleteLater();
+            sendResponse(socket, id, {}, ipcError("UPSTREAM_REJECTED",
+                                                 "LLM provider returned a non-2xx status"));
+            return;
+        }
+        const QByteArray responseBody = reply->readAll();
+        reply->deleteLater();
+        if (responseBody.isEmpty() || responseBody.size() > kMaxLlmResponseBytes) {
+            sendResponse(socket, id, {},
+                         ipcError("UPSTREAM_REJECTED", "LLM response exceeds the limit"));
+            return;
+        }
+        QString content;
+        QString parseError;
+        if (!extractLlmContent(responseBody, providerMode, &content, &parseError)) {
+            sendResponse(socket, id, {}, ipcError("UPSTREAM_INVALID_RESPONSE", parseError));
+            return;
+        }
+        sendResponse(socket, id,
+                     QJsonObject{{"content", content}, {"statusCode", statusCode}}, {});
+        return;
+    }
     if (method == "egress.webhook.send") {
         const QUrl target(params.value("url").toString(), QUrl::StrictMode);
         if (!isAllowed(target)) {
@@ -414,11 +691,10 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
         sendResponse(socket, id, QJsonObject{{"sent", true}, {"statusCode", statusCode}}, {});
         return;
     }
-    if (method == "egress.llm.complete" || method == "egress.smtp.send"
-        || method == "egress.sms.send") {
+    if (method == "egress.smtp.send" || method == "egress.sms.send") {
         sendResponse(socket, id, {},
                      ipcError("NOT_IMPLEMENTED",
-                              "provider transport is not enabled until secret handoff and fixed payload validation exist"));
+                              "transport is not enabled until fixed payload validation exists"));
         return;
     }
     sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "unknown egress method"));

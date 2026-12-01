@@ -78,6 +78,7 @@ class EgressSelftest final : public QObject {
 private slots:
     void protocolAllowlistAndPermissions();
     void webhookTransport();
+    void llmTransport();
     void malformedFrameIsRejected();
 };
 
@@ -228,6 +229,162 @@ void EgressSelftest::webhookTransport() {
     response = call(socket, "egress.webhook.send", {{"url", target}, {"payload", payload}});
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("UPSTREAM_REDIRECT_REJECTED"));
+
+    response = call(socket, "shutdown");
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+}
+
+void EgressSelftest::llmTransport() {
+    QTcpServer http;
+    QVERIFY2(http.listen(QHostAddress::LocalHost, 0), qPrintable(http.errorString()));
+    const quint16 port = http.serverPort();
+    QList<QByteArray> captured;
+    int nextStatus = 200;
+    QByteArray nextLocation;
+    QByteArray responseBody = R"({"output_text":"OK"})";
+    QObject::connect(&http, &QTcpServer::newConnection, &http, [&] {
+        while (QTcpSocket* peer = http.nextPendingConnection()) {
+            auto* request = new QByteArray;
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer, request] {
+                request->append(peer->readAll());
+                const qsizetype headerEnd = request->indexOf("\r\n\r\n");
+                if (headerEnd < 0) return;
+                qsizetype bodyLength = 0;
+                for (const QByteArray& line : request->left(headerEnd).split('\n')) {
+                    const QByteArray trimmed = line.trimmed();
+                    if (trimmed.toLower().startsWith("content-length:")) {
+                        bodyLength = trimmed.mid(trimmed.indexOf(':') + 1).trimmed().toLongLong();
+                    }
+                }
+                if (request->size() < headerEnd + 4 + bodyLength) return;
+                captured.append(*request);
+                if (nextStatus == 0) return;
+                QByteArray response = "HTTP/1.1 " + QByteArray::number(nextStatus) + " Test\r\n";
+                if (!nextLocation.isEmpty()) response += "Location: " + nextLocation + "\r\n";
+                response += "Content-Type: application/json\r\n";
+                response += "Content-Length: " + QByteArray::number(responseBody.size()) + "\r\n";
+                response += "Connection: close\r\n\r\n";
+                response += responseBody;
+                peer->write(response);
+                peer->disconnectFromHost();
+                request->clear();
+            });
+            QObject::connect(peer, &QTcpSocket::disconnected, peer, [peer, request] {
+                delete request;
+                peer->deleteLater();
+            });
+        }
+    });
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    EgressService service;
+    QString error;
+    QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port)}, &error),
+             qPrintable(error));
+    QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
+    QLocalSocket socket;
+    socket.connectToServer(service.socketPath());
+    QVERIFY2(socket.waitForConnected(2000), qPrintable(socket.errorString()));
+
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1/v1/").arg(port);
+    QJsonObject params{
+        {"baseUrl", baseUrl}, {"providerMode", "responses"}, {"model", "model-a"},
+        {"apiKey", "provider-secret"}, {"prompt", "Return a concise report."},
+        {"timeoutSeconds", 2}, {"maxOutputTokens", 128}
+    };
+    QJsonObject response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QCOMPARE(response.value("result").toObject().value("content").toString(), QStringLiteral("OK"));
+    QCOMPARE(response.value("result").toObject().value("statusCode").toInt(), 200);
+    QVERIFY(captured.last().startsWith("POST /v1/responses HTTP/1.1\r\n"));
+    QVERIFY(captured.last().toLower().contains("authorization: bearer provider-secret\r\n"));
+    const qsizetype responseHeaderEnd = captured.last().indexOf("\r\n\r\n");
+    const QJsonObject responseRequest = QJsonDocument::fromJson(
+        captured.last().mid(responseHeaderEnd + 4)).object();
+    QCOMPARE(responseRequest.value("model").toString(), QStringLiteral("model-a"));
+    QCOMPARE(responseRequest.value("input").toString(), QStringLiteral("Return a concise report."));
+    QCOMPARE(responseRequest.value("max_output_tokens").toInt(), 128);
+    QCOMPARE(responseRequest.value("store").toBool(), false);
+
+    params.insert(QStringLiteral("providerMode"), QStringLiteral("chat_completions"));
+    responseBody = R"({"choices":[{"message":{"content":"chat-ok"}}]})";
+    response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QCOMPARE(response.value("result").toObject().value("content").toString(),
+             QStringLiteral("chat-ok"));
+    QVERIFY(captured.last().startsWith("POST /v1/chat/completions HTTP/1.1\r\n"));
+    const qsizetype chatHeaderEnd = captured.last().indexOf("\r\n\r\n");
+    const QJsonObject chatRequest = QJsonDocument::fromJson(
+        captured.last().mid(chatHeaderEnd + 4)).object();
+    QCOMPARE(chatRequest.value("max_tokens").toInt(), 128);
+    QCOMPARE(chatRequest.value("messages").toArray().first().toObject()
+                 .value("content").toString(), QStringLiteral("Return a concise report."));
+    QCOMPARE(chatRequest.value("stream").toBool(), false);
+
+    responseBody = R"({"output":[{"content":[{"type":"output_text","text":"nested-ok"}]}]})";
+    params.insert(QStringLiteral("providerMode"), QStringLiteral("responses"));
+    response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QCOMPARE(response.value("result").toObject().value("content").toString(),
+             QStringLiteral("nested-ok"));
+
+    nextStatus = 429;
+    responseBody = R"({"error":{"message":"rate limited"}})";
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REJECTED"));
+
+    nextStatus = 302;
+    nextLocation = "/must-not-follow";
+    responseBody.clear();
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REDIRECT_REJECTED"));
+
+    nextStatus = 200;
+    nextLocation.clear();
+    responseBody = "not-json";
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_INVALID_RESPONSE"));
+
+    responseBody = R"({"output_text":""})";
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_INVALID_RESPONSE"));
+
+    responseBody = QByteArray(600 * 1024, 'x');
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REJECTED"));
+
+    response = call(socket, "egress.llm.complete",
+                    {{"baseUrl", QStringLiteral("http://127.0.0.1:1/v1")},
+                     {"providerMode", "responses"}, {"model", "model-a"},
+                     {"apiKey", "provider-secret"}, {"prompt", "hello"}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("FORBIDDEN"));
+
+    response = call(socket, "egress.llm.complete",
+                    {{"baseUrl", baseUrl}, {"providerMode", "responses"},
+                     {"model", "model-a"}, {"apiKey", "bad key"}, {"prompt", "hello"}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("BAD_REQUEST"));
+
+    response = call(socket, "egress.llm.complete",
+                    {{"baseUrl", baseUrl}, {"providerMode", "responses"},
+                     {"model", "model-a"}, {"apiKey", "provider-secret"},
+                     {"prompt", "hello"}, {"unknown", true}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("BAD_REQUEST"));
+
+    nextStatus = 0;
+    responseBody.clear();
+    params.insert(QStringLiteral("timeoutSeconds"), 1);
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("TIMEOUT"));
 
     response = call(socket, "shutdown");
     QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
