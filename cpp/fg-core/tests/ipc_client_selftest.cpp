@@ -126,6 +126,7 @@ class IpcClientSelftest final : public QObject {
 private slots:
     void v2MetadataAndChunkedBinary();
     void v2RejectsMismatchedTransfer();
+    void v2PeerCloseMidFrameIsRetryable();
     void v1ExplicitCompatibility();
 };
 
@@ -178,6 +179,31 @@ void IpcClientSelftest::v2RejectsMismatchedTransfer() {
 
     IpcClient client(QStringLiteral("test"), path, 3000, IpcFrameProtocol::V2Typed);
     QVERIFY_EXCEPTION_THROWN(client.call(QStringLiteral("ping")), IpcClientError);
+    QVERIFY(server.wait(5000));
+    QVERIFY2(server.failure.isEmpty(), qPrintable(server.failure));
+}
+
+void IpcClientSelftest::v2PeerCloseMidFrameIsRetryable() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString path = temp.filePath(QStringLiteral("module.sock"));
+    const QByteArray partial = jsonFrame(successResponse(QJsonObject{})).left(5);
+    ScriptedServer server(path, partial, true);
+    server.start();
+    QVERIFY2(server.waitUntilReady(), "server did not listen");
+
+    IpcClient client(QStringLiteral("test"), path, 3000, IpcFrameProtocol::V2Typed);
+    bool rejected = false;
+    try {
+        client.call(QStringLiteral("ping"));
+    } catch (const IpcClientError& error) {
+        rejected = true;
+        QCOMPARE(error.code, QStringLiteral("UNAVAILABLE"));
+        QVERIFY(error.retryable);
+        QVERIFY2(error.message.contains(QStringLiteral("connection closed")),
+                 qPrintable(error.message));
+    }
+    QVERIFY2(rejected, "truncated IPC response was accepted");
     QVERIFY(server.wait(5000));
     QVERIFY2(server.failure.isEmpty(), qPrintable(server.failure));
 }

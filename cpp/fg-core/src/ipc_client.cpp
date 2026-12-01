@@ -44,7 +44,14 @@ QByteArray readExact(QLocalSocket& socket, qsizetype size, QDeadlineTimer& deadl
     while (data.size() < size) {
         if (socket.bytesAvailable() <= 0) {
             const qint64 remaining = deadline.remainingTime();
-            if (remaining <= 0 || !socket.waitForReadyRead(static_cast<int>(remaining))) {
+            if (remaining <= 0) {
+                throw unavailable(QStringLiteral("timed out reading from %1 socket").arg(module));
+            }
+            if (!socket.waitForReadyRead(static_cast<int>(remaining))) {
+                if (socket.state() != QLocalSocket::ConnectedState) {
+                    throw unavailable(
+                        QStringLiteral("connection closed while reading from %1 socket").arg(module));
+                }
                 throw unavailable(QStringLiteral("timed out reading from %1 socket").arg(module));
             }
         }
