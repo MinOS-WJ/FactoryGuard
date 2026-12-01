@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             auto* buffer = new QByteArray;
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer, identity] {
                 buffer->append(socket->readAll());
                 if (buffer->size() < 8) return;
                 const quint8 frameType = static_cast<quint8>((*buffer)[0]);

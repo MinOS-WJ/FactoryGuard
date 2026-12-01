@@ -363,6 +363,16 @@ bool DataStore::selftest(QString* error){
     ProjectError supervisorPingError;
     const QJsonObject supervisorPing=dispatch("ping",{}, {},supervisorIdentity,supervisorPingError);
     if(supervisorPingError.isError()||!supervisorPing.value("pong").toBool()){if(error)*error="supervisor lifecycle ping failed";return false;}
+    ProjectError supervisorDoctorError;
+    const QJsonObject supervisorDoctor=dispatch("doctor.get",{}, {},supervisorIdentity,supervisorDoctorError);
+    if(supervisorDoctorError.isError()||supervisorDoctor.value("status").toString()!="READY"){
+        if(error)*error="supervisor doctor.get failed: "+supervisorDoctorError.message;return false;
+    }
+    ProjectError supervisorHealthError;
+    const QJsonObject supervisorHealth=dispatch("system.health",{}, {},supervisorIdentity,supervisorHealthError);
+    if(supervisorHealthError.isError()||supervisorHealth.value("status").toString()!="READY"){
+        if(error)*error="supervisor system.health failed: "+supervisorHealthError.message;return false;
+    }
     ProjectError coreDispatchError;
     dispatch("version.get",{}, {},coreIdentity,coreDispatchError);
     if(coreDispatchError.isError()){if(error)*error="trusted fg-core dispatch failed";return false;}
