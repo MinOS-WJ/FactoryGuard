@@ -1,0 +1,101 @@
+# FactoryGuard 智守 3.0 答辩资料
+
+本目录用于毕业论文、课程设计、项目答辩、演示 PPT 和展板素材整理。所有材料应以当前 Ubuntu 工作区的代码和验收记录为准，不能把设计目标写成已实现能力。
+
+## 项目基本信息
+
+| 项目名称 | 项目技术栈 |
+| --- | --- |
+| **FactoryGuard 智守 3.0** | C++20、Qt 6 Core/Network/HttpServer/WebSockets、Linux Unix Domain Socket、系统 libav（pkg-config）、SQLite amalgamation、OpenSSL 3、Linux `/proc`、Vue 3 + TypeScript + Vite + Element Plus、CTest、Python 模拟器与黑盒测试工具 |
+
+## 项目定位
+
+本项目不是“前端页面 + CRUD + 调用大模型 API”的演示型作品，而是一个面向 Ubuntu 单机部署的工业视频安全运行时：
+
+> **用多进程 C++ 隔离设备、媒体、数据、运维和外部网络能力，用有权限边界的 UDS 协议把它们组织成可审计的业务主链，再用受控安全 Agent 解释当前授权快照。**
+
+答辩时应优先强调系统边界、媒体主链、权限链路和可复现证据，而不是堆砌“大模型”字样。项目即使不依赖大模型 API，也具备独立的系统工程价值。
+
+## 推荐题目
+
+**基于多进程 C++ 与可审计安全 Agent 的工厂安全智守系统设计与实现**
+
+**——面向实时视频、险情证据与可审计状态解释**
+
+**——FactoryGuard 智守 3.0**
+
+英文题目：
+
+**Design and Implementation of a Factory Safety Intelligent Guard System Based on Multi-process C++ and an Auditable Safety Agent**
+
+采用该题目的原因：
+
+- “多进程 C++”是系统真正的工程底座，不是实现细节；它对应 supervisor 直接管理六个子模块、总计七个产品进程、typed UDS、独立 doctor 和故障隔离；
+- “可审计安全 Agent”对应授权快照、固定意图、事实引用、coverage、validator、规则降级和外发草稿审核，而不是“调用一次模型 API”；
+- “工厂安全智守系统”覆盖实时视频、险情、证据、权限、运维和态势解释，业务闭环完整；
+- 自然语言意图识别仍然保留在摘要、关键词和系统设计中，但不把主标题写成通用 NLP，避免被误读为语言模型套壳。
+
+## 技术硬核点
+
+| 维度 | 常见演示型方案 | FactoryGuard 智守 3.0 |
+| --- | --- | --- |
+| 运行时 | Python/Java 单体 Web 服务为主 | C++20 原生运行时，supervisor + 六个直接子模块，总计七个产品进程 |
+| 内部调用 | 同进程函数调用或普通 HTTP | 受权限保护的 Linux UDS + typed v2 帧 + 二进制 transfer |
+| 媒体 | 上传文件、第三方播放器或 FFmpeg CLI | `fg-media` 直接链接系统 libav，处理 RTSP、HLS、MP4 证据和 SHA-256 |
+| 数据 | 多模块共享 ORM/数据库 | 只有 `fg-data` 打开 SQLite，其他模块通过 IPC 请求 |
+| 设备 | 前端或后端直接调用 SDK | `fg-device` 独占设备协议、设备凭据和媒体票据 |
+| Agent | 自由 prompt + tool-call + 模型自选数据 | 当前授权快照 + 固定意图 + 模板 + citation/coverage/validator + 规则降级 |
+| 外发 | 模型直接决定收件人和内容 | 固定模板草稿 + 自审核 + 内容哈希 + 一次性确认令牌 + `fg-egress` |
+| 验证 | 页面截图或手工演示 | 七工程独立构建、CTest、四路合成 RTSP/HLS、MP4 哈希、权限负向测试、数据库备份和短时全流程 |
+
+说明：表中 Agent 的固定意图问询、citation/coverage 和外发草稿是设计基线；当前已实现并完成短时验证的是固定快照规则报告、validator、规则降级和报告持久化。具体状态以本文件“当前能力状态”和验收报告为准。
+
+## 统一口径
+
+- 产品运行时：七个独立 C++ 进程组成总分结构，Python 只保留为模拟器、黑盒测试和开发工具。
+- 浏览器入口：`fg-core` 统一提供 HTTP、WebSocket、HLS 和证据字节代理。
+- 内部通信：仅通过受权限保护的 Linux Unix Domain Socket。
+- 数据所有：只有 `fg-data` 打开 SQLite。
+- 媒体所有：只有 `fg-media` 读取媒体/证据文件并直接链接系统 libav。
+- 设备边界：只有 `fg-device` 接触摄像头协议和设备凭据。
+- 外发边界：只有 `fg-egress` 发起 LLM、Webhook、SMTP 和短信出站请求。
+- Agent 定位：可审计的受控状态解释与外发草稿组件，不是自主智能体。它使用一次性授权快照、固定意图、模板回答、citation/coverage 校验和规则降级，不采用 tool-call，不自主查询，不控制设备，不自动处置。
+- 前端：Vue 3 + TypeScript + Vite + Element Plus 控制台。
+- 部署经济性：以 C++20 + Linux 原生运行时降低单位边缘节点的边际部署成本和运行不确定性；这里的“廉价部署”指同功能、同硬件、同负载下更少的运行时层级、更可控的资源和更短的恢复路径，不等于开发成本更低，也不等于已经完成成本量化。
+
+## 当前能力状态
+
+| 状态 | 内容 |
+| --- | --- |
+| 已实现并完成短时验证 | 七进程启动与停止、UDS 星型通信、`fg-data` 独占 SQLite、`fg-media` 独占媒体文件、四路合成 RTSP/HLS、事件转险情、MP4 证据与 SHA-256、权限化 WebSocket、固定快照规则报告、Webhook allow-list、数据库完整性与备份 |
+| 已设计，尚待实现和验证 | `POST /api/agent/chat` 固定意图自然语言问询、授权快照重建、citation/coverage 校验、邮件固定模板草稿、自审核、内容哈希、一次性确认令牌和 `fg-egress` SMTP 传输 |
+| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、LLM Provider 管理闭环、SMTP/短信真实发送、真实摄像头兼容矩阵、HLS AAC 音频矩阵、两小时稳定性、异常故障注入、正式安装器和 systemd 发布包 |
+
+SMTP 传输未完成前，草稿生成和自审核可以作为能力描述；确认发送必须返回明确的 `NOT_IMPLEMENTED` 或 `UNAVAILABLE`，不得显示“邮件已发送”。
+
+## 资料目录
+
+| 文件 | 用途 |
+| --- | --- |
+| `01_题目与摘要.md` | 最终题目、中英文摘要、关键词、创新点和范围边界 |
+| `02_系统设计与技术路线.md` | 总体架构、进程职责、Agent 数据流、外发安全流程和主要技术 |
+| `03_演示脚本与验收口径.md` | 演示步骤、已实现能力与待实现能力的演示口径、降级方案 |
+| `04_答辩问答.md` | 技术追问、真实性边界和建议回答 |
+| `05_论文与展示素材清单.md` | 论文章节、图纸、截图、PPT 和展板清单 |
+| `06_行业调研与技术研究说明.md` | 行业问题、研究问题、技术路线、替代方案和工程能力证据 |
+| `07_工业化工程能力与技术深度.md` | 系统不变量、故障模型、工业化验收维度、技术差异和答辩表达模板 |
+| `../architecture/FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md` | 2.0 历史故障证据、从单进程 Python 到多进程 C++ 的重构过程、收益与风险 |
+| `../architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md` | 固定意图问询、授权快照、外发草稿、自审核和确认流程的设计基线 |
+| `../architecture/FactoryGuard_智守3.0_LLM应用质量与评测设计.md` | LLM 应用任务、上下文最小化、结构化输出、质量评测和版本回归的设计基线 |
+
+## 状态来源
+
+状态口径以以下文档为准：
+
+- `../testing/验收报告.md`
+- `../testing/已知问题.md`
+- `../architecture/FactoryGuard_智守3.0_纯C++实现状态.md`
+- `../architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`
+- `../architecture/FactoryGuard_智守3.0_LLM应用质量与评测设计.md`
+
+答辩材料可以概括已实现主链和明确标注的设计目标，但不得把未执行的两小时稳定性、真实摄像头兼容、HLS AAC 音频、LLM/SMTP/短信真实发送写成已通过。
