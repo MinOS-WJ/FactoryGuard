@@ -1548,18 +1548,6 @@ QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& reque
         headers.append(QByteArray("Content-Disposition"), disposition);
         headers.append(QByteArray("X-Content-SHA256"), sha256);
 
-        if (request.method() == QHttpServerRequest::Method::Head) {
-            const qint64 total = evidence.value(QStringLiteral("fileSize")).toInteger();
-            if (total < 0) {
-                throw IpcClientError(QStringLiteral("INTERNAL"),
-                                     QStringLiteral("fg-data returned an invalid evidence size"), false);
-            }
-            headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(total));
-            QHttpServerResponse response(QByteArray("video/mp4"), QByteArray{});
-            response.setHeaders(std::move(headers));
-            return response;
-        }
-
         const IpcReply opened = callMedia(
             QStringLiteral("media.evidence_open"),
             QJsonObject{{"ticket", evidence.value(QStringLiteral("evidenceTicket")).toString()}});
@@ -1585,15 +1573,18 @@ QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& reque
                              {"resourceId", evidenceId},
                              {"result", QStringLiteral("SUCCESS")}});
 
+        // QHttpServer derives Content-Length from the response body.  Supplying a
+        // second Content-Length header here produces duplicate headers on the wire,
+        // which strict clients reject.  In particular, a HEAD response still gets
+        // the body size from Qt while the body itself is suppressed by the server.
+        const QByteArray responseBody = opened.binary;
         if (!range.requested) {
-            headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(total));
-            QHttpServerResponse response(QByteArray("video/mp4"), opened.binary);
+            QHttpServerResponse response(QByteArray("video/mp4"), responseBody);
             response.setHeaders(std::move(headers));
             return response;
         }
 
-        const QByteArray body = opened.binary.mid(range.start, range.end - range.start + 1);
-        headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(body.size()));
+        const QByteArray body = responseBody.mid(range.start, range.end - range.start + 1);
         headers.append(QHttpHeaders::WellKnownHeader::ContentRange,
                        QByteArray("bytes ") + QByteArray::number(range.start) + '-'
                            + QByteArray::number(range.end) + '/' + QByteArray::number(total));

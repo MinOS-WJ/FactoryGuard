@@ -104,6 +104,38 @@ QByteArray statusLine(const QByteArray& response) {
     return response.left(response.indexOf("\r\n"));
 }
 
+int headerCount(const QByteArray& response, const QByteArray& name) {
+    const qsizetype headerEnd = response.indexOf("\r\n\r\n");
+    const QByteArray head = headerEnd < 0 ? response : response.left(headerEnd);
+    int count = 0;
+    for (const QByteArray& line : head.split('\n')) {
+        const QByteArray trimmed = line.trimmed();
+        if (trimmed.toLower().startsWith(name.toLower() + ':')) ++count;
+    }
+    return count;
+}
+
+QByteArray rawResponseHeaders(QTcpSocket& socket, const QByteArray& request,
+                              int timeoutMs = 4000) {
+    if (socket.write(request) < 0) return {};
+    socket.flush();
+    QByteArray response;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&socket, &QTcpSocket::readyRead, &loop, [&] {
+        response.append(socket.readAll());
+        if (response.contains("\r\n\r\n") || response.size() > 64 * 1024) loop.quit();
+    });
+    QObject::connect(&socket, &QTcpSocket::disconnected, &loop, &QEventLoop::quit);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timeout.start(timeoutMs);
+    if (!response.contains("\r\n\r\n")) loop.exec();
+    response.append(socket.readAll());
+    const qsizetype headerEnd = response.indexOf("\r\n\r\n");
+    return headerEnd < 0 ? response : response.left(headerEnd + 4);
+}
+
 struct TestIpcFrame {
     quint8 type = 0;
     QByteArray payload;
@@ -2306,12 +2338,14 @@ void CoreSelftest::evidenceProxyFlow() {
 
     const QString dataSocket = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
     ScriptedIpcServer dataServer(dataSocket, {
-        validateFull, lookup,
+        validateFull, lookup, audit,
+        validateFull, lookup, audit,
         {QStringLiteral("auth.validate"), noExportContext, {}, {}},
         validateFull, lookup,
         validateFull, lookup, audit,
         validateFull, lookup, audit,
         validateFull, lookup,
+        validateFull, lookup, audit,
         validateFull, lookup, audit,
     });
     dataServer.start();
@@ -2322,6 +2356,9 @@ void CoreSelftest::evidenceProxyFlow() {
         {QStringLiteral("media.evidence_open"),
          QJsonObject{{"evidenceId", QStringLiteral("ev-1")},
                      {"contentType", QStringLiteral("video/mp4")}}, {}, mediaBytes},
+        {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
+        {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
+        {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
         {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
         {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
         {QStringLiteral("media.evidence_open"), {}, {}, mediaBytes},
@@ -2354,6 +2391,20 @@ void CoreSelftest::evidenceProxyFlow() {
              evidence.value(QStringLiteral("sha256")).toString().toLatin1());
     QVERIFY(head.headers.value(QHttpHeaders::WellKnownHeader::ContentDisposition).toByteArray()
                 .contains("filename=\"ev-1.mp4\""));
+
+    QTcpSocket rawHead;
+    rawHead.connectToHost(QHostAddress::LocalHost, evidencePort);
+    QVERIFY(rawHead.waitForConnected(3000));
+    const QByteArray rawHeadHeaders = rawResponseHeaders(
+        rawHead,
+        "HEAD " + downloadPath.toUtf8()
+            + " HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: fg_session=session-token; "
+              "fg_csrf=csrf-token\r\nConnection: close\r\n\r\n");
+    QVERIFY2(!rawHeadHeaders.isEmpty(), "raw HEAD response headers were empty");
+    QCOMPARE(statusLine(rawHeadHeaders), QByteArray("HTTP/1.1 200 OK"));
+    QCOMPARE(headerCount(rawHeadHeaders, "content-length"), 1);
+    QCOMPARE(contentLength(rawHeadHeaders, rawHeadHeaders.indexOf("\r\n\r\n")),
+             mediaBytes.size());
 
     const HttpResult noExport = request("GET", downloadPath, headers, {}, evidencePort);
     QCOMPARE(noExport.status, 403);
@@ -2393,12 +2444,29 @@ void CoreSelftest::evidenceProxyFlow() {
     QCOMPARE(suffixRange.headers.value(QHttpHeaders::WellKnownHeader::ContentRange).toByteArray(),
              QByteArray("bytes 12-15/16"));
 
+    QTcpSocket rawRange;
+    rawRange.connectToHost(QHostAddress::LocalHost, evidencePort);
+    QVERIFY(rawRange.waitForConnected(3000));
+    const QByteArray rawRangeHeaders = rawResponseHeaders(
+        rawRange,
+        "GET " + downloadPath.toUtf8()
+            + " HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: fg_session=session-token; "
+              "fg_csrf=csrf-token\r\nRange: bytes=4-7\r\nConnection: close\r\n\r\n");
+    QVERIFY2(!rawRangeHeaders.isEmpty(), "raw range response headers were empty");
+    QCOMPARE(statusLine(rawRangeHeaders), QByteArray("HTTP/1.1 206 Partial Content"));
+    QCOMPARE(headerCount(rawRangeHeaders, "content-length"), 1);
+    QCOMPARE(contentLength(rawRangeHeaders, rawRangeHeaders.indexOf("\r\n\r\n")), 4);
+    QVERIFY(rawRangeHeaders.toLower().contains("content-range: bytes 4-7/16"));
+
     QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
     QVERIFY2(mediaServer.wait(6000), "scripted media IPC server did not stop");
     QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
     QVERIFY2(mediaServer.failure.isEmpty(), qPrintable(mediaServer.failure));
     QCOMPARE(mediaServer.methods,
              QStringList({QStringLiteral("media.evidence_open"),
+                          QStringLiteral("media.evidence_open"),
+                          QStringLiteral("media.evidence_open"),
+                          QStringLiteral("media.evidence_open"),
                           QStringLiteral("media.evidence_open"),
                           QStringLiteral("media.evidence_open"),
                           QStringLiteral("media.evidence_open")}));
