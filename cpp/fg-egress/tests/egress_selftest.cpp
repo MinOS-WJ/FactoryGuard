@@ -13,13 +13,23 @@
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QMessageAuthenticationCode>
+#include <QProcess>
 #include <QSignalSpy>
+#include <QStandardPaths>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslKey>
+#include <QSslServer>
+#include <QSslSocket>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextStream>
+#include <QTimer>
 #include <QUrl>
 
+#include <cstring>
 #include <sys/stat.h>
 
 using factoryguard::egress::EgressService;
@@ -70,6 +80,189 @@ QJsonObject call(QLocalSocket& socket, const QString& method, QJsonObject params
     return {};
 }
 
+class SmtpFixtureProcess final {
+public:
+    SmtpFixtureProcess() = default;
+    SmtpFixtureProcess(const SmtpFixtureProcess&) = delete;
+    SmtpFixtureProcess& operator=(const SmtpFixtureProcess&) = delete;
+
+    ~SmtpFixtureProcess() {
+        process_.kill();
+        process_.waitForFinished(2000);
+    }
+
+    bool start(const QString& certPath, const QString& keyPath, const QString& capturePath,
+               bool rejectRecipient, QString* errorMessage) {
+        process_.setProcessChannelMode(QProcess::SeparateChannels);
+        process_.start(QCoreApplication::applicationFilePath(),
+                       {QStringLiteral("--smtp-fixture"), certPath, keyPath, capturePath,
+                        rejectRecipient ? QStringLiteral("reject") : QStringLiteral("accept")});
+        if (!process_.waitForStarted(3000)) {
+            *errorMessage = process_.errorString();
+            return false;
+        }
+        QByteArray output;
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            if (process_.waitForReadyRead(500)) {
+                output += process_.readAllStandardOutput();
+                for (const QByteArray& line : output.split('\n')) {
+                    if (!line.startsWith("PORT=")) continue;
+                    bool ok = false;
+                    const uint parsed = line.mid(5).trimmed().toUInt(&ok);
+                    if (ok && parsed > 0 && parsed <= 65535) {
+                        port_ = static_cast<quint16>(parsed);
+                        return true;
+                    }
+                }
+            }
+            if (process_.state() == QProcess::NotRunning) break;
+        }
+        *errorMessage = QStringLiteral("SMTP fixture did not report a port: ")
+            + QString::fromUtf8(process_.readAllStandardError());
+        return false;
+    }
+
+    quint16 port() const { return port_; }
+
+private:
+    QProcess process_;
+    quint16 port_ = 0;
+};
+
+int runSmtpFixture(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    const QStringList args = app.arguments();
+    if (args.size() != 6) return 2;
+
+    QFile certFile(args.at(2));
+    QFile keyFile(args.at(3));
+    if (!certFile.open(QIODevice::ReadOnly) || !keyFile.open(QIODevice::ReadOnly)) return 3;
+    const QSslCertificate certificate(&certFile, QSsl::Pem);
+    const QSslKey privateKey(&keyFile, QSsl::Rsa, QSsl::Pem);
+    if (certificate.isNull() || privateKey.isNull()) return 4;
+
+    const QString capturePath = args.at(4);
+    const bool rejectRecipient = args.at(5) == QStringLiteral("reject");
+    QByteArray transcript;
+    QByteArray message;
+
+    auto persist = [&] {
+        QFile output(capturePath);
+        if (!output.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+        output.write(QJsonDocument(QJsonObject{{"transcript", QString::fromUtf8(transcript)},
+                                               {"data", QString::fromUtf8(message)}}
+                                   ).toJson(QJsonDocument::Compact));
+        output.flush();
+    };
+
+    QSslServer server;
+    QSslConfiguration configuration = server.sslConfiguration();
+    configuration.setLocalCertificate(certificate);
+    configuration.setPrivateKey(privateKey);
+    server.setSslConfiguration(configuration);
+    QObject::connect(&server, &QSslServer::sslErrors, &server,
+                     [](QSslSocket*, const QList<QSslError>& errors) {
+                         for (const QSslError& error : errors) {
+                             QTextStream(stderr) << "ssl-error: " << error.errorString() << '\n';
+                         }
+                     });
+    QObject::connect(&server, &QSslServer::errorOccurred, &server,
+                     [](QSslSocket*, QAbstractSocket::SocketError error) {
+                         QTextStream(stderr) << "socket-error: " << static_cast<int>(error) << '\n';
+                     });
+    QObject::connect(&server, &QSslServer::startedEncryptionHandshake, &server,
+                     [](QSslSocket*) { QTextStream(stderr) << "handshake-started\n"; });
+    QObject::connect(&server, &QSslServer::alertReceived, &server,
+                     [](QSslSocket*, QSsl::AlertLevel level, QSsl::AlertType type,
+                        const QString& description) {
+                         QTextStream(stderr) << "alert: " << static_cast<int>(level) << ':'
+                                             << static_cast<int>(type) << ':' << description << '\n';
+                     });
+    if (!server.listen(QHostAddress::LocalHost, 0)) {
+        QTextStream(stderr) << server.errorString() << '\n';
+        return 5;
+    }
+
+    QObject::connect(&server, &QTcpServer::pendingConnectionAvailable, &server, [&] {
+        while (QTcpSocket* rawPeer = server.nextPendingConnection()) {
+            auto* peer = qobject_cast<QSslSocket*>(rawPeer);
+            if (!peer) {
+                rawPeer->disconnectFromHost();
+                rawPeer->deleteLater();
+                continue;
+            }
+            auto* receive = new QByteArray;
+            auto* inData = new bool(false);
+            auto* greeted = new bool(false);
+            auto sendGreeting = [peer, greeted] {
+                if (*greeted || !peer->isEncrypted()) return;
+                *greeted = true;
+                peer->write(QByteArrayLiteral("220 localhost ESMTP FactoryGuard test\r\n"));
+                peer->flush();
+            };
+            QObject::connect(peer, &QSslSocket::encrypted, peer, sendGreeting);
+            auto* greetingTimer = new QTimer(peer);
+            QObject::connect(greetingTimer, &QTimer::timeout, peer,
+                             [sendGreeting, greeted, greetingTimer] {
+                sendGreeting();
+                if (*greeted) greetingTimer->stop();
+            });
+            greetingTimer->start(10);
+            QObject::connect(peer, &QTcpSocket::readyRead, peer,
+                             [&, peer, receive, inData] {
+                receive->append(peer->readAll());
+                while (true) {
+                    const qsizetype end = receive->indexOf('\n');
+                    if (end < 0) break;
+                    const QByteArray line = receive->left(end).trimmed();
+                    receive->remove(0, end + 1);
+                    if (*inData) {
+                        if (line == ".") {
+                            *inData = false;
+                            persist();
+                            peer->write(QByteArrayLiteral("250 2.0.0 queued\r\n"));
+                        } else {
+                            message.append(line).append('\n');
+                        }
+                        continue;
+                    }
+                    transcript.append(line).append('\n');
+                    const QByteArray upper = line.toUpper();
+                    if (upper.startsWith("EHLO ")) {
+                        peer->write(QByteArrayLiteral(
+                            "250-localhost\r\n250-AUTH PLAIN\r\n250 SIZE 1048576\r\n"));
+                    } else if (upper.startsWith("AUTH PLAIN ")) {
+                        peer->write(QByteArrayLiteral("235 2.7.0 authenticated\r\n"));
+                    } else if (upper.startsWith("MAIL FROM:")) {
+                        peer->write(QByteArrayLiteral("250 2.1.0 sender accepted\r\n"));
+                    } else if (upper.startsWith("RCPT TO:")) {
+                        peer->write(rejectRecipient
+                                        ? QByteArrayLiteral("550 5.1.1 recipient rejected\r\n")
+                                        : QByteArrayLiteral("251 2.1.5 forwarded\r\n"));
+                    } else if (upper == "DATA") {
+                        *inData = true;
+                        message.clear();
+                        peer->write(QByteArrayLiteral("354 end with <CRLF>.<CRLF>\r\n"));
+                    } else if (upper == "QUIT") {
+                        peer->write(QByteArrayLiteral("221 2.0.0 bye\r\n"));
+                        peer->disconnectFromHost();
+                    } else {
+                        peer->write(QByteArrayLiteral("500 5.5.1 unsupported\r\n"));
+                    }
+                }
+            });
+            QObject::connect(peer, &QObject::destroyed, peer, [receive, inData, greeted] {
+                delete receive;
+                delete inData;
+                delete greeted;
+            });
+        }
+    });
+
+    QTextStream(stdout) << "PORT=" << server.serverPort() << Qt::endl;
+    return app.exec();
+}
+
 } // namespace
 
 class EgressSelftest final : public QObject {
@@ -79,6 +272,7 @@ private slots:
     void protocolAllowlistAndPermissions();
     void webhookTransport();
     void llmTransport();
+    void smtpTransport();
     void malformedFrameIsRejected();
 };
 
@@ -390,6 +584,143 @@ void EgressSelftest::llmTransport() {
     QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
 }
 
+void EgressSelftest::smtpTransport() {
+    QVERIFY(QSslSocket::supportsSsl());
+    const QString openssl = QStandardPaths::findExecutable(QStringLiteral("openssl"));
+    QVERIFY2(!openssl.isEmpty(), "openssl CLI is required for the local TLS fixture");
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString certPath = QDir(temp.path()).filePath(QStringLiteral("server.crt"));
+    const QString keyPath = QDir(temp.path()).filePath(QStringLiteral("server.key"));
+    QProcess opensslProcess;
+    opensslProcess.start(openssl, {QStringLiteral("req"), QStringLiteral("-x509"),
+                                   QStringLiteral("-newkey"), QStringLiteral("rsa:2048"),
+                                   QStringLiteral("-nodes"), QStringLiteral("-sha256"),
+                                   QStringLiteral("-days"), QStringLiteral("1"),
+                                   QStringLiteral("-subj"), QStringLiteral("/CN=localhost"),
+                                   QStringLiteral("-addext"),
+                                   QStringLiteral("subjectAltName=DNS:localhost,IP:127.0.0.1"),
+                                   QStringLiteral("-addext"),
+                                   QStringLiteral("basicConstraints=critical,CA:TRUE"),
+                                   QStringLiteral("-keyout"), keyPath,
+                                   QStringLiteral("-out"), certPath});
+    QVERIFY2(opensslProcess.waitForFinished(10000), "openssl certificate generation timed out");
+    QVERIFY2(opensslProcess.exitStatus() == QProcess::NormalExit
+                 && opensslProcess.exitCode() == 0,
+             qPrintable(QString::fromUtf8(opensslProcess.readAllStandardError())));
+
+    QFile certFile(certPath);
+    QFile keyFile(keyPath);
+    QVERIFY(certFile.open(QIODevice::ReadOnly));
+    QVERIFY(keyFile.open(QIODevice::ReadOnly));
+    const QSslCertificate certificate(&certFile, QSsl::Pem);
+    const QSslKey privateKey(&keyFile, QSsl::Rsa, QSsl::Pem);
+    QVERIFY(!certificate.isNull());
+    QVERIFY(!privateKey.isNull());
+
+    const QString capturePath = QDir(temp.path()).filePath(QStringLiteral("capture.json"));
+    const QString rejectCapturePath = QDir(temp.path()).filePath(QStringLiteral("reject.json"));
+    SmtpFixtureProcess successFixture;
+    SmtpFixtureProcess rejectFixture;
+    QString fixtureError;
+    QVERIFY2(successFixture.start(certPath, keyPath, capturePath, false, &fixtureError),
+             qPrintable(fixtureError));
+    QVERIFY2(rejectFixture.start(certPath, keyPath, rejectCapturePath, true, &fixtureError),
+             qPrintable(fixtureError));
+
+    EgressService service;
+    QString error;
+    const QString endpoint = QStringLiteral("smtps://localhost:%1").arg(successFixture.port());
+    const QString rejectEndpoint =
+        QStringLiteral("smtps://localhost:%1").arg(rejectFixture.port());
+    QVERIFY2(service.setAllowedOrigins({endpoint, rejectEndpoint}, &error), qPrintable(error));
+    QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
+    QLocalSocket socket;
+    socket.connectToServer(service.socketPath());
+    QVERIFY2(socket.waitForConnected(2000), qPrintable(socket.errorString()));
+
+    QJsonObject response = call(socket, "egress.allowlist.check", {{"url", endpoint}});
+    QCOMPARE(response.value("result").toObject().value("allowed").toBool(), true);
+    QCOMPARE(response.value("result").toObject().value("origin").toString(),
+             QStringLiteral("smtps://localhost:%1").arg(successFixture.port()));
+
+    const QJsonObject request{
+        {"endpoint", endpoint},
+        {"from", "factoryguard@example.com"},
+        {"recipients", QJsonArray{"ops@example.com", "security@example.com"}},
+        {"subject", QStringLiteral("FactoryGuard 巡检报告")},
+        {"body", QStringLiteral("发现 1 条待人工确认的险情。")},
+        {"username", "smtp-user"},
+        {"password", "smtp-password"},
+        {"timeoutSeconds", 2}
+    };
+    auto callWithTestCertificate = [&](const QJsonObject& params) {
+        const QSslConfiguration originalConfiguration = QSslConfiguration::defaultConfiguration();
+        QSslConfiguration testConfiguration = originalConfiguration;
+        testConfiguration.setCaCertificates({certificate});
+        QSslConfiguration::setDefaultConfiguration(testConfiguration);
+        const QJsonObject result = call(socket, "egress.smtp.send", params);
+        QSslConfiguration::setDefaultConfiguration(originalConfiguration);
+        return result;
+    };
+    response = callWithTestCertificate(request);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QCOMPARE(response.value("result").toObject().value("sent").toBool(), true);
+    QCOMPARE(response.value("result").toObject().value("recipientCount").toInt(), 2);
+    QCOMPARE(response.value("result").toObject().value("transport").toString(),
+             QStringLiteral("smtps"));
+    QFile captureFile(capturePath);
+    QVERIFY(captureFile.open(QIODevice::ReadOnly));
+    const QJsonObject capture = QJsonDocument::fromJson(captureFile.readAll()).object();
+    const QString transcript = capture.value(QStringLiteral("transcript")).toString();
+    const QString data = capture.value(QStringLiteral("data")).toString();
+    QVERIFY(transcript.contains("AUTH PLAIN "));
+    QVERIFY(transcript.contains("MAIL FROM:<factoryguard@example.com>"));
+    QVERIFY(transcript.contains("RCPT TO:<ops@example.com>"));
+    QVERIFY(transcript.contains("RCPT TO:<security@example.com>"));
+    QVERIFY(data.contains("Content-Type: text/plain; charset=UTF-8"));
+    QVERIFY(data.contains(QStringLiteral("FactoryGuard 巡检报告").toUtf8().toBase64()));
+    QVERIFY(data.contains(QStringLiteral("发现 1 条待人工确认的险情。").toUtf8().toBase64()));
+
+    QJsonObject rejectedRequest = request;
+    rejectedRequest.insert(QStringLiteral("endpoint"), rejectEndpoint);
+    response = callWithTestCertificate(rejectedRequest);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_REJECTED"));
+    QCOMPARE(response.value("error").toObject().value("retryable").toBool(), false);
+
+    QJsonObject invalid = request;
+    invalid.insert(QStringLiteral("subject"), QStringLiteral("header\r\nBcc: attacker@example.com"));
+    response = call(socket, "egress.smtp.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("recipients"), QJsonArray{"ops@example.com", "OPS@example.com"});
+    response = call(socket, "egress.smtp.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("password"), QString());
+    response = call(socket, "egress.smtp.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    invalid = request;
+    invalid.insert(QStringLiteral("unknown"), true);
+    response = call(socket, "egress.smtp.send", invalid);
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_REQUEST"));
+
+    response = call(socket, "egress.smtp.send",
+                    {{"endpoint", QStringLiteral("smtps://localhost:1")},
+                     {"from", "factoryguard@example.com"},
+                     {"recipients", QJsonArray{"ops@example.com"}},
+                     {"subject", "test"}, {"body", "test"}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("FORBIDDEN"));
+
+    response = call(socket, "shutdown");
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+}
+
 void EgressSelftest::malformedFrameIsRejected() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
@@ -426,5 +757,12 @@ void EgressSelftest::malformedFrameIsRejected() {
     QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_FRAME"));
 }
 
-QTEST_GUILESS_MAIN(EgressSelftest)
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--smtp-fixture") == 0) {
+        return runSmtpFixture(argc, argv);
+    }
+    QCoreApplication app(argc, argv);
+    EgressSelftest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "egress_selftest.moc"

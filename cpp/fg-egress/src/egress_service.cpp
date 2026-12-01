@@ -19,6 +19,8 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QEventLoop>
+#include <QElapsedTimer>
+#include <QSslSocket>
 #include <QTimer>
 #include <QUuid>
 
@@ -47,6 +49,13 @@ constexpr int kDefaultLlmTimeoutSeconds = 45;
 constexpr int kMaxLlmTimeoutSeconds = 300;
 constexpr int kDefaultLlmOutputTokens = 1200;
 constexpr int kMaxLlmOutputTokens = 32 * 1024;
+constexpr qsizetype kMaxSmtpBodyBytes = 256 * 1024;
+constexpr qsizetype kMaxSmtpSubjectBytes = 200;
+constexpr qsizetype kMaxSmtpUsernameBytes = 320;
+constexpr qsizetype kMaxSmtpPasswordBytes = 8192;
+constexpr int kMaxSmtpRecipients = 5;
+constexpr int kDefaultSmtpTimeoutSeconds = 15;
+constexpr int kMaxSmtpTimeoutSeconds = 120;
 
 QJsonObject ipcError(const QString& code, const QString& message, bool retryable = false) {
     return QJsonObject{{"code", code}, {"message", message}, {"retryable", retryable}, {"details", QJsonObject{}}};
@@ -114,6 +123,13 @@ QString resolveRuntimeDirectory() {
     return QDir::tempPath() + QString("/factoryguard-%1").arg(::geteuid());
 }
 
+int defaultPortForScheme(const QString& scheme) {
+    if (scheme == QStringLiteral("https")) return 443;
+    if (scheme == QStringLiteral("smtps")) return 465;
+    if (scheme == QStringLiteral("smtp")) return 25;
+    return 80;
+}
+
 QString normalizedOrigin(const QUrl& url, bool* valid) {
     *valid = false;
     if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
@@ -121,12 +137,323 @@ QString normalizedOrigin(const QUrl& url, bool* valid) {
         return {};
     }
     const QString scheme = url.scheme().toLower();
-    if (scheme != "http" && scheme != "https") return {};
-    const int port = url.port(scheme == "https" ? 443 : 80);
+    if (scheme != "http" && scheme != "https" && scheme != "smtp" && scheme != "smtps") {
+        return {};
+    }
+    const int port = url.port(defaultPortForScheme(scheme));
     if (port <= 0 || port > 65535) return {};
     *valid = true;
     return QStringLiteral("%1://%2:%3").arg(scheme, url.host().toLower()).arg(port);
 }
+
+bool validSmtpEndpoint(const QUrl& url) {
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
+        || url.hasQuery() || url.hasFragment()) {
+        return false;
+    }
+    if (!url.path().isEmpty() && url.path() != QStringLiteral("/")) return false;
+    const QString scheme = url.scheme().toLower();
+    return scheme == QStringLiteral("smtp") || scheme == QStringLiteral("smtps");
+}
+
+bool validSmtpAddress(const QString& address, bool allowEmpty = false) {
+    if (address.isEmpty()) return allowEmpty;
+    if (address.size() > 320 || address.contains('\r') || address.contains('\n')) return false;
+    static const QRegularExpression pattern(QStringLiteral(
+        "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+        "@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$"));
+    return pattern.match(address).hasMatch();
+}
+
+bool validSmtpCredential(const QString& value, qsizetype maxBytes, bool allowEmpty = false) {
+    if (value.isEmpty()) return allowEmpty;
+    if (value.toUtf8().size() > maxBytes) return false;
+    return std::none_of(value.cbegin(), value.cend(), [](QChar character) {
+        const ushort code = character.unicode();
+        return code == 0 || code == '\r' || code == '\n';
+    });
+}
+
+QStringList smtpCapabilities(const QByteArray& response) {
+    QStringList capabilities;
+    for (const QByteArray& rawLine : response.split('\n')) {
+        const QByteArray line = rawLine.trimmed();
+        if (line.size() <= 4) continue;
+        const QList<QByteArray> words = line.mid(4).simplified().split(' ');
+        for (const QByteArray& word : words) {
+            const QString capability = QString::fromLatin1(word).toUpper();
+            if (!capability.isEmpty()) capabilities.append(capability);
+        }
+    }
+    return capabilities;
+}
+
+bool hasSmtpCapability(const QStringList& capabilities, const QString& name) {
+    return capabilities.contains(name, Qt::CaseInsensitive);
+}
+
+QByteArray smtpBase64Lines(const QByteArray& input) {
+    const QByteArray encoded = input.toBase64();
+    QByteArray result;
+    for (qsizetype offset = 0; offset < encoded.size(); offset += 76) {
+        result += encoded.mid(offset, 76) + QByteArrayLiteral("\r\n");
+    }
+    return result;
+}
+
+QByteArray smtpMessage(const QString& from, const QStringList& recipients,
+                       const QString& subject, const QString& body) {
+    const QString messageId = QStringLiteral("<%1@factoryguard.local>")
+                                  .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    QByteArray message;
+    message += "From: <" + from.toUtf8() + ">\r\n";
+    message += "To: ";
+    for (qsizetype index = 0; index < recipients.size(); ++index) {
+        if (index > 0) message += ", ";
+        message += '<' + recipients.at(index).toUtf8() + '>';
+    }
+    message += "\r\n";
+    message += "Subject: =?UTF-8?B?" + subject.toUtf8().toBase64() + "?=\r\n";
+    message += "Date: " + QDateTime::currentDateTimeUtc().toString(Qt::RFC2822Date).toLatin1()
+        + "\r\n";
+    message += "Message-ID: " + messageId.toLatin1() + "\r\n";
+    message += "MIME-Version: 1.0\r\n";
+    message += "Content-Type: text/plain; charset=UTF-8\r\n";
+    message += "Content-Transfer-Encoding: base64\r\n";
+    message += "\r\n";
+    message += smtpBase64Lines(body.toUtf8());
+    return message;
+}
+
+class SmtpSession final {
+public:
+    SmtpSession(QString host, quint16 port, int timeoutMs)
+        : host_(std::move(host)), port_(port), timeoutMs_(timeoutMs) {}
+
+    bool connectTls(QString* error) {
+        deadline_.start();
+        configureTls();
+        socket_.connectToHostEncrypted(host_, port_);
+        if (!socket_.waitForEncrypted(remainingMs())) {
+            setFailure(QStringLiteral("UNAVAILABLE"),
+                       QStringLiteral("SMTP TLS connection failed"), true);
+            *error = errorMessage_;
+            return false;
+        }
+        int code = 0;
+        return expect({}, 220, &code, error, QStringLiteral("SMTP greeting"));
+    }
+
+    bool connectPlain(QString* error) {
+        deadline_.start();
+        socket_.connectToHost(host_, port_);
+        if (!socket_.waitForConnected(remainingMs())) {
+            setFailure(QStringLiteral("UNAVAILABLE"), QStringLiteral("SMTP connection failed"),
+                       true);
+            *error = errorMessage_;
+            return false;
+        }
+        int code = 0;
+        return expect({}, 220, &code, error, QStringLiteral("SMTP greeting"));
+    }
+
+    bool startTls(QString* error) {
+        int code = 0;
+        if (!command(QByteArrayLiteral("STARTTLS"), 220, &code, error,
+                     QStringLiteral("SMTP STARTTLS"))) {
+            return false;
+        }
+        configureTls();
+        socket_.startClientEncryption();
+        if (!socket_.waitForEncrypted(remainingMs())) {
+            setFailure(QStringLiteral("UNAVAILABLE"), QStringLiteral("SMTP TLS handshake failed"),
+                       true);
+            *error = errorMessage_;
+            return false;
+        }
+        return true;
+    }
+
+    bool ehlo(QByteArray* capabilities, QString* error) {
+        int code = 0;
+        QByteArray reply;
+        if (!command(QByteArrayLiteral("EHLO fg-egress"), 250, &code, error,
+                     QStringLiteral("SMTP EHLO"), &reply)) {
+            return false;
+        }
+        if (capabilities) *capabilities = reply.toLower();
+        return true;
+    }
+
+    bool authenticatePlain(const QString& username, const QString& password, QString* error) {
+        const QByteArray token = QByteArray(1, '\0') + username.toUtf8()
+            + QByteArray(1, '\0') + password.toUtf8();
+        int code = 0;
+        return command("AUTH PLAIN " + token.toBase64(), 235, &code, error,
+                       QStringLiteral("SMTP authentication"));
+    }
+
+    bool mailFrom(const QString& from, QString* error) {
+        int code = 0;
+        return command("MAIL FROM:<" + from.toUtf8() + '>', 250, &code, error,
+                       QStringLiteral("SMTP MAIL FROM"));
+    }
+
+    bool recipient(const QString& address, QString* error) {
+        int code = 0;
+        return command("RCPT TO:<" + address.toUtf8() + '>', 251, &code, error,
+                       QStringLiteral("SMTP RCPT TO"), nullptr, true);
+    }
+
+    bool data(const QByteArray& message, QString* error) {
+        int code = 0;
+        if (!command(QByteArrayLiteral("DATA"), 354, &code, error,
+                     QStringLiteral("SMTP DATA"))) {
+            return false;
+        }
+        if (!writeAll(message + QByteArrayLiteral(".\r\n"))) {
+            *error = errorMessage_;
+            return false;
+        }
+        return expect({}, 250, &code, error, QStringLiteral("SMTP message acceptance"));
+    }
+
+    const QString& errorCode() const { return errorCode_; }
+    const QString& errorMessage() const { return errorMessage_; }
+    bool retryable() const { return retryable_; }
+
+    void quit() {
+        if (socket_.state() != QAbstractSocket::ConnectedState) return;
+        socket_.write(QByteArrayLiteral("QUIT\r\n"));
+        socket_.waitForBytesWritten(200);
+        socket_.disconnectFromHost();
+    }
+
+private:
+    int remainingMs() const {
+        return static_cast<int>(std::max<qint64>(1, timeoutMs_ - deadline_.elapsed()));
+    }
+
+    bool writeAll(const QByteArray& bytes) {
+        if (socket_.write(bytes) != bytes.size()
+            || !socket_.waitForBytesWritten(remainingMs())) {
+            setFailure(QStringLiteral("UNAVAILABLE"), QStringLiteral("SMTP write failed"), true);
+            return false;
+        }
+        return true;
+    }
+
+    void configureTls() {
+        QSslConfiguration configuration = QSslConfiguration::defaultConfiguration();
+        configuration.setPeerVerifyMode(QSslSocket::VerifyPeer);
+        configuration.setProtocol(QSsl::TlsV1_2OrLater);
+        socket_.setSslConfiguration(configuration);
+        socket_.setPeerVerifyName(host_);
+    }
+
+    bool readReply(int* code, QByteArray* reply, QString* error) {
+        QByteArray complete;
+        while (true) {
+            while (receive_.contains('\n')) {
+                const qsizetype end = receive_.indexOf('\n');
+                QByteArray line = receive_.left(end + 1);
+                receive_.remove(0, end + 1);
+                complete += line;
+                if (complete.size() > 16 * 1024) {
+                    setFailure(QStringLiteral("UPSTREAM_REJECTED"),
+                               QStringLiteral("SMTP reply exceeds the limit"), false);
+                    *error = errorMessage_;
+                    return false;
+                }
+                if (line.size() >= 4 && line[0] >= '0' && line[0] <= '9'
+                    && line[1] >= '0' && line[1] <= '9'
+                    && line[2] >= '0' && line[2] <= '9' && line[3] == ' ') {
+                    *code = line.left(3).toInt();
+                    if (reply) *reply = complete;
+                    return true;
+                }
+            }
+            if (!socket_.waitForReadyRead(remainingMs())) {
+                if (socket_.state() != QAbstractSocket::ConnectedState
+                    || socket_.error() != QAbstractSocket::UnknownSocketError) {
+                    setFailure(QStringLiteral("UNAVAILABLE"),
+                               QStringLiteral("SMTP connection closed while awaiting a response"),
+                               true);
+                } else {
+                    setFailure(QStringLiteral("TIMEOUT"), QStringLiteral("SMTP response timed out"),
+                               true);
+                }
+                *error = errorMessage_;
+                return false;
+            }
+            receive_ += socket_.readAll();
+        }
+    }
+
+    bool expect(const QByteArray& commandBytes, int expectedCode, int* code, QString* error,
+                const QString& phase, QByteArray* reply = nullptr) {
+        if (!commandBytes.isEmpty() && !writeAll(commandBytes + QByteArrayLiteral("\r\n"))) {
+            *error = QStringLiteral("%1 command write failed").arg(phase);
+            return false;
+        }
+        QByteArray response;
+        if (!readReply(code, &response, error)) return false;
+        if (reply) *reply = response;
+        if (*code == expectedCode) return true;
+        if (*code >= 400 && *code < 500) {
+            setFailure(QStringLiteral("UPSTREAM_REJECTED"),
+                       QStringLiteral("%1 was deferred").arg(phase), true);
+        } else if (*code >= 500 && *code < 600) {
+            setFailure(QStringLiteral("UPSTREAM_REJECTED"),
+                       QStringLiteral("%1 was rejected").arg(phase), false);
+        } else {
+            setFailure(QStringLiteral("UPSTREAM_INVALID_RESPONSE"),
+                       QStringLiteral("%1 returned an unexpected SMTP status").arg(phase), false);
+        }
+        *error = errorMessage_;
+        return false;
+    }
+
+    bool command(const QByteArray& commandBytes, int expectedCode, int* code, QString* error,
+                 const QString& phase, QByteArray* reply = nullptr, bool accept251 = false) {
+        if (!writeAll(commandBytes + QByteArrayLiteral("\r\n"))) {
+            *error = QStringLiteral("%1 command write failed").arg(phase);
+            return false;
+        }
+        QByteArray response;
+        if (!readReply(code, &response, error)) return false;
+        if (reply) *reply = response;
+        if (*code == expectedCode || (accept251 && *code == 251)) return true;
+        if (*code >= 400 && *code < 500) {
+            setFailure(QStringLiteral("UPSTREAM_REJECTED"),
+                       QStringLiteral("%1 was deferred").arg(phase), true);
+        } else if (*code >= 500 && *code < 600) {
+            setFailure(QStringLiteral("UPSTREAM_REJECTED"),
+                       QStringLiteral("%1 was rejected").arg(phase), false);
+        } else {
+            setFailure(QStringLiteral("UPSTREAM_INVALID_RESPONSE"),
+                       QStringLiteral("%1 returned an unexpected SMTP status").arg(phase), false);
+        }
+        *error = errorMessage_;
+        return false;
+    }
+
+    void setFailure(const QString& code, const QString& message, bool retryable) {
+        errorCode_ = code;
+        errorMessage_ = message;
+        retryable_ = retryable;
+    }
+
+    QString host_;
+    quint16 port_ = 0;
+    int timeoutMs_ = 0;
+    QElapsedTimer deadline_;
+    QSslSocket socket_;
+    QByteArray receive_;
+    QString errorCode_ = QStringLiteral("UNAVAILABLE");
+    QString errorMessage_ = QStringLiteral("SMTP transport failed");
+    bool retryable_ = true;
+};
 
 bool validProviderBaseUrl(const QUrl& url) {
     if (!url.isValid() || url.toString(QUrl::FullyEncoded).size() > 2048
@@ -430,7 +757,7 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
         sendResponse(socket, id,
                      QJsonObject{{"allowed", allowed},
                                  {"origin", allowed ? target.scheme().toLower() + "://" + target.host().toLower()
-                                                          + ":" + QString::number(target.port(target.scheme().toLower() == "https" ? 443 : 80))
+                                                          + ":" + QString::number(target.port(defaultPortForScheme(target.scheme().toLower())))
                                                     : QString()}},
                      {});
         return;
@@ -691,7 +1018,210 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
         sendResponse(socket, id, QJsonObject{{"sent", true}, {"statusCode", statusCode}}, {});
         return;
     }
-    if (method == "egress.smtp.send" || method == "egress.sms.send") {
+    if (method == "egress.smtp.send") {
+        static const QSet<QString> allowedFields{
+            QStringLiteral("endpoint"), QStringLiteral("from"),
+            QStringLiteral("recipients"), QStringLiteral("subject"),
+            QStringLiteral("body"), QStringLiteral("username"),
+            QStringLiteral("password"), QStringLiteral("timeoutSeconds")
+        };
+        for (auto it = params.begin(); it != params.end(); ++it) {
+            if (!allowedFields.contains(it.key())) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "SMTP request contains an unsupported field"));
+                return;
+            }
+        }
+        for (const QString& field : QStringList{
+                 QStringLiteral("endpoint"), QStringLiteral("from"),
+                 QStringLiteral("subject"), QStringLiteral("body")}) {
+            if (!params.value(field).isString()) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "SMTP request fields have invalid types"));
+                return;
+            }
+        }
+        if (!params.value(QStringLiteral("recipients")).isArray()) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMTP recipients must be an array"));
+            return;
+        }
+        if ((!params.value(QStringLiteral("username")).isUndefined()
+             && !params.value(QStringLiteral("username")).isString())
+            || (!params.value(QStringLiteral("password")).isUndefined()
+                && !params.value(QStringLiteral("password")).isString())) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMTP credentials have invalid types"));
+            return;
+        }
+
+        const QUrl endpoint(params.value(QStringLiteral("endpoint")).toString(), QUrl::StrictMode);
+        if (!validSmtpEndpoint(endpoint)) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "invalid SMTP endpoint"));
+            return;
+        }
+        if (!isAllowed(endpoint)) {
+            sendResponse(socket, id, {},
+                         ipcError("FORBIDDEN", "SMTP endpoint is not allowed"));
+            return;
+        }
+
+        const QString from = params.value(QStringLiteral("from")).toString();
+        if (!validSmtpAddress(from)) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid SMTP sender"));
+            return;
+        }
+
+        const QJsonArray recipientValues = params.value(QStringLiteral("recipients")).toArray();
+        if (recipientValues.isEmpty() || recipientValues.size() > kMaxSmtpRecipients) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMTP recipient count is invalid"));
+            return;
+        }
+        QStringList recipients;
+        QSet<QString> uniqueRecipients;
+        for (const QJsonValue& value : recipientValues) {
+            if (!value.isString()) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "SMTP recipients must be strings"));
+                return;
+            }
+            const QString recipient = value.toString();
+            const QString normalizedRecipient = recipient.toLower();
+            if (!validSmtpAddress(recipient) || uniqueRecipients.contains(normalizedRecipient)) {
+                sendResponse(socket, id, {},
+                             ipcError("BAD_REQUEST", "SMTP recipient is invalid or duplicated"));
+                return;
+            }
+            uniqueRecipients.insert(normalizedRecipient);
+            recipients.append(recipient);
+        }
+
+        const QString subject = params.value(QStringLiteral("subject")).toString();
+        const bool subjectHasControl = std::any_of(
+            subject.cbegin(), subject.cend(), [](QChar character) {
+                const ushort code = character.unicode();
+                return code < 0x20 || code == 0x7f;
+            });
+        if (subject.trimmed().isEmpty() || subject.toUtf8().size() > kMaxSmtpSubjectBytes
+            || subjectHasControl) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMTP subject is invalid or too large"));
+            return;
+        }
+
+        const QString body = params.value(QStringLiteral("body")).toString();
+        if (body.trimmed().isEmpty() || body.toUtf8().size() > kMaxSmtpBodyBytes
+            || body.contains(QChar::Null)) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMTP body is invalid or too large"));
+            return;
+        }
+
+        const QString username = params.value(QStringLiteral("username")).toString();
+        const QString password = params.value(QStringLiteral("password")).toString();
+        const bool usernamePresent = params.value(QStringLiteral("username")).isString();
+        const bool passwordPresent = params.value(QStringLiteral("password")).isString();
+        if (usernamePresent != passwordPresent
+            || (usernamePresent
+                && (!validSmtpCredential(username, kMaxSmtpUsernameBytes)
+                    || !validSmtpCredential(password, kMaxSmtpPasswordBytes)))) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMTP credentials are incomplete or invalid"));
+            return;
+        }
+
+        const QJsonValue timeoutValue = params.value(QStringLiteral("timeoutSeconds"));
+        const double timeoutNumber = timeoutValue.isUndefined()
+            ? kDefaultSmtpTimeoutSeconds : timeoutValue.toDouble(-1);
+        if ((!timeoutValue.isUndefined() && !timeoutValue.isDouble())
+            || timeoutNumber != std::floor(timeoutNumber)
+            || timeoutNumber < 1 || timeoutNumber > kMaxSmtpTimeoutSeconds) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "SMTP timeout is invalid"));
+            return;
+        }
+
+        const QString scheme = endpoint.scheme().toLower();
+        const bool implicitTls = scheme == QStringLiteral("smtps");
+        SmtpSession session(endpoint.host(),
+                            static_cast<quint16>(endpoint.port(defaultPortForScheme(scheme))),
+                            static_cast<int>(timeoutNumber) * 1000);
+        QString transportError;
+        QByteArray capabilities;
+        auto failTransport = [&] {
+            session.quit();
+            sendResponse(socket, id, {},
+                         ipcError(session.errorCode(), session.errorMessage(), session.retryable()));
+        };
+
+        if (implicitTls) {
+            if (!session.connectTls(&transportError) || !session.ehlo(&capabilities, &transportError)) {
+                failTransport();
+                return;
+            }
+        } else {
+            if (!session.connectPlain(&transportError)
+                || !session.ehlo(&capabilities, &transportError)) {
+                failTransport();
+                return;
+            }
+            if (!hasSmtpCapability(smtpCapabilities(capabilities), QStringLiteral("STARTTLS"))) {
+                session.quit();
+                sendResponse(socket, id, {},
+                             ipcError("UPSTREAM_REJECTED",
+                                      "SMTP server does not advertise STARTTLS", false));
+                return;
+            }
+            if (!session.startTls(&transportError)
+                || !session.ehlo(&capabilities, &transportError)) {
+                failTransport();
+                return;
+            }
+        }
+
+        if (usernamePresent) {
+            const QStringList advertised = smtpCapabilities(capabilities);
+            if (!hasSmtpCapability(advertised, QStringLiteral("AUTH"))
+                || !hasSmtpCapability(advertised, QStringLiteral("PLAIN"))) {
+                session.quit();
+                sendResponse(socket, id, {},
+                             ipcError("UPSTREAM_REJECTED",
+                                      "SMTP server does not advertise AUTH PLAIN", false));
+                return;
+            }
+            if (!session.authenticatePlain(username, password, &transportError)) {
+                failTransport();
+                return;
+            }
+        }
+
+        if (!session.mailFrom(from, &transportError)) {
+            failTransport();
+            return;
+        }
+        for (const QString& recipient : recipients) {
+            if (!session.recipient(recipient, &transportError)) {
+                failTransport();
+                return;
+            }
+        }
+        const QByteArray message = smtpMessage(from, recipients, subject, body);
+        if (!session.data(message, &transportError)) {
+            failTransport();
+            return;
+        }
+        session.quit();
+        sendResponse(socket, id,
+                     QJsonObject{{"sent", true},
+                                 {"recipientCount", recipients.size()},
+                                 {"statusCode", 250},
+                                 {"transport", implicitTls ? "smtps" : "smtp-starttls"}},
+                     {});
+        return;
+    }
+    if (method == "egress.sms.send") {
         sendResponse(socket, id, {},
                      ipcError("NOT_IMPLEMENTED",
                               "transport is not enabled until fixed payload validation exists"));
