@@ -4,6 +4,8 @@
 
 #include <QHash>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonParseError>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
@@ -315,6 +317,52 @@ AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot) {
         {"citations", citations},
         {"generatedBy", QStringLiteral("rules")}
     };
+    const AgentReportValidation validation = validateAgentReport(result.report, snapshot);
+    if (!validation.valid) {
+        result.error = validation.code + QStringLiteral(": ") + validation.message;
+        result.report = {};
+    }
+    return result;
+}
+
+QString buildAgentPrompt(const QJsonObject& snapshot) {
+    if (snapshot.value(QStringLiteral("schemaVersion")).toString()
+            != QStringLiteral("agent-snapshot/v1")
+        || snapshot.value(QStringLiteral("snapshotId")).toString().isEmpty()) {
+        return {};
+    }
+    static const QString schema = QStringLiteral(
+        R"({"schemaVersion":"agent-report/v1","reportType":"situation","snapshotId":"exact snapshotId","riskLevel":"low|medium|high|critical","summary":"text","findings":[{"findingId":"unique text","severity":"low|medium|high|critical","type":"text","title":"text","detail":"text","factIds":["snapshot factId"]}],"recommendations":[{"text":"text","factIds":["snapshot factId"]}],"citations":[{"factId":"snapshot factId","label":"text"}],"generatedBy":"llm"})");
+    const QByteArray snapshotJson = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+    return QStringLiteral(
+        "You are the fixed FactoryGuard situation report renderer. Return exactly one JSON object and no markdown or commentary. "
+        "Use only facts in SNAPSHOT_JSON. Never invent facts, URLs, paths, credentials, actions, or completed handling. "
+        "Do not call tools and do not request more data. If coverage is incomplete, state that those sources are not covered instead of treating them as normal. "
+        "All factIds and citations must exactly match SNAPSHOT_JSON. generatedBy must be llm. "
+        "Keep summary within 1000 characters, each finding detail and recommendation within 500 characters, "
+        "with at most 20 findings, 20 recommendations and 50 citations. Chinese output is preferred.\n"
+        "OUTPUT_SCHEMA\n%1\nSNAPSHOT_BEGIN\n%2\nSNAPSHOT_END")
+        .arg(schema, QString::fromUtf8(snapshotJson));
+}
+
+AgentReportBuildResult parseLlmReport(const QString& content, const QJsonObject& snapshot) {
+    AgentReportBuildResult result;
+    if (content.isEmpty() || content.toUtf8().size() > 512 * 1024) {
+        result.error = QStringLiteral("BAD_REPORT: LLM report exceeds the limit");
+        return result;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(content.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        result.error = QStringLiteral("BAD_REPORT: LLM output is not a JSON object");
+        return result;
+    }
+    result.report = document.object();
+    if (result.report.value(QStringLiteral("generatedBy")).toString() != QStringLiteral("llm")) {
+        result.error = QStringLiteral("BAD_REPORT: LLM output must be generatedBy llm");
+        result.report = {};
+        return result;
+    }
     const AgentReportValidation validation = validateAgentReport(result.report, snapshot);
     if (!validation.valid) {
         result.error = validation.code + QStringLiteral(": ") + validation.message;

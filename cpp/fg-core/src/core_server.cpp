@@ -94,7 +94,8 @@ QHttpServerResponse ipcErrorResponse(const IpcClientError& error) {
     else if (error.code == QStringLiteral("UNAVAILABLE")) status = QHttpServerResponse::StatusCode::ServiceUnavailable;
     else if (error.code == QStringLiteral("NOT_IMPLEMENTED")) status = QHttpServerResponse::StatusCode::NotImplemented;
     else if (error.code == QStringLiteral("UPSTREAM_REJECTED")
-             || error.code == QStringLiteral("UPSTREAM_REDIRECT_REJECTED")) {
+             || error.code == QStringLiteral("UPSTREAM_REDIRECT_REJECTED")
+             || error.code == QStringLiteral("UPSTREAM_INVALID_RESPONSE")) {
         status = QHttpServerResponse::StatusCode::BadGateway;
     }
     return errorResponse(status, error.code.toLatin1(), error.message.toUtf8(), error.retryable);
@@ -402,7 +403,8 @@ void CoreServer::setIpcDirectory(const QString& path) {
     deviceClient_ = std::make_unique<IpcClient>(QStringLiteral("device"), socketPath(QStringLiteral("device")), 10'000);
     mediaClient_ = std::make_unique<IpcClient>(QStringLiteral("media"), socketPath(QStringLiteral("media")), 90'000);
     opsClient_ = std::make_unique<IpcClient>(QStringLiteral("ops"), socketPath(QStringLiteral("ops")), 10'000);
-    egressClient_ = std::make_unique<IpcClient>(QStringLiteral("egress"), socketPath(QStringLiteral("egress")), 10'000);
+    egressClient_ = std::make_unique<IpcClient>(QStringLiteral("egress"),
+                                                socketPath(QStringLiteral("egress")), 310'000);
     supervisorClient_ = std::make_unique<IpcClient>(QStringLiteral("supervisor"),
                                                     socketPath(QStringLiteral("supervisor")), 5'000);
 }
@@ -2074,10 +2076,59 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
                               "agent snapshot could not be built"};
         }
         const QJsonObject snapshot = snapshotResult.snapshot;
-        const AgentReportBuildResult reportResult = buildRuleReport(snapshot);
-        if (!reportResult.error.isEmpty() || reportResult.report.isEmpty()) {
+        const AgentReportBuildResult ruleReport = buildRuleReport(snapshot);
+        if (!ruleReport.error.isEmpty() || ruleReport.report.isEmpty()) {
             throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
                               "agent report could not be built"};
+        }
+        AgentReportBuildResult reportResult = ruleReport;
+        QString reportMode = QStringLiteral("rules");
+        bool llmPathFailed = false;
+        const QString egressSocket = QDir(ipcDirectory_)
+                                         .filePath(QStringLiteral("factoryguard-egress.sock"));
+        if (QFileInfo::exists(egressSocket)) {
+            try {
+                const QJsonObject providerConfig = callData(
+                    QStringLiteral("provider.config.get"),
+                    QJsonObject{{"requesterUserId", requesterId}}).result;
+                if (providerConfig.value(QStringLiteral("configured")).toBool()
+                    && providerConfig.value(QStringLiteral("enabled")).toBool()) {
+                    if (!providerConfig.value(QStringLiteral("hasApiKey")).toBool()) {
+                        llmPathFailed = true;
+                    } else {
+                        const QJsonObject secret = callData(
+                            QStringLiteral("provider.secret.get"),
+                            QJsonObject{{"requesterUserId", requesterId}}).result;
+                        const QString prompt = buildAgentPrompt(snapshot);
+                        if (prompt.isEmpty()) {
+                            llmPathFailed = true;
+                        } else {
+                            const QJsonObject providerResult = callEgress(
+                                QStringLiteral("egress.llm.complete"),
+                                QJsonObject{
+                                    {"baseUrl", providerConfig.value(QStringLiteral("baseUrl")).toString()},
+                                    {"providerMode", providerConfig.value(QStringLiteral("providerMode")).toString()},
+                                    {"model", providerConfig.value(QStringLiteral("model")).toString()},
+                                    {"apiKey", secret.value(QStringLiteral("secret")).toString()},
+                                    {"prompt", prompt},
+                                    {"timeoutSeconds", providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
+                                    {"maxOutputTokens", providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
+                                }).result;
+                            const AgentReportBuildResult llmReport = parseLlmReport(
+                                providerResult.value(QStringLiteral("content")).toString(), snapshot);
+                            if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
+                                reportResult = llmReport;
+                                reportMode = QStringLiteral("llm");
+                            } else {
+                                llmPathFailed = true;
+                            }
+                        }
+                    }
+                }
+            } catch (const IpcClientError& error) {
+                llmPathFailed = true;
+                qWarning() << "agent LLM path failed; using rules report" << error.code;
+            }
         }
         const AgentReportValidation validation =
             validateAgentReport(reportResult.report, snapshot);
@@ -2102,11 +2153,15 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
 
         const bool complete = snapshot.value(QStringLiteral("coverage")).toObject()
                                   .value(QStringLiteral("complete")).toBool();
+        const QString runStatus = (!complete || llmPathFailed)
+            ? QStringLiteral("DEGRADED") : QStringLiteral("DONE");
         callData(QStringLiteral("agent.run.finish"),
                  QJsonObject{{"requesterUserId", requesterId},
                              {"runId", runId},
-                             {"status", complete ? QStringLiteral("DONE")
-                                                 : QStringLiteral("DEGRADED")}});
+                             {"status", runStatus},
+                             {"error", llmPathFailed
+                                           ? QStringLiteral("LLM provider unavailable or report rejected")
+                                           : QString()}});
         runStarted = false;
 
         broadcastEvent(QJsonObject{
@@ -2117,7 +2172,7 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
         });
         return jsonResponse(QJsonObject{{"runId", runId},
                                         {"reportId", reportId},
-                                        {"mode", QStringLiteral("rules")},
+                                        {"mode", reportMode},
                                         {"report", reportResult.report}});
     } catch (const HttpFailure& failure) {
         if (runStarted) {

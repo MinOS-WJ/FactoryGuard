@@ -17,6 +17,8 @@ struct AgentReportValidation {
 };
 
 AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot);
+QString buildAgentPrompt(const QJsonObject& snapshot);
+AgentReportBuildResult parseLlmReport(const QString& content, const QJsonObject& snapshot);
 AgentReportValidation validateAgentReport(const QJsonObject& report,
                                           const QJsonObject& snapshot);
 

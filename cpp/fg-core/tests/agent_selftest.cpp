@@ -8,8 +8,10 @@
 
 using factoryguard::core::AgentSnapshotInput;
 using factoryguard::core::agentSnapshotFactIds;
+using factoryguard::core::buildAgentPrompt;
 using factoryguard::core::buildAgentSnapshot;
 using factoryguard::core::buildRuleReport;
+using factoryguard::core::parseLlmReport;
 using factoryguard::core::validateAgentReport;
 
 namespace {
@@ -102,6 +104,8 @@ private slots:
     void snapshotNotesAlwaysMakeCoverageIncomplete();
     void sourceFailuresNeverBecomeNormalFacts();
     void rulesReportPassesStrictValidation();
+    void promptIsFixedAndEmbedsSnapshot();
+    void llmReportRequiresStrictValidator();
     void validatorRejectsUnsafeOrUngroundedOutput();
 };
 
@@ -231,6 +235,83 @@ void AgentSelftest::rulesReportPassesStrictValidation() {
     QVERIFY(report.value(QStringLiteral("citations")).toArray().size() >= 3);
     const auto validation = validateAgentReport(report, builtSnapshot.snapshot);
     QVERIFY2(validation.valid, qPrintable(validation.code + ": " + validation.message));
+}
+
+void AgentSelftest::promptIsFixedAndEmbedsSnapshot() {
+    const auto builtSnapshot = buildAgentSnapshot(baseInput());
+    QVERIFY2(builtSnapshot.error.isEmpty(), qPrintable(builtSnapshot.error));
+    const QString prompt = buildAgentPrompt(builtSnapshot.snapshot);
+    QVERIFY(prompt.contains(QStringLiteral("OUTPUT_SCHEMA")));
+    QVERIFY(prompt.contains(QStringLiteral("\"schemaVersion\":\"agent-report/v1\"")));
+    QVERIFY(prompt.contains(QStringLiteral("SNAPSHOT_BEGIN\n")));
+    QVERIFY(prompt.contains(QStringLiteral("SNAPSHOT_END")));
+    QVERIFY(prompt.contains(builtSnapshot.snapshot.value(QStringLiteral("snapshotId")).toString()));
+    QVERIFY(!prompt.contains(QStringLiteral("\"tools\":")));
+    QVERIFY(!prompt.contains(QStringLiteral("\"tool_choice\":")));
+
+    QJsonObject invalidSnapshot = builtSnapshot.snapshot;
+    invalidSnapshot.remove(QStringLiteral("snapshotId"));
+    QVERIFY(buildAgentPrompt(invalidSnapshot).isEmpty());
+}
+
+void AgentSelftest::llmReportRequiresStrictValidator() {
+    const auto builtSnapshot = buildAgentSnapshot(baseInput());
+    QVERIFY2(builtSnapshot.error.isEmpty(), qPrintable(builtSnapshot.error));
+    const auto ruleReport = buildRuleReport(builtSnapshot.snapshot);
+    QVERIFY2(ruleReport.error.isEmpty(), qPrintable(ruleReport.error));
+
+    QJsonObject valid = ruleReport.report;
+    valid.insert(QStringLiteral("generatedBy"), QStringLiteral("llm"));
+    const auto parsed = parseLlmReport(
+        QString::fromUtf8(QJsonDocument(valid).toJson(QJsonDocument::Compact)),
+        builtSnapshot.snapshot);
+    QVERIFY2(parsed.error.isEmpty(), qPrintable(parsed.error));
+    QCOMPARE(parsed.report.value(QStringLiteral("generatedBy")).toString(),
+             QStringLiteral("llm"));
+
+    QJsonObject rulesGenerated = ruleReport.report;
+    QVERIFY(!parseLlmReport(
+                 QString::fromUtf8(QJsonDocument(rulesGenerated).toJson(QJsonDocument::Compact)),
+                 builtSnapshot.snapshot)
+                 .error.isEmpty());
+
+    QJsonObject mismatched = valid;
+    mismatched.insert(QStringLiteral("snapshotId"),
+                      QStringLiteral("018f0000-0000-7000-8000-000000000099"));
+    QVERIFY(!parseLlmReport(
+                 QString::fromUtf8(QJsonDocument(mismatched).toJson(QJsonDocument::Compact)),
+                 builtSnapshot.snapshot)
+                 .error.isEmpty());
+
+    QJsonObject badCitation = valid;
+    QJsonArray citations = badCitation.value(QStringLiteral("citations")).toArray();
+    QJsonObject firstCitation = citations.first().toObject();
+    firstCitation.insert(QStringLiteral("factId"),
+                         QStringLiteral("incident:not-in-snapshot"));
+    citations.replace(0, firstCitation);
+    badCitation.insert(QStringLiteral("citations"), citations);
+    QVERIFY(!parseLlmReport(
+                 QString::fromUtf8(QJsonDocument(badCitation).toJson(QJsonDocument::Compact)),
+                 builtSnapshot.snapshot)
+                 .error.isEmpty());
+
+    QJsonObject unsafe = valid;
+    unsafe.insert(QStringLiteral("summary"),
+                  QStringLiteral("已通知值班人员并关闭险情，详情见 https://example.invalid"));
+    QVERIFY(!parseLlmReport(
+                 QString::fromUtf8(QJsonDocument(unsafe).toJson(QJsonDocument::Compact)),
+                 builtSnapshot.snapshot)
+                 .error.isEmpty());
+
+    QJsonObject unknown = valid;
+    unknown.insert(QStringLiteral("toolCalls"), QJsonArray{});
+    QVERIFY(!parseLlmReport(
+                 QString::fromUtf8(QJsonDocument(unknown).toJson(QJsonDocument::Compact)),
+                 builtSnapshot.snapshot)
+                 .error.isEmpty());
+
+    QVERIFY(!parseLlmReport(QStringLiteral("not json"), builtSnapshot.snapshot).error.isEmpty());
+    QVERIFY(!parseLlmReport(QStringLiteral("[]"), builtSnapshot.snapshot).error.isEmpty());
 }
 
 void AgentSelftest::validatorRejectsUnsafeOrUngroundedOutput() {
