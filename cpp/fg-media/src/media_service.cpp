@@ -11,6 +11,7 @@
 #include <openssl/evp.h>
 #include <algorithm>
 #include <chrono>
+#include <vector>
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
@@ -55,9 +56,49 @@ static bool playlistHasMediaSegment(const QByteArray& playlist){
     }
     return false;
 }
+struct HlsStreamSelection {
+    int video=-1;
+    int audio=-1;
+};
+struct HlsStreamDescriptor {
+    AVMediaType type=AVMEDIA_TYPE_UNKNOWN;
+    AVCodecID codecId=AV_CODEC_ID_NONE;
+};
+static bool selectHlsStreams(const std::vector<HlsStreamDescriptor>& streams,HlsStreamSelection* selected,QString* error){
+    *selected={};
+    int videoCount=0,audioCount=0;
+    for(std::size_t i=0;i<streams.size();++i){
+        const HlsStreamDescriptor& stream=streams[i];
+        if(stream.type==AVMEDIA_TYPE_VIDEO){if(videoCount++==0)selected->video=static_cast<int>(i);}
+        else if(stream.type==AVMEDIA_TYPE_AUDIO){if(audioCount++==0)selected->audio=static_cast<int>(i);}
+    }
+    if(selected->video<0){if(error)*error="HLS input has no video stream";return false;}
+    if(videoCount>1){if(error)*error="HLS input has multiple video streams";return false;}
+    if(audioCount>1){if(error)*error="HLS input has multiple audio streams";return false;}
+    if(selected->audio>=0){
+        const AVCodecID audioCodec=streams[selected->audio].codecId;
+        if(audioCodec!=AV_CODEC_ID_AAC){
+            if(error)*error=QString("HLS currently requires AAC audio, got %1").arg(avcodec_get_name(audioCodec));
+            return false;
+        }
+    }
+    return true;
+}
+static bool hlsStreamSelectionSelftest(QString* error){
+    HlsStreamSelection selected;
+    bool ok=selectHlsStreams({{AVMEDIA_TYPE_VIDEO,AV_CODEC_ID_H264},{AVMEDIA_TYPE_AUDIO,AV_CODEC_ID_AAC}},&selected,nullptr)&&selected.video==0&&selected.audio==1;
+    if(!ok){if(error)*error="HLS AAC stream selection failed";return false;}
+    ok=selectHlsStreams({{AVMEDIA_TYPE_VIDEO,AV_CODEC_ID_H264}},&selected,nullptr)&&selected.video==0&&selected.audio<0;
+    if(!ok){if(error)*error="video-only HLS stream selection failed";return false;}
+    ok=!selectHlsStreams({{AVMEDIA_TYPE_VIDEO,AV_CODEC_ID_H264},{AVMEDIA_TYPE_AUDIO,AV_CODEC_ID_PCM_ALAW}},&selected,nullptr);
+    if(!ok){if(error)*error="unsupported HLS audio was accepted";return false;}
+    ok=!selectHlsStreams({{AVMEDIA_TYPE_AUDIO,AV_CODEC_ID_AAC}},&selected,nullptr);
+    if(!ok){if(error)*error="audio-only HLS input was accepted";return false;}
+    return true;
+}
 MediaService::MediaService(QString dir):dataDir_(std::move(dir)),startedAt_(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)){QDir().mkpath(dataDir_+"/hls");QDir().mkpath(dataDir_+"/evidence");avformat_network_init();}
 MediaService::~MediaService(){QList<QSharedPointer<StreamSession>> ss;QList<QSharedPointer<ClipTask>> cs;{QMutexLocker lock(&mutex_);ss=sessions_.values();cs=clips_.values();}for(auto& s:ss)s->stop=true;for(auto& c:cs)c->stop=true;for(auto& s:ss)if(s->worker.joinable())s->worker.join();for(auto& c:cs)if(c->worker.joinable())c->worker.join();avformat_network_deinit();}
-bool MediaService::selftest(QString* error){if(avformat_version()==0){if(error)*error="libavformat unavailable";return false;}if(playlistHasMediaSegment(QByteArray("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n"))){if(error)*error="empty HLS playlist accepted";return false;}if(!playlistHasMediaSegment(QByteArray("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000000,\nseg_00001.ts\n"))){if(error)*error="ready HLS playlist rejected";return false;}const QString probe=QDir::temp().filePath("fg-media-ticket-test");QFile f(probe);if(!f.open(QIODevice::WriteOnly)){if(error)*error="temp file unavailable";return false;}f.write("ok");f.close();f.remove();return true;}
+bool MediaService::selftest(QString* error){if(avformat_version()==0){if(error)*error="libavformat unavailable";return false;}if(playlistHasMediaSegment(QByteArray("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n"))){if(error)*error="empty HLS playlist accepted";return false;}if(!playlistHasMediaSegment(QByteArray("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000000,\nseg_00001.ts\n"))){if(error)*error="ready HLS playlist rejected";return false;}if(!hlsStreamSelectionSelftest(error))return false;const QString probe=QDir::temp().filePath("fg-media-ticket-test");QFile f(probe);if(!f.open(QIODevice::WriteOnly)){if(error)*error="temp file unavailable";return false;}f.write("ok");f.close();f.remove();return true;}
 
 void MediaService::runStream(QSharedPointer<StreamSession> s){
     const QString playlist=s->playlist;
@@ -74,7 +115,11 @@ void MediaService::runStream(QSharedPointer<StreamSession> s){
         if(rc<0){setStatus(mutex_,s->status,"RECONNECTING");{QMutexLocker lock(&mutex_);s->lastError=avError(rc);}s->reconnectCount++;for(int i=0;i<20&&!s->stop;++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));continue;}
         rc=avformat_find_stream_info(input,nullptr);if(rc<0){avformat_close_input(&input);setStatus(mutex_,s->status,"RECONNECTING");{QMutexLocker lock(&mutex_);s->lastError=avError(rc);}s->reconnectCount++;continue;}
         AVFormatContext* output=nullptr;rc=avformat_alloc_output_context2(&output,nullptr,"hls",playlist.toUtf8().constData());if(rc<0||!output){avformat_close_input(&input);setStatus(mutex_,s->status,"FAILED");{QMutexLocker lock(&mutex_);s->lastError="cannot create HLS output";}return;}
-        QVector<int> streamMap;for(unsigned i=0;i<input->nb_streams;++i){AVStream* in=input->streams[i];if(in->codecpar->codec_type!=AVMEDIA_TYPE_VIDEO)continue;AVStream* out=avformat_new_stream(output,nullptr);if(!out){rc=-1;break;}if(avcodec_parameters_copy(out->codecpar,in->codecpar)<0){rc=-1;break;}out->codecpar->codec_tag=0;out->time_base=in->time_base;streamMap.append((int)i);}
+        std::vector<HlsStreamDescriptor> availableStreams;availableStreams.reserve(input->nb_streams);
+        for(unsigned i=0;i<input->nb_streams;++i)availableStreams.push_back({input->streams[i]->codecpar->codec_type,input->streams[i]->codecpar->codec_id});
+        HlsStreamSelection selected;QString selectionError;QVector<int> streamMap;
+        if(!selectHlsStreams(availableStreams,&selected,&selectionError)){avformat_free_context(output);avformat_close_input(&input);setStatus(mutex_,s->status,"FAILED");{QMutexLocker lock(&mutex_);s->lastError=selectionError;}return;}
+        for(const int inputIndex:{selected.video,selected.audio}){if(inputIndex<0)continue;AVStream* in=input->streams[inputIndex];AVStream* out=avformat_new_stream(output,nullptr);if(!out){rc=-1;break;}if(avcodec_parameters_copy(out->codecpar,in->codecpar)<0){rc=-1;break;}out->codecpar->codec_tag=0;out->time_base=in->time_base;streamMap.append(inputIndex);}
         if(rc<0){avformat_free_context(output);avformat_close_input(&input);setStatus(mutex_,s->status,"FAILED");{QMutexLocker lock(&mutex_);s->lastError="cannot map streams";}return;}
         AVDictionary* outOpts=nullptr;av_dict_set(&outOpts,"hls_time","2",0);av_dict_set(&outOpts,"hls_list_size","60",0);av_dict_set(&outOpts,"hls_flags","append_list+delete_segments+omit_endlist",0);av_dict_set(&outOpts,"hls_segment_type","mpegts",0);av_dict_set(&outOpts,"hls_segment_filename",(s->directory+"/seg_%05d.ts").toUtf8().constData(),0);
         if(!(output->oformat->flags&AVFMT_NOFILE)){rc=avio_open(&output->pb,playlist.toUtf8().constData(),AVIO_FLAG_WRITE);}

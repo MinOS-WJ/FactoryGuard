@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import pytest
+
 from simulators.full_flow_smoke import (
+    SmokeError,
     SmokeSummary,
     cookie_header,
     count_audit_entries,
     evidence_from_incident,
     extract_hls_segments,
     parse_content_range,
+    validate_hls_streams,
 )
 
 
@@ -40,6 +44,34 @@ def test_parse_content_range_rejects_invalid_ranges() -> None:
     assert parse_content_range("bytes 0-100/100") is None
     assert parse_content_range("bytes 0-0/0") is None
     assert parse_content_range("bytes */100") is None
+
+
+def test_validate_hls_streams_requires_video_and_aac_audio() -> None:
+    validate_hls_streams(
+        {
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264"},
+                {"codec_type": "audio", "codec_name": "aac"},
+            ]
+        },
+        "first segment",
+    )
+
+    with pytest.raises(SmokeError, match="no audio stream"):
+        validate_hls_streams(
+            {"streams": [{"codec_type": "video", "codec_name": "h264"}]},
+            "first segment",
+        )
+    with pytest.raises(SmokeError, match="not AAC"):
+        validate_hls_streams(
+            {
+                "streams": [
+                    {"codec_type": "video", "codec_name": "h264"},
+                    {"codec_type": "audio", "codec_name": "mp3"},
+                ]
+            },
+            "first segment",
+        )
 
 
 def test_cookie_header_preserves_cookie_values() -> None:
@@ -85,6 +117,7 @@ def test_smoke_summary_names_verified_hls_channels_accurately() -> None:
     summary = SmokeSummary(
         channel_count=4,
         hls_channels=4,
+        hls_audio_channels=4,
         incident_id="incident-1",
         evidence_id="evidence-1",
         evidence_size=1024,
@@ -97,4 +130,5 @@ def test_smoke_summary_names_verified_hls_channels_accurately() -> None:
 
     assert payload["channelCount"] == 4
     assert payload["hlsChannels"] == 4
+    assert payload["hlsAudioChannels"] == 4
     assert "hlsSegments" not in payload

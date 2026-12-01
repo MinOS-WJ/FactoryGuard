@@ -51,7 +51,9 @@ int main(int argc, char** argv) {
     if (app.arguments().contains("--selftest")) {
         MediaService service(QDir::temp().filePath("fg-media-selftest"));
         QString error;
-        return service.selftest(&error) ? 0 : 1;
+        if (service.selftest(&error)) return 0;
+        fprintf(stderr, "fg-media selftest failed: %s\n", error.toUtf8().constData());
+        return 1;
     }
     QString dir = arg(argc, argv, "--data-dir");
     if (dir.isEmpty()) dir = QDir::current().filePath("data/media");

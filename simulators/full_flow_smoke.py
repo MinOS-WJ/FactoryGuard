@@ -47,6 +47,7 @@ class SmokeError(RuntimeError):
 class SmokeConfig:
     repo_root: Path = REPO_ROOT
     ffmpeg: Path = Path("/usr/bin/ffmpeg")
+    ffprobe: Path = Path("/usr/bin/ffprobe")
     mediamtx: Path = Path("/home/fgdev/workspace/deps/mediamtx")
     channel_count: int = 4
     pre_roll_seconds: float = 50.0
@@ -60,6 +61,7 @@ class SmokeConfig:
 class SmokeSummary:
     channel_count: int
     hls_channels: int
+    hls_audio_channels: int
     incident_id: str
     evidence_id: str
     evidence_size: int
@@ -71,6 +73,7 @@ class SmokeSummary:
         return {
             "channelCount": self.channel_count,
             "hlsChannels": self.hls_channels,
+            "hlsAudioChannels": self.hls_audio_channels,
             "incidentId": self.incident_id,
             "evidenceId": self.evidence_id,
             "evidenceSize": self.evidence_size,
@@ -170,6 +173,60 @@ def extract_hls_segments(playlist: str) -> list[str]:
         if HLS_SEGMENT_PATTERN.fullmatch(line):
             segments.append(line)
     return segments
+
+
+def validate_hls_streams(payload: Mapping[str, Any], label: str) -> None:
+    """Require a video track and an AAC audio track in an ffprobe result."""
+    streams = payload.get("streams")
+    if not isinstance(streams, list):
+        raise SmokeError(f"{label}: ffprobe result is missing the streams array")
+    codec_types = [
+        stream.get("codec_type")
+        for stream in streams
+        if isinstance(stream, dict)
+    ]
+    if "video" not in codec_types:
+        raise SmokeError(f"{label}: HLS segment has no video stream")
+    if "audio" not in codec_types:
+        raise SmokeError(f"{label}: HLS segment has no audio stream")
+    audio_codecs = [
+        stream.get("codec_name")
+        for stream in streams
+        if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+    ]
+    if "aac" not in audio_codecs:
+        raise SmokeError(f"{label}: HLS audio is not AAC: {audio_codecs}")
+
+
+def probe_hls_segment(ffprobe: Path, content: bytes, label: str) -> dict[str, Any]:
+    result = subprocess.run(
+        [
+            str(ffprobe),
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_name",
+            "-of",
+            "json",
+            "pipe:0",
+        ],
+        input=content,
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise SmokeError(f"{label}: ffprobe failed ({result.returncode}): {detail[:500]}")
+    try:
+        payload = json.loads(result.stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SmokeError(f"{label}: ffprobe returned invalid JSON") from exc
+    if not isinstance(payload, dict):
+        raise SmokeError(f"{label}: ffprobe JSON is not an object")
+    decoded = cast(dict[str, Any], payload)
+    validate_hls_streams(decoded, label)
+    return decoded
 
 
 def parse_content_range(value: str) -> tuple[int, int, int] | None:
@@ -298,6 +355,8 @@ def _preflight(config: SmokeConfig) -> None:
         raise SmokeError(f"runtime executables missing: {', '.join(missing)}")
     if not os.access(config.ffmpeg, os.X_OK):
         raise SmokeError(f"FFmpeg test dependency is not executable: {config.ffmpeg}")
+    if not os.access(config.ffprobe, os.X_OK):
+        raise SmokeError(f"ffprobe test dependency is not executable: {config.ffprobe}")
     if not os.access(config.mediamtx, os.X_OK):
         raise SmokeError(f"MediaMTX test dependency is not executable: {config.mediamtx}")
     if _port_open(8554):
@@ -435,6 +494,7 @@ def _open_hls_sessions(
     csrf_headers: Mapping[str, str],
     channels: list[str],
     timeout: float,
+    ffprobe: Path,
 ) -> dict[str, tuple[str, str, str]]:
     sessions: dict[str, tuple[str, str, str]] = {}
     for channel_id in channels:
@@ -499,6 +559,7 @@ def _open_hls_sessions(
             raise SmokeError(f"{channel_id}: unexpected segment MIME type {content_type}")
         if not segment.content:
             raise SmokeError(f"{channel_id}: HLS segment is empty")
+        probe_hls_segment(ffprobe, segment.content, f"{channel_id} first HLS segment")
     return ready
 
 
@@ -704,8 +765,13 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                     csrf_headers,
                     expected_channels,
                     config.hls_timeout_seconds,
+                    config.ffprobe,
                 )
-                print(f"[ok] {len(ready_hls)} RTSP channels published HLS playlists and segments", flush=True)
+                print(
+                    f"[ok] {len(ready_hls)} RTSP channels published HLS segments "
+                    "with video and AAC audio",
+                    flush=True,
+                )
 
                 print(f"[wait] evidence pre-roll {config.pre_roll_seconds:.0f}s", flush=True)
                 time.sleep(config.pre_roll_seconds)
@@ -868,6 +934,7 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                 summary = SmokeSummary(
                     channel_count=len(ready_hls),
                     hls_channels=len(ready_hls),
+                    hls_audio_channels=len(ready_hls),
                     incident_id=incident_id,
                     evidence_id=evidence_id,
                     evidence_size=file_size,
@@ -949,6 +1016,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=os.environ.get("FG_FFMPEG") or shutil.which("ffmpeg") or "/usr/bin/ffmpeg",
         help="FFmpeg executable used only by the external RTSP simulator",
     )
+    parser.add_argument(
+        "--ffprobe",
+        default=os.environ.get("FG_FFPROBE") or shutil.which("ffprobe") or "/usr/bin/ffprobe",
+        help="ffprobe executable used only by the external black-box test",
+    )
     local_mediamtx = Path("/home/fgdev/workspace/deps/mediamtx")
     bundled_mediamtx = REPO_ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64"
     mediamtx_default = (
@@ -972,6 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     config = SmokeConfig(
         ffmpeg=_resolve_path(args.ffmpeg, Path("/usr/bin/ffmpeg")),
+        ffprobe=_resolve_path(args.ffprobe, Path("/usr/bin/ffprobe")),
         mediamtx=_resolve_path(
             args.mediamtx,
             REPO_ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64",
@@ -989,6 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
             print("FactoryGuard full-flow smoke passed", flush=True)
             print(
                 f"channels={summary.channel_count} hlsChannels={summary.hls_channels} "
+                f"hlsAudioChannels={summary.hls_audio_channels} "
                 f"evidence={summary.evidence_size}B "
                 f"agent={summary.agent_mode} backup={summary.backup_id}",
                 flush=True,
