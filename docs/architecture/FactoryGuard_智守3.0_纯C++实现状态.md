@@ -145,15 +145,15 @@ WS   /ws/events
 
 已冻结采用统一 8 字节 typed v2 帧：业务模块只接受 v2 JSON 控制帧，supervisor 与各模块管理面也使用 v2。v1 编解码只供显式兼容测试，不是产品默认协议。
 
-正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；supervisor manifest 拉起六个直接子模块和正常停止回收已通过短时黑盒流程；连续两次 SIGKILL 后独立重启、旧 PID 消失、PID/socket 回收和 restartCount 递增已通过 supervisor CTest。磁盘满、模块服务端半关闭、慢客户端和 supervisor 自身故障仍待补验；fg-core IpcClient 已验证响应帧中途断开返回可重试 `UNAVAILABLE`。
+正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；supervisor manifest 拉起六个直接子模块和正常停止回收已通过短时黑盒流程；连续两次 SIGKILL 后独立重启、旧 PID 消失、PID/socket 回收和 restartCount 递增已通过 supervisor CTest。备份目标不可创建或任一在线备份失败时，`fg-data` 会删除本次不完整文件、记录失败审计并返回可重试 `UNAVAILABLE`，`fg-core` 映射为 HTTP 503；整机磁盘满/WAL 写满、模块服务端半关闭、慢客户端和 supervisor 自身故障仍待补验；fg-core IpcClient 已验证响应帧中途断开返回可重试 `UNAVAILABLE`。
 
 ## 5. 已验证与未验证
 
 已经记录过的 Ubuntu 验证包括：
 
 - 七个 C++ 工程独立 CMake 配置、构建和 12 项 CTest，全部通过。
-- `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket 和 Agent 夹具。
-- fg-data root 初始化、登录、权限、Agent 持久化等 selftest。
+- `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket、Agent、integrity/backup 成功与 HTTP 503 `UNAVAILABLE` 故障传播夹具。
+- fg-data root 初始化、登录、权限、Agent 持久化、双数据库在线备份成功、备份目标不可创建时的明确失败、残留文件清理和失败审计 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
 - supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - fg-core `v2PeerCloseMidFrameIsRetryable` CTest：UDS 对端在响应帧中途断开时，客户端返回可重试 `UNAVAILABLE`，不把截断帧当成成功响应。
@@ -165,7 +165,7 @@ WS   /ws/events
 
 - 真实摄像头 AAC/非 AAC 编码矩阵、浏览器端音频播放、音画同步和现场时延。
 - 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
-- 通用 supervisor fixture 已覆盖子模块连续两次 SIGKILL 后独立重启；真实 `fg-data`/`fg-media` 特定崩溃语义、磁盘满、模块服务端半关闭、二进制传输中断恢复、慢客户端背压和 supervisor 自身故障仍未验证；fg-core 客户端对响应帧中途断开已有 CTest。
+- 通用 supervisor fixture 已覆盖子模块连续两次 SIGKILL 后独立重启；备份目标不可创建/在线备份失败语义已有 CTest，但整机磁盘满、SQLite WAL 写满、媒体盘写满、真实 `fg-data`/`fg-media` 特定崩溃语义、模块服务端半关闭、二进制传输中断恢复、慢客户端背压和 supervisor 自身故障仍未验证；fg-core 客户端对响应帧中途断开已有 CTest。
 - 两小时稳定性测试。
 - Ubuntu 22.04/24.04 独立回归。
 - 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执。

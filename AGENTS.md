@@ -44,7 +44,7 @@
 | `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 主要 HTTP/WS 路由、Provider 管理路由和邮件草稿/查询/确认路由已实现；system、固定快照 Agent 和权限化 WS 已通过短时黑盒流程 |
 | `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | v2 IPC 原型已实现；真实厂商矩阵未验证 |
 | `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC、HLS 视频、合成源首分片 H.264+AAC 与 AAC 实际解码、视频 MP4 证据已通过短时黑盒流程；真实设备音频编码矩阵、浏览器播放、慢客户端和真实媒体矩阵未验证 |
-| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | v2 IPC 已实现并有 CTest；系统完整性和备份 API 已具备 |
+| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | v2 IPC 已实现并有 CTest；系统完整性和备份 API 已具备；备份成功、目标不可创建/在线备份失败返回 `UNAVAILABLE`、残留文件清理和失败审计已有 selftest |
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
 | `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list、Provider LLM、SMTP 传输和短信固定 HTTP JSON 传输已实现并有本地 CTest；真实企业 Provider/SMTP/短信网关联调、STARTTLS 过程夹具、AUTH LOGIN/OAuth2 和现场投递未验收 |
 | `web/` | Vue 3 控制台，只访问 `fg-core` | 已存在 |
@@ -80,7 +80,7 @@
 
 1. `fg-egress` 的 LLM、SMTP、短信发送和 `/api/agent/provider*` 路由已有本地实现与 CTest；下一步补真实企业网关联调。
 2. 合成 RTSP 的 HLS 首分片 H.264+AAC 转封装与 AAC 解码已通过；真实设备音频矩阵、浏览器播放和长时音画同步仍未验证。
-3. 子模块连续两次 SIGKILL 后的独立重启、PID/socket 回收已通过 supervisor CTest；fg-core IpcClient 对截断响应已有可重试错误 CTest；模块服务端半关闭、磁盘满、慢客户端背压和 supervisor 自身故障仍待补验。
+3. 子模块连续两次 SIGKILL 后的独立重启、PID/socket 回收已通过 supervisor CTest；fg-core IpcClient 对截断响应已有可重试错误 CTest；备份目标不可创建/在线备份失败已有 `fg-data`、`fg-core` CTest，并通过 HTTP 503 `UNAVAILABLE` 传播；整机磁盘满/WAL 写满、模块服务端半关闭、慢客户端背压和 supervisor 自身故障仍待补验。
 4. 七模块构建/CTest、静态检查、Vue 构建和短时全流程黑盒验收已通过；后续修改须重跑受影响门禁。
 5. 两小时稳定性、真实摄像头兼容和 Ubuntu 22.04/24.04 回归保持未执行。
 
