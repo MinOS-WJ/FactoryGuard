@@ -21,7 +21,7 @@
 
 本轮不包含：
 
-- 真实目标机上的 `dpkg` 安装/升级/回滚/卸载、systemd 开机自启和失败恢复验收。
+- 真实目标机上的 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动和失败恢复验收；安装与覆盖升级已完成。
 - HTTPS 证书自动签发和反向代理配置。
 - Qt、OpenSSL、libav 动态库捆绑或跨发行版 AppImage。
 - 两小时稳定性、真实摄像头兼容性和异常故障注入验收。
@@ -226,7 +226,7 @@ cd /home/fgdev/workspace/FactoryGuard
 ./scripts/package_deb.sh --skip-build --smoke
 ```
 
-默认输出 `testbuild-linux/deb/factoryguard_3.0.0-1_amd64.deb` 及 `.sha256`。安装布局为：
+默认输出 `testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb` 及 `.sha256`。安装布局为：
 
 ```text
 /usr/lib/factoryguard/bin/                 七个 C++ 产品进程
@@ -328,11 +328,12 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 未执行或未完成：
 
 - 两小时稳定性压测；当前只完成 30 分钟观察。
+- `.deb 3.0.0-3` 的回滚、加固版 purge 和重启后的 systemd 自启动；`3.0.0-2 → 3.0.0-3` 覆盖升级已通过。
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - 真实摄像头 HLS AAC/非 AAC 编码矩阵、浏览器端音频播放和长时音画同步。
 - 慢客户端背压、数据/媒体模块特定崩溃、模块服务端半关闭、二进制传输中断恢复、整机磁盘满/WAL 写满和 supervisor 自身故障；通用子模块连续两次 SIGKILL 后独立重启、控制客户端发送后立即断连、fg-core 对端响应帧中途断开、备份目标不可创建/在线备份失败及 HTTP 503 传播已有 CTest 证据。
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
 - Ubuntu 22.04/24.04 独立回归。
-- `.deb` 在真实目标机的安装/升级/回滚/卸载、开机自启和故障恢复；HTTPS 终止和自动升级。
+- `.deb` 回滚、加固版 purge、重启后的开机自启和故障恢复；安装与 `3.0.0-2 → 3.0.0-3` 升级已完成，HTTPS 终止和自动升级仍未完成。
 
 验收事实、已知问题和未执行项必须同时参考 [`../testing/验收报告.md`](../testing/验收报告.md) 和 [`../testing/已知问题.md`](../testing/已知问题.md)。

@@ -14,8 +14,8 @@
 默认输出：
 
 ```text
-testbuild-linux/deb/factoryguard_3.0.0-1_amd64.deb
-testbuild-linux/deb/factoryguard_3.0.0-1_amd64.deb.sha256
+testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb
+testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb.sha256
 ```
 
 `--smoke` 会把 deb 解包到临时目录，执行 preflight、七进程启动、`/health`、`/api/bootstrap/status` 和停止回收。它不会修改系统数据目录。
@@ -23,7 +23,7 @@ testbuild-linux/deb/factoryguard_3.0.0-1_amd64.deb.sha256
 ## 安装
 
 ```bash
-sudo dpkg -i factoryguard_3.0.0-1_amd64.deb
+sudo dpkg -i factoryguard_3.0.0-3_amd64.deb
 sudo systemctl status factoryguard.service
 sudo journalctl -u factoryguard.service --since "10 min ago"
 ```
@@ -151,6 +151,7 @@ less RESTORE.txt
 
 - 目标平台当前为 Ubuntu 26.04.x x86_64；没有完成 Ubuntu 22.04/24.04 回归。
 - 包内二进制动态链接系统 Qt 6、OpenSSL 和 libav；没有捆绑运行库。
-- 已完成一次真实 `dpkg -i`、首次初始化、服务启动和 `sudo apt purge factoryguard`；卸载后包、unit、端口、运行目录、配置、安装文件及包创建账号均已复核清理，家目录备份保留且数据库完整性检查通过。该次卸载使用加固前脚本；root 受控暂存、树摘要、`SHA256SUMS` 和 `RESTORE.txt` 仍需随下一版安装包再执行一次真实 purge 验收。
-- systemd 开机自启、重启恢复、升级/回滚和跨版本数据库恢复仍待目标机验收。
+- 已在 Ubuntu 26.04.1 主机完成 `3.0.0-2` 真实安装和 `3.0.0-3` 升级；升级后 systemd active/enabled，七个产品进程全部 READY，健康接口与 bootstrap 状态接口正常。
+- 更早的加固前版本已完成一次真实 `dpkg -i`、首次初始化、服务启动和 `sudo apt purge factoryguard`；卸载后包、unit、端口、运行目录、配置、安装文件及包创建账号均已复核清理，家目录备份保留且数据库完整性检查通过。加固版维护脚本的临时目录回归已覆盖摘要、特殊文件失败保护和清理顺序，但尚需执行一次真实 purge 验收。
+- 真实重启、回滚和跨版本数据库恢复仍待目标机验收。
 - 当前 AI 复审的 P0-1 UDS 来源白名单和 P0-2 密钥域分离问题仍未关闭；本安装包不改变这些安全门的结论。
