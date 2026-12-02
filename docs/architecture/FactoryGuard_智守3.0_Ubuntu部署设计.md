@@ -1,7 +1,7 @@
 # FactoryGuard 智守 3.0 Ubuntu 部署设计
 
 > 文档版本：V3.0
-> 修订日期：2026-12-01
+> 修订日期：2026-12-02
 > 文档职责：工具链、构建、启动停止、二进制部署测试包和部署边界
 > 当前实现状态：见 [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)
 > 架构决策：见 [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)
@@ -293,15 +293,16 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 
 - 七工程独立构建和 CTest。
 - 七进程短时音视频全流程。
+- 四路合成源 30 分钟稳定性采样；健康/HLS 失败采样均为 0，证据、完整性、备份和资源回收通过。
 - 二进制测试包预检、启动、health、bootstrap status 和停止回收；以最新验收报告为准。
 
 未执行或未完成：
 
-- 两小时稳定性压测。
+- 两小时稳定性压测；当前只完成 30 分钟观察。
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - 真实摄像头 HLS AAC/非 AAC 编码矩阵、浏览器端音频播放和长时音画同步。
 - 慢客户端背压、数据/媒体模块特定崩溃、模块服务端半关闭、二进制传输中断恢复、整机磁盘满/WAL 写满和 supervisor 自身故障；通用子模块连续两次 SIGKILL 后独立重启、fg-core 对端响应帧中途断开、备份目标不可创建/在线备份失败及 HTTP 503 传播已有 CTest 证据。
-- 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执。
+- 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
 - Ubuntu 22.04/24.04 独立回归。
 - systemd、HTTPS 终止、正式安装包和自动升级。
 

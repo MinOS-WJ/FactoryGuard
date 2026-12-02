@@ -8,7 +8,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 
 - 运行时目标：`factoryguard-supervisor` + `fg-core` + `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
 - Python 只用于模拟器、黑盒测试和开发验证，不进入正式启动脚本、产品进程树或产品网络路径。
-- 七进程 manifest、核心路由、七模块 IPC、SQLite、媒体字节代理、权限、固定快照 Agent 和邮件草稿→自审核→一次性确认→Outbox→SMTP 组件链已通过短时或夹具验证；Provider/LLM、SMTP 和短信 HTTP JSON 传输及降级路径已有本地 CTest；4 路合成 RTSP 的 HLS 首分片已验证 H.264 + AAC，AAC 轨可实际解码。两小时稳定性、真实摄像头、真实设备音频编码矩阵、前端邮件操作页、真实企业 Provider/SMTP/短信网关和现场邮件投递仍未完成。
+- 七进程 manifest、核心路由、七模块 IPC、SQLite、媒体字节代理、权限、固定快照 Agent 和邮件草稿→自审核→一次性确认→Outbox→SMTP 组件链已通过短时或夹具验证；4 路合成 RTSP 已完成短时全流程和 30 分钟稳定性观察，HLS 首分片验证 H.264 + AAC 且 AAC 可实际解码；DeepSeek 官方 `chat_completions` 基础路径已完成一次真实外部 Provider smoke。两小时稳定性、真实摄像头、真实设备音频编码矩阵、前端邮件操作页、其他企业 Provider/SMTP/短信网关和现场邮件投递仍未完成。
 - Agent 是“固定状态快照 + 固定提示词 + 固定 JSON 报告 + validator + 规则降级”；不存在 tool-call、自由查询、历史会话或自动处置。
 
 目标拓扑：
@@ -153,7 +153,7 @@ cd /home/fgdev/workspace/FactoryGuard
 
 正式入口只允许启动 `factoryguard-supervisor`；supervisor manifest 拉起六个直接子模块（`fg-data → fg-ops → fg-device → fg-media → fg-egress → fg-core`），总计七个产品进程，停止顺序相反。启动/停止脚本以仓库 `scripts/start_linux.sh`、`scripts/stop_linux.sh` 和验收报告为准。
 
-模拟 RTSP、事件和黑盒 HTTP/WS 测试可以由 Python 工具独立启动，但 Python 不得成为 supervisor 的子进程或产品网络依赖。测试账号、root 初始化密钥和模拟器令牌只在运行时生成，禁止提交或打印秘密。本轮只跑短时全流程，不执行两小时稳定性压测。
+模拟 RTSP、事件和黑盒 HTTP/WS 测试可以由 Python 工具独立启动，但 Python 不得成为 supervisor 的子进程或产品网络依赖。测试账号、root 初始化密钥和模拟器令牌只在运行时生成，禁止提交或打印秘密。当前已完成 30 分钟四路稳定性观察；两小时稳定性压测仍未执行。
 
 完整短时黑盒流程：
 
@@ -170,6 +170,7 @@ git diff --check
 bash -n scripts/verify_linux.sh
 ./scripts/verify_linux.sh
 .venv/bin/python simulators/stability_test.py --help
+.venv/bin/python simulators/provider_smoke.py --help
 .venv/bin/python simulators/full_flow_smoke.py --help
 .venv/bin/python -m ruff check simulators
 .venv/bin/python -m mypy simulators

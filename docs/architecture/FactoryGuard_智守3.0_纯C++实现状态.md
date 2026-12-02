@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 纯 C++ 实现状态
 
-> 文档状态：Ubuntu 短时验证与二进制部署测试包基线
+> 文档状态：Ubuntu 短时全流程、30 分钟稳定性与二进制部署测试包基线
 > 快照日期：2026-12-02
-> 代码基线：`feat/egress-provider` 本地增量快照；远程状态不能替代本轮 Ubuntu 工作区验证。
+> 代码基线：`24572f0 test(provider): add sanitized external LLM smoke test`；远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -36,11 +36,11 @@ factoryguard-supervisor
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
-| C++ 固定快照 Agent | 已实现主要能力 | 快照、固定 JSON validator、fg-data 持久化、`fg-core` HTTP/WS 编排、Provider 管理路由和 Provider 报告编排已接入；规则模式、Provider 模式、非法输出降级和 tool 字段拒绝已有本地 CTest，真实外部 Provider 尚未联调 |
-| fg-egress 外部发送 | 部分实现 | Webhook、Provider LLM、SMTP 和短信 HTTP JSON 传输已实现并有 selftest；邮件草稿/自审核/一次性确认/Outbox 投递也已由 fg-core/fg-data CTest 覆盖。SMTP 仍仅完成本地 SMTPS TLS 夹具，真实企业服务器/网关、STARTTLS 过程夹具、前端邮件操作页和现场投递未验收 |
+| C++ 固定快照 Agent | 已实现主要能力 | 快照、固定 JSON validator、fg-data 持久化、`fg-core` HTTP/WS 编排、Provider 管理路由和 Provider 报告编排已接入；规则模式、Provider 模式、非法输出降级和 tool 字段拒绝已有本地 CTest；DeepSeek 官方 `chat_completions` 基础路径已完成真实外部 smoke，其他企业 Provider 和现场网络未验收 |
+| fg-egress 外部发送 | 部分实现 | Webhook、Provider LLM、SMTP 和短信 HTTP JSON 传输已实现并有 selftest；邮件草稿/自审核/一次性确认/Outbox 投递也已由 fg-core/fg-data CTest 覆盖。DeepSeek 官方基础路径已验证；SMTP 仍仅完成本地 SMTPS TLS 夹具，其他企业服务器/网关、STARTTLS 过程夹具、前端邮件操作页和现场投递未验收 |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
-| fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、视频 MP4 证据和字节读取已有实现；合成 RTSP 的首分片 H.264+AAC 与 AAC 解码已验证，真实摄像头、音频编码矩阵和长期稳定性未验证 |
+| fg-media 媒体面 | 已实现原型 | 直接链接 Ubuntu 系统 libav，HLS、视频 MP4 证据和字节读取已有实现；合成 RTSP 的首分片 H.264+AAC、AAC 解码和 30 分钟四路采样已验证，真实摄像头、音频编码矩阵和两小时稳定性未验证 |
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
@@ -120,9 +120,9 @@ WS   /ws/events
 | 文档基线 | 明确“已实现 / 部分实现 / 目标”和纯 C++ 进程树 | ADR、状态文档、模块 README、契约不互相矛盾 |
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 写路由、单 root、逐用户权限和场所范围已通过短时黑盒流程 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由、聚合 health、system integrity 和 runtime-only backup 已通过短时黑盒流程 |
-| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、Provider 调用、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；Provider 路由、Provider 报告和非法输出降级已有本地 CTest，真实 Provider 未联调 |
+| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、Provider 调用、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；Provider 路由、Provider 报告和非法输出降级已有本地 CTest；DeepSeek 官方基础路径已完成真实 smoke，其他企业 Provider 未联调 |
 | 生命周期 | supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，连续两次 SIGKILL 后独立重启通过 CTest；磁盘满、模块服务端半关闭、慢客户端和 supervisor 自身故障未验证 |
-| 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；两小时测试仍标为未执行 |
+| 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；30 分钟稳定性采样通过；两小时测试仍标为未执行 |
 
 ### 3.2 Agent 的最小语义
 
@@ -145,7 +145,7 @@ WS   /ws/events
 
 已冻结采用统一 8 字节 typed v2 帧：业务模块只接受 v2 JSON 控制帧，supervisor 与各模块管理面也使用 v2。v1 编解码只供显式兼容测试，不是产品默认协议。
 
-正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；supervisor manifest 拉起六个直接子模块和正常停止回收已通过短时黑盒流程；连续两次 SIGKILL 后独立重启、旧 PID 消失、PID/socket 回收和 restartCount 递增已通过 supervisor CTest。备份目标不可创建或任一在线备份失败时，`fg-data` 会删除本次不完整文件、记录失败审计并返回可重试 `UNAVAILABLE`，`fg-core` 映射为 HTTP 503；整机磁盘满/WAL 写满、模块服务端半关闭、慢客户端和 supervisor 自身故障仍待补验；fg-core IpcClient 已验证响应帧中途断开返回可重试 `UNAVAILABLE`。
+正式 manifest 必须声明 `protocol: v2`。无论 UDS shutdown 是否成功，停止路径仍必须保留 SIGTERM、SIGKILL、PID/PGID 复核和资源清理。`fg-core` 管理 UDS 已实现 `ping`、`version.get`、`doctor.get` 和仅允许 supervisor 调用的 `shutdown`；supervisor manifest 拉起六个直接子模块和正常停止回收已通过短时黑盒流程；连续两次 SIGKILL 后独立重启、旧 PID 消失、PID/socket 回收和 restartCount 递增已通过 supervisor CTest。HLS 会话使用 15 分钟空闲 TTL，活跃 playlist/segment 访问会续期；30 分钟持续采样已验证会话不会因固定启动时间被误删。备份目标不可创建或任一在线备份失败时，`fg-data` 会删除本次不完整文件、记录失败审计并返回可重试 `UNAVAILABLE`，`fg-core` 映射为 HTTP 503；整机磁盘满/WAL 写满、模块服务端半关闭、慢客户端和 supervisor 自身故障仍待补验；fg-core IpcClient 已验证响应帧中途断开返回可重试 `UNAVAILABLE`。
 
 ## 5. 已验证与未验证
 
@@ -155,10 +155,12 @@ WS   /ws/events
 - `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket、Agent、integrity/backup 成功与 HTTP 503 `UNAVAILABLE` 故障传播夹具。
 - fg-data root 初始化、登录、权限、Agent 持久化、双数据库在线备份成功、备份目标不可创建时的明确失败、残留文件清理和失败审计 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
+- DeepSeek 官方 `chat_completions` 基础路径真实外部 smoke：Provider 配置持久化、固定快照 LLM 报告、validator、36 项运行时秘密泄漏检查和清理通过；该结果不覆盖其他企业 Provider、代理、限流和现场网络。
 - supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - fg-core `v2PeerCloseMidFrameIsRetryable` CTest：UDS 对端在响应帧中途断开时，客户端返回可重试 `UNAVAILABLE`，不把截断帧当成成功响应。
-- Python 工具 ruff/mypy/pytest、`stability_test.py --help` 和 Vue 生产构建。
-- `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告、integrity/backup、权限/场所边界和正常停止回收。
+- Python 工具 Ruff、mypy 9 个源文件、pytest 14 项、`stability_test.py --help`、`provider_smoke.py --help` 和 Vue 生产构建。
+- `simulators/stability_test.py --hours 0.5 --interval 30` 的 30 分钟四路稳定性采样：60 个采样点，健康/HLS 失败采样均为 0，证据 READY、完整性和备份通过，临时资源回收完成；不替代两小时测试。
+- `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件 `d2d35040-d6e2-49bd-b55b-ac570969c194`、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `15c7c14b-5725-42c2-b908-737ce25974cf`、integrity/backup `20261202045203335`、权限/场所边界和正常停止回收。
 - `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
 
 仍未验证或未完成：
@@ -166,9 +168,9 @@ WS   /ws/events
 - 真实摄像头 AAC/非 AAC 编码矩阵、浏览器端音频播放、音画同步和现场时延。
 - 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
 - 通用 supervisor fixture 已覆盖子模块连续两次 SIGKILL 后独立重启；备份目标不可创建/在线备份失败语义已有 CTest，但整机磁盘满、SQLite WAL 写满、媒体盘写满、真实 `fg-data`/`fg-media` 特定崩溃语义、模块服务端半关闭、二进制传输中断恢复、慢客户端背压和 supervisor 自身故障仍未验证；fg-core 客户端对响应帧中途断开已有 CTest。
-- 两小时稳定性测试。
+- 两小时稳定性测试；当前仅完成 30 分钟四路稳定性观察。
 - Ubuntu 22.04/24.04 独立回归。
-- 真实企业 Provider/SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执。
+- 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
 - 正式安装、systemd 服务化、升级/回滚、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；当前只有动态链接的二进制部署测试包。
 
 ## 6. 完成门禁

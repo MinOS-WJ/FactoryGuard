@@ -2,7 +2,7 @@
 
 > 文档版本：V1.0
 > 修订日期：2026-12-02
-> 文档状态：Provider/LLM 受控调用与规则降级、邮件草稿/自审核/一次性确认/Outbox 投递已实现并有本地 CTest；意图问询、自动评测、前端邮件操作页和真实企业 SMTP 仍为设计目标
+> 文档状态：Provider/LLM 受控调用与规则降级、邮件草稿/自审核/一次性确认/Outbox 投递已实现并有本地 CTest；DeepSeek 官方基础路径已完成真实外部 smoke；意图问询、自动评测、前端邮件操作页和其他企业 SMTP 仍为设计目标
 > 适用模块：`fg-core` 的意图与回答编排、`fg-data` 的持久化、`fg-egress` 的 LLM HTTP 适配
 > 关联契约：`contracts/agent-snapshot-v1.md`、`contracts/http-api-v2-draft.md`、`contracts/ipc-v2-draft.md`
 
@@ -283,6 +283,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - C++ 固定快照 Agent 的规则报告主链；
 - 固定 JSON validator、规则降级、报告持久化和 WebSocket 通知；
 - Provider 配置/测试路由、`egress.llm.complete`、固定快照报告的 Provider 编排和非法输出回退；
+- DeepSeek 官方 OpenAI-compatible `chat_completions` 基础路径真实 smoke：`model=deepseek-chat`、`reportMode=llm`、`generatedBy=llm`，36 项秘密泄漏检查和运行时清理通过；该单项证据不覆盖其他企业 Provider、代理、限流或现场网络；
 - `agent.tool_*` 字段拒绝；
 - Webhook allow-list 和 SMTP SMTPS TLS 传输夹具；
 - 固定模板邮件草稿、确定性自审核、内容哈希、一次性确认、Outbox 投递成功/失败/超时和事件脱敏；
@@ -292,8 +293,8 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 
 - `POST /api/agent/chat` 固定意图自然语言问询；
 - 可选 LLM 意图候选与固定 enum 约束；
-- 真实外部 Provider 联调和自然语言问询的 citation/coverage 校验；
-- 真实企业 SMTP/短信网关联调、SMTP STARTTLS 过程夹具和 AUTH LOGIN/OAuth2；
+- 其他企业 Provider、企业代理和自然语言问询的 citation/coverage 校验；
+- 其他企业 SMTP/短信网关联调、SMTP STARTTLS 过程夹具和 AUTH LOGIN/OAuth2；
 - 前端邮件操作页、投递回执和现场演示闭环；
 - LLM 回放评测集、模型/prompt 版本回归和人工抽检流程。
 
