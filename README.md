@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。当前实机运行基线为 Ubuntu 26.04.1 LTS；七个 C++ 模块已在 Ubuntu 24.04 和 Debian 12 的独立环境中完成从零构建与 CTest。仓库提供 Ubuntu、Debian、Fedora、Arch、openSUSE 和 AlmaLinux 的 CI 构建矩阵；除已实测发行版外，CI 结果在首次运行前不记为验收事实。
+FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。当前实机运行基线为 Ubuntu 26.04.1 LTS；七个 C++ 模块已在 Ubuntu 26.04.1、Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 的隔离环境中完成从零构建与 12/12 CTest。跨发行版结果只证明编译/API 兼容性，不替代实机运行和跨发行版安装包验收。
 
 ## 当前状态
 
@@ -59,10 +59,10 @@ C++ 产品构建使用宿主发行版的原生工具链，不携带独立 GCC/Cl
 
 - 编译基线：CMake 3.22+、C++20、Qt 6.4+、OpenSSL 3、系统 libav/FFmpeg；使用发行版原生 GCC 或 Clang 和系统开发库。
 - Ubuntu 26.04.1 基线使用 GCC/G++ 15.2.0、CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1。
-- Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）和 Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）已完成七模块从零 Release 构建和 12/12 CTest。该结果证明源码/API 兼容性，不等同于完整 sanitizer、Valgrind、clang-tidy、`.deb` 跨发行版部署或真实媒体/设备验收。
+- Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）、Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）、Fedora 43（GCC 15.3.1、Qt 6.10.3、libav 61.7.103）、Arch Linux（GCC 16.2.1、CMake 4.5.1、Qt 6.12.1、libav 63.16.100）、openSUSE Tumbleweed（GCC 16.2.1、CMake 4.5.1、Qt 6.12.1、libav 63.16.100）和 AlmaLinux 10.3（GCC 14.4.1、CMake 3.31.8、Qt 6.10.1、libav 61.7.103）均已完成七模块从零 Release 构建和 12/12 CTest。该结果证明源码/API 兼容性，不等同于完整 sanitizer、Valgrind、clang-tidy、`.deb` 跨发行版部署或真实媒体/设备验收。
 - Qt 6 Core/Network/HttpServer/WebSockets 通过 `find_package(Qt6)` 查找；OpenSSL 通过 `find_package(OpenSSL)` 查找；libav 通过 `pkg-config` 查找 `libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
 - SQLite 使用仓库内固定 amalgamation，只由 `fg-data` 编译和打开。
-- CMake 不依赖发行版专属路径。`.github/workflows/linux-build-matrix.yml` 覆盖 Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10。
+- CMake 不依赖发行版专属路径。`.github/workflows/linux-build-matrix.yml` 覆盖 Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10；这六个矩阵项已于 2026-12-03 在对应官方容器中实际执行通过。依赖安装脚本同时校验 `git` 与 `openssl` CLI，Fedora/AlmaLinux 安装时关闭弱依赖。
 - Ubuntu 22.04 和 RHEL 9 及更早版本未提供满足要求的 Qt 6.4+ HttpServer 系统开发包；需要额外部署 Qt 6.4+，否则不在开箱构建支持范围内。
 - Qt 6.4 没有升级前 WebSocket 校验 API。该版本下 `/ws/events` 在 HTTP upgrade 完成后立即校验路径、Origin/Host、会话 Cookie 和 `auth.validate`；失败连接直接关闭，不发送 hello，也不进入业务事件处理。新版 Qt 使用升级前校验并可在握手阶段拒绝。
 

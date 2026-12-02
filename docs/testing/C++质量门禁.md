@@ -30,7 +30,7 @@ cd /home/fgdev/workspace/FactoryGuard
 sudo apt install -y clang-tidy valgrind
 ```
 
-完整质量门禁已验证环境为 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Ubuntu LLVM 21.1.8、Valgrind 3.26.0。另在 Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）和 Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）的隔离环境中完成七模块从零 Release 构建与 12/12 CTest；尚未在这些发行版重复 sanitizer、Valgrind 和 clang-tidy。Fedora、Arch、openSUSE 和 AlmaLinux 的 CI 构建矩阵已经提供，但首次实际运行前统一记为 `NOT RUN`。
+完整质量门禁已验证环境为 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Ubuntu LLVM 21.1.8、Valgrind 3.26.0。另在 Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10.3 的隔离环境中完成七模块从零 Release 构建与 12/12 CTest；尚未在这些发行版重复 sanitizer、Valgrind 和 clang-tidy。
 
 ## 3. 执行命令
 
@@ -121,11 +121,21 @@ Ubuntu 26.04.1 + GCC 15.2.0 + CMake 4.2.3 + Qt 6.10.2 + libav 62.3.100
   -> 12/12 CTest passed
 ```
 
-Ubuntu 24.04 与 Debian 12 也已完成同口径的七模块从零构建和 12/12 CTest。`install_linux_build_deps.sh` 和 `.github/workflows/linux-build-matrix.yml` 已覆盖 Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10；除已实测发行版外，CI 矩阵尚未首次运行，不得写成通过。Ubuntu 22.04 和 RHEL 9 及更早版本没有满足要求的 Qt 6.4+ HttpServer 系统包，不在默认开箱构建支持范围内。
+Ubuntu 24.04 与 Debian 12 也已完成同口径的七模块从零构建和 12/12 CTest。`install_linux_build_deps.sh` 和 `.github/workflows/linux-build-matrix.yml` 覆盖的其余发行版也已在官方容器中实际执行通过：
+
+```text
+Fedora 43 x86_64      + GCC 15.3.1 + Qt 6.10.3 + libav 61.7.103
+Arch Linux            + GCC 16.2.1 + CMake 4.5.1 + Qt 6.12.1 + libav 63.16.100
+openSUSE Tumbleweed   + GCC 16.2.1 + CMake 4.5.1 + Qt 6.12.1 + libav 63.16.100
+AlmaLinux 10.3 x86_64 + GCC 14.4.1 + CMake 3.31.8 + Qt 6.10.1 + libav 61.7.103
+  -> each distribution: 7/7 modules built, 12/12 CTest passed
+```
+
+依赖安装列表已补齐 `git` 和 `openssl` CLI，`check_linux_build_deps.sh` 同步校验二者；Fedora/AlmaLinux 安装时关闭弱依赖。该矩阵只验证源码编译和 CTest，不验证 RPM/DEB 安装、运行库 ABI 或实机服务启动。Ubuntu 22.04 和 RHEL 9 及更早版本没有满足要求的 Qt 6.4+ HttpServer 系统包，不在默认开箱构建支持范围内。
 
 ## 6. 尚未覆盖
 
 - 这些门禁验证的是当前 CTest、夹具和合成媒体路径，不等同于真实摄像头、真实企业 Provider、真实 SMTP/短信网关或长时间生产负载验收。
 - 尚未增加 ThreadSanitizer 系统性数据竞争门禁；Qt 事件循环、第三方 libav 和真实设备并发路径需要单独设计后再启用。
 - 尚未执行模糊测试、故障注入矩阵、整机磁盘满/WAL 写满、模块服务端半关闭和 supervisor 自身故障测试。
-- Ubuntu 24.04 和 Debian 12 已完成兼容构建与 CTest，但尚未在这两个发行版重复 sanitizer、Valgrind 和 clang-tidy；Fedora、Arch、openSUSE 和 AlmaLinux 仅有 CI 配置，状态为 `NOT RUN`。Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
+- Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10.3 已完成兼容构建与 CTest，但尚未在这些发行版重复 sanitizer、Valgrind 和 clang-tidy。Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
