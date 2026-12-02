@@ -46,6 +46,21 @@ def process_stats(pid: int, proc_root: Path = PROC_ROOT) -> dict[str, int]:
     }
 
 
+def hls_sample_ok(sample: dict[str, Any]) -> bool:
+    """Return true only when every playlist and segment request succeeded."""
+    for result in sample.values():
+        if isinstance(result, int):
+            if result != 200:
+                return False
+            continue
+        if isinstance(result, dict):
+            if result.get("playlist") != 200 or result.get("segment") != 200:
+                return False
+            continue
+        return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="FactoryGuard two-hour stability observer")
     parser.add_argument("--hours", type=float, default=2.0)
@@ -171,7 +186,7 @@ def main() -> int:
         "processMemoryMedianBytes": int(statistics.median(memory_values)) if memory_values else 0,
         "diskFreeBytes": workspace_usage.free, "integrity": integrity, "backup": backup,
         "failedHealthSamples": sum(1 for s in samples if s.get("healthStatus") not in {"READY", "DEGRADED"}),
-        "failedHlsSamples": sum(1 for s in samples if any(isinstance(v, int) and v != 200 for v in s.get("hls", {}).values())),
+        "failedHlsSamples": sum(1 for s in samples if not hls_sample_ok(s.get("hls", {}))),
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
