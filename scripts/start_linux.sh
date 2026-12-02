@@ -44,12 +44,30 @@ PORT="${FG_PORT:-9995}"
 WEB_ROOT="${FG_WEB_ROOT:-$ROOT/web/dist}"
 COOKIE_SECURE="${FG_COOKIE_SECURE:-false}"
 
+url_host() {
+  case "$1" in
+    *:*) printf '[%s]\n' "$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+DEFAULT_PUBLIC_ORIGIN="http://$(url_host "$HOST"):$PORT"
+PUBLIC_ORIGIN="${FG_PUBLIC_ORIGIN:-$DEFAULT_PUBLIC_ORIGIN}"
+
 if [[ -z "$ROOT" || ! -d "$ROOT" ]]; then
   echo "FactoryGuard repository root is invalid: $ROOT" >&2
   exit 2
 fi
 if ! [[ "$PORT" =~ ^[0-9]+$ ]] || ((PORT < 1 || PORT > 65535)); then
   echo "FG_PORT must be an integer between 1 and 65535" >&2
+  exit 2
+fi
+if [[ "$HOST" == "0.0.0.0" || "$HOST" == "::" ]] && [[ -z "${FG_PUBLIC_ORIGIN:-}" ]]; then
+  echo "FG_PUBLIC_ORIGIN is required when FG_HOST binds all interfaces" >&2
+  exit 2
+fi
+if [[ -z "$PUBLIC_ORIGIN" || "$PUBLIC_ORIGIN" == *[[:space:]]* ]]; then
+  echo "FG_PUBLIC_ORIGIN must be a single http(s) origin without whitespace" >&2
   exit 2
 fi
 if [[ ! -f "$WEB_ROOT/index.html" ]]; then
@@ -129,6 +147,7 @@ export FG_DATA_DIR="$DATA_DIR"
 export FG_RUN_DIR="$RUN_DIR"
 export FG_IPC_DIR="$RUN_DIR"
 export FG_COOKIE_SECURE
+export FG_PUBLIC_ORIGIN="$PUBLIC_ORIGIN"
 
 json_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
@@ -153,7 +172,7 @@ cat > "$manifest" <<JSON
     $(module_json fg-ops "$(bin_for fg-ops)" "[]" "[]"),
     $(module_json fg-device "$(bin_for fg-device)" "[]" "[]"),
     $(module_json fg-media "$(bin_for fg-media)" "[$(json_string --data-dir),$(json_string "$DATA_DIR/media")]" "[$(json_string fg-data),$(json_string fg-device)]"),
-    $(module_json fg-egress "$(bin_for fg-egress)" "[$(json_string --allow-origin),$(json_string "http://$HOST:$PORT")]" "[$(json_string fg-data)]"),
+    $(module_json fg-egress "$(bin_for fg-egress)" "[$(json_string --allow-origin),$(json_string "$PUBLIC_ORIGIN")]" "[$(json_string fg-data)]"),
     $(module_json fg-core "$(bin_for fg-core)" "[$(json_string --host),$(json_string "$HOST"),$(json_string --port),$(json_string "$PORT"),$(json_string --web-root),$(json_string "$WEB_ROOT"),$(json_string --ipc-dir),$(json_string "$RUN_DIR"),$(json_string --run-dir),$(json_string "$RUN_DIR")]" "[$(json_string fg-data),$(json_string fg-ops),$(json_string fg-device),$(json_string fg-media),$(json_string fg-egress)]")
   ]
 }
@@ -197,4 +216,5 @@ fi
 echo "FactoryGuard Linux runtime started"
 echo "runDir=$RUN_DIR"
 echo "dataDir=$DATA_DIR"
-echo "http://$HOST:$PORT"
+echo "http://$(url_host "$HOST"):$PORT"
+echo "publicOrigin=$PUBLIC_ORIGIN"

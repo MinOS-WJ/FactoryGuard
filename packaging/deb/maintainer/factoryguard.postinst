@@ -1,0 +1,166 @@
+#!/bin/sh
+set -eu
+
+ROOT_PREFIX="${FG_DEB_ROOT_PREFIX:-}"
+TEST_MODE=0
+if [ -n "$ROOT_PREFIX" ]; then
+    TEST_MODE=1
+fi
+
+DATA_DIR="${ROOT_PREFIX}/var/lib/factoryguard"
+ENV_FILE="${ROOT_PREFIX}/etc/factoryguard/factoryguard.env"
+MARKER="$DATA_DIR/.uninstall-backup-root"
+
+config_value() {
+    key="$1"
+    [ -r "$ENV_FILE" ] || return 0
+    sed -n "s/^[[:space:]]*${key}=//p" "$ENV_FILE" | tail -n 1 | sed 's/[[:space:]]*$//'
+}
+
+validate_absolute_root() {
+    candidate="$1"
+    case "$candidate" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ "$candidate" != "/" ]
+}
+
+resolve_installer() {
+    candidate="${SUDO_USER:-}"
+    if [ -z "$candidate" ] || [ "$candidate" = "root" ]; then
+        candidate="root"
+    fi
+
+    entry="$(getent passwd "$candidate" 2>/dev/null || true)"
+    if [ -z "$entry" ] && [ "$candidate" != "root" ]; then
+        entry="$(getent passwd 0 2>/dev/null || true)"
+    fi
+
+    if [ -z "$entry" ]; then
+        backup_uid=0
+        backup_gid=0
+        backup_home="/root"
+        return 0
+    fi
+
+    backup_uid="$(printf '%s\n' "$entry" | cut -d: -f3)"
+    backup_gid="$(printf '%s\n' "$entry" | cut -d: -f4)"
+    backup_home="$(printf '%s\n' "$entry" | cut -d: -f6)"
+    case "$backup_uid:$backup_gid" in
+        *[!0-9:]*|:*|*:)
+            backup_uid=0
+            backup_gid=0
+            backup_home="/root"
+            ;;
+    esac
+    case "$backup_home" in
+        /*) ;;
+        *)
+            backup_uid=0
+            backup_gid=0
+            backup_home="/root"
+            ;;
+    esac
+    if [ "$TEST_MODE" -eq 0 ] && [ ! -d "$backup_home" ]; then
+        backup_uid=0
+        backup_gid=0
+        backup_home="/root"
+    fi
+}
+
+case "${1:-}" in
+    configure)
+        # Record account provenance before sysusers can create the service
+        # account. On a fresh install this proves that uninstall may remove it.
+        user_preexisting=0
+        group_preexisting=0
+        if command -v getent >/dev/null 2>&1; then
+            getent passwd factoryguard >/dev/null 2>&1 && user_preexisting=1 || true
+            getent group factoryguard >/dev/null 2>&1 && group_preexisting=1 || true
+        else
+            # Without getent, do not risk deleting an administrator-owned account.
+            user_preexisting=1
+            group_preexisting=1
+            echo "warning: getent unavailable; factoryguard account cleanup will be skipped" >&2
+        fi
+
+        if [ "$TEST_MODE" -eq 0 ] && command -v systemd-sysusers >/dev/null 2>&1; then
+            systemd-sysusers /usr/lib/sysusers.d/factoryguard.conf || {
+                echo "warning: could not create the factoryguard system user" >&2
+            }
+        fi
+
+        if [ "$TEST_MODE" -eq 0 ]; then
+            install -d -m 0700 -o factoryguard -g factoryguard "$DATA_DIR"
+        else
+            install -d -m 0700 "$DATA_DIR"
+        fi
+
+        # An explicit administrator setting wins. Otherwise infer the account
+        # that invoked the package installation, with root as the safe fallback.
+        backup_root="${FG_UNINSTALL_BACKUP_ROOT:-}"
+        if [ -z "$backup_root" ]; then
+            backup_root="$(config_value FG_UNINSTALL_BACKUP_ROOT)"
+        fi
+        backup_root="${backup_root%\"}"
+        backup_root="${backup_root#\"}"
+        backup_root="${backup_root%\'}"
+        backup_root="${backup_root#\'}"
+
+        resolve_installer
+        if [ -n "$backup_root" ]; then
+            if ! validate_absolute_root "$backup_root"; then
+                echo "invalid FG_UNINSTALL_BACKUP_ROOT: $backup_root" >&2
+                exit 1
+            fi
+        else
+            backup_root="$backup_home/factoryguard-backups"
+        fi
+
+        case "$backup_uid:$backup_gid" in
+            *[!0-9:]*|:*|*:)
+                echo "could not resolve a valid uninstall backup owner" >&2
+                exit 1
+                ;;
+        esac
+
+        if [ -L "$backup_root" ]; then
+            echo "refusing symlink uninstall backup root: $backup_root" >&2
+            exit 1
+        fi
+        if [ "$TEST_MODE" -eq 0 ]; then
+            install -d -m 0700 -o "$backup_uid" -g "$backup_gid" "$backup_root"
+        else
+            install -d -m 0700 "$backup_root"
+        fi
+
+        # Preserve the original owner and account ownership across upgrades.
+        # A fresh install writes the marker; an upgrade keeps the existing one.
+        if [ ! -s "$MARKER" ]; then
+            marker_tmp="$MARKER.tmp.$$"
+            {
+                printf '%s\n' "$backup_root"
+                printf '%s\n' "$backup_uid"
+                printf '%s\n' "$backup_gid"
+                printf '%s\n' "$user_preexisting"
+                printf '%s\n' "$group_preexisting"
+            } > "$marker_tmp"
+            chmod 0600 "$marker_tmp"
+            if [ "$TEST_MODE" -eq 0 ]; then
+                chown factoryguard:factoryguard "$marker_tmp" 2>/dev/null || true
+            fi
+            mv -f "$marker_tmp" "$MARKER"
+        fi
+
+        if [ "$TEST_MODE" -eq 0 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+            systemctl enable factoryguard.service >/dev/null 2>&1 || true
+            if ! systemctl restart factoryguard.service; then
+                echo "warning: factoryguard.service did not start; inspect journalctl -u factoryguard.service" >&2
+            fi
+        fi
+        ;;
+esac
+
+exit 0

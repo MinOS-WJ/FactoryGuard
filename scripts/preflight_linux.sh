@@ -13,7 +13,40 @@ fi
 ROOT="${FG_REPO_ROOT:-$SCRIPT_ROOT}"
 BIN_DIR="${FG_BIN_DIR:-${FG_BUILD_DIR:-}}"
 WEB_ROOT="${FG_WEB_ROOT:-$ROOT/web/dist}"
+HOST="${FG_HOST:-127.0.0.1}"
+PORT="${FG_PORT:-9995}"
+url_host() {
+  case "$1" in
+    *:*) printf '[%s]\n' "$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+DEFAULT_PUBLIC_ORIGIN="http://$(url_host "$HOST"):$PORT"
+PUBLIC_ORIGIN="${FG_PUBLIC_ORIGIN:-$DEFAULT_PUBLIC_ORIGIN}"
 MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress)
+
+if [[ -z "$HOST" ]]; then
+  echo "FG_HOST must not be empty; use a numeric IPv4 or IPv6 address" >&2
+  exit 2
+fi
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || ((PORT < 1 || PORT > 65535)); then
+  echo "FG_PORT must be an integer between 1 and 65535" >&2
+  exit 2
+fi
+if [[ "$HOST" == "0.0.0.0" || "$HOST" == "::" ]] && [[ -z "${FG_PUBLIC_ORIGIN:-}" ]]; then
+  echo "FG_PUBLIC_ORIGIN is required when FG_HOST binds all interfaces" >&2
+  exit 2
+fi
+if [[ -z "$PUBLIC_ORIGIN" || "$PUBLIC_ORIGIN" == *[[:space:]]* ]]; then
+  echo "FG_PUBLIC_ORIGIN must be a single http(s) origin without whitespace" >&2
+  exit 2
+fi
+if [[ -n "${FG_UNINSTALL_BACKUP_ROOT:-}" ]]; then
+  if [[ "$FG_UNINSTALL_BACKUP_ROOT" != /* || "$FG_UNINSTALL_BACKUP_ROOT" == "/" ]]; then
+    echo "FG_UNINSTALL_BACKUP_ROOT must be an absolute path other than /" >&2
+    exit 2
+  fi
+fi
 
 if [[ "$(uname -m)" != "x86_64" ]]; then
   echo "this deployment test package requires x86_64, detected $(uname -m)" >&2
@@ -64,3 +97,5 @@ fi
 echo "FactoryGuard Linux runtime preflight passed"
 echo "root=$ROOT"
 echo "webRoot=$WEB_ROOT"
+echo "listen=$HOST:$PORT"
+echo "publicOrigin=$PUBLIC_ORIGIN"

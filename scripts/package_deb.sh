@@ -131,7 +131,10 @@ if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
 fi
 for file in scripts/start_linux.sh scripts/stop_linux.sh scripts/preflight_linux.sh scripts/smoke_test_linux.sh \
             packaging/deb/factoryguard.env packaging/deb/factoryguard.service packaging/deb/factoryguard.sysusers \
-            packaging/deb/factoryguardctl packaging/deb/README.md LICENSE THIRD_PARTY_NOTICES.md; do
+            packaging/deb/factoryguardctl packaging/deb/README.md \
+            packaging/deb/maintainer/factoryguard.postinst packaging/deb/maintainer/factoryguard.prerm \
+            packaging/deb/maintainer/factoryguard.postrm packaging/deb/tests/test_maintainer_scripts.sh \
+            LICENSE THIRD_PARTY_NOTICES.md; do
   [[ -f "$ROOT/$file" ]] || { echo "missing packaging input: $file" >&2; exit 4; }
 done
 
@@ -279,7 +282,7 @@ Version: $DEB_VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $INSTALLED_SIZE
-Depends: $SHLIB_DEPS, bash (>= 5.0), ca-certificates, coreutils, openssl, systemd
+Depends: $SHLIB_DEPS, bash (>= 5.0), ca-certificates, coreutils, findutils, libc-bin, openssl, passwd, systemd
 Section: admin
 Priority: optional
 Homepage: https://github.com/MinOS-WJ/FactoryGuard
@@ -290,50 +293,9 @@ Description: FactoryGuard 智守 3.0 local installation package
 EOF
 printf '%s\n' '/etc/factoryguard/factoryguard.env' > "$PKGROOT/DEBIAN/conffiles"
 
-cat > "$PKGROOT/DEBIAN/prerm" <<'EOF'
-#!/bin/sh
-set -e
-case "$1" in
-  remove|purge|upgrade|deconfigure)
-    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-      systemctl stop factoryguard.service >/dev/null 2>&1 || true
-      if [ "$1" = remove ] || [ "$1" = purge ]; then
-        systemctl disable factoryguard.service >/dev/null 2>&1 || true
-      fi
-    fi
-    ;;
-esac
-exit 0
-EOF
-chmod 0755 "$PKGROOT/DEBIAN/prerm"
-
-cat > "$PKGROOT/DEBIAN/postinst" <<'EOF'
-#!/bin/sh
-set -e
-if command -v systemd-sysusers >/dev/null 2>&1; then
-  systemd-sysusers /usr/lib/sysusers.d/factoryguard.conf || \
-    echo "warning: could not create the factoryguard system user" >&2
-fi
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-  systemctl daemon-reload >/dev/null 2>&1 || true
-  systemctl enable factoryguard.service >/dev/null 2>&1 || true
-  if ! systemctl restart factoryguard.service; then
-    echo "warning: factoryguard.service did not start; inspect journalctl -u factoryguard.service" >&2
-  fi
-fi
-exit 0
-EOF
-chmod 0755 "$PKGROOT/DEBIAN/postinst"
-
-cat > "$PKGROOT/DEBIAN/postrm" <<'EOF'
-#!/bin/sh
-set -e
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-  systemctl daemon-reload >/dev/null 2>&1 || true
-fi
-exit 0
-EOF
-chmod 0755 "$PKGROOT/DEBIAN/postrm"
+install -m 0755 "$ROOT/packaging/deb/maintainer/factoryguard.postinst" "$PKGROOT/DEBIAN/postinst"
+install -m 0755 "$ROOT/packaging/deb/maintainer/factoryguard.prerm" "$PKGROOT/DEBIAN/prerm"
+install -m 0755 "$ROOT/packaging/deb/maintainer/factoryguard.postrm" "$PKGROOT/DEBIAN/postrm"
 
 (
   cd "$PKGROOT"
@@ -349,6 +311,7 @@ dpkg-deb --build --root-owner-group "$PKGROOT" "$DEB_PATH"
 sha256sum "$DEB_PATH" > "$DEB_PATH.sha256"
 
 if (( RUN_SMOKE == 1 )); then
+  "$ROOT/packaging/deb/tests/test_maintainer_scripts.sh"
   SMOKE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-deb-smoke.XXXXXX")"
   dpkg-deb --extract "$DEB_PATH" "$SMOKE_ROOT"
   "$SMOKE_ROOT/usr/lib/factoryguard/scripts/smoke_test_linux.sh"

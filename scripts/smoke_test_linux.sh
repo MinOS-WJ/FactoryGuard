@@ -2,8 +2,19 @@
 set -euo pipefail
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOST="127.0.0.1"
+HOST="${FG_SMOKE_HOST:-127.0.0.1}"
 PORT="${FG_SMOKE_PORT:-19995}"
+case "$HOST" in
+  0.0.0.0) CONNECT_HOST="${FG_SMOKE_CONNECT_HOST:-127.0.0.1}" ;;
+  ::) CONNECT_HOST="${FG_SMOKE_CONNECT_HOST:-::1}" ;;
+  *) CONNECT_HOST="${FG_SMOKE_CONNECT_HOST:-$HOST}" ;;
+esac
+url_host() {
+  case "$1" in
+    *:*) printf '[%s]\n' "$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-package-smoke.XXXXXX")"
 started=0
 
@@ -21,7 +32,7 @@ if ! command -v curl >/dev/null 2>&1; then
 fi
 
 port_open() {
-  (exec 3<>"/dev/tcp/$HOST/$PORT") >/dev/null 2>&1
+  (exec 3<>"/dev/tcp/$CONNECT_HOST/$PORT") >/dev/null 2>&1
 }
 
 for _ in $(seq 1 20); do
@@ -34,6 +45,7 @@ if (( PORT > 65535 )) || port_open; then
   echo "could not find a free local smoke-test port" >&2
   exit 3
 fi
+PUBLIC_ORIGIN="${FG_SMOKE_PUBLIC_ORIGIN:-http://$(url_host "$CONNECT_HOST"):$PORT}"
 
 mkdir -p "$TMP_ROOT/data" "$TMP_ROOT/run"
 : > "$TMP_ROOT/empty.env"
@@ -43,6 +55,7 @@ export FG_RUN_DIR="$TMP_ROOT/run"
 export FG_IPC_DIR="$TMP_ROOT/run"
 export FG_HOST="$HOST"
 export FG_PORT="$PORT"
+export FG_PUBLIC_ORIGIN="$PUBLIC_ORIGIN"
 export FG_COOKIE_SECURE=false
 
 "$SCRIPT_ROOT/scripts/preflight_linux.sh"
@@ -51,7 +64,7 @@ started=1
 
 health_ok=0
 for _ in $(seq 1 50); do
-  if curl --noproxy '*' -fsS "http://$HOST:$PORT/health" >/dev/null 2>&1; then
+  if curl --noproxy '*' -fsS "http://$(url_host "$CONNECT_HOST"):$PORT/health" >/dev/null 2>&1; then
     health_ok=1
     break
   fi
@@ -62,7 +75,7 @@ if (( health_ok == 0 )); then
   exit 4
 fi
 
-curl --noproxy '*' -fsS "http://$HOST:$PORT/api/bootstrap/status" >/dev/null
+curl --noproxy '*' -fsS "http://$(url_host "$CONNECT_HOST"):$PORT/api/bootstrap/status" >/dev/null
 "$SCRIPT_ROOT/scripts/stop_linux.sh"
 started=0
 
