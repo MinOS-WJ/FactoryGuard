@@ -2,7 +2,6 @@
 
 #include "ipc_client.h"
 
-#include <QHttpHeaders>
 #include <QHttpServer>
 #include <QHash>
 #include <QDateTime>

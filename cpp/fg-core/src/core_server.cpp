@@ -2,6 +2,7 @@
 #include "outbox_worker.h"
 
 #include "agent_report.h"
+#include "http_headers_compat.h"
 #include "agent_snapshot.h"
 #include "fg_core.h"
 #include "notification_email.h"
@@ -30,6 +31,11 @@
 #include <QUrlQuery>
 #include <QWebSocket>
 #include <QUuid>
+
+#if __has_include(<QHttpServerWebSocketUpgradeResponse>)
+#include <QHttpServerWebSocketUpgradeResponse>
+#define FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER 1
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -68,11 +74,11 @@ struct HttpFailure {
 
 QHttpServerResponse jsonResponse(const QJsonObject& object,
                                  QHttpServerResponse::StatusCode status = QHttpServerResponse::StatusCode::Ok) {
-    QHttpHeaders headers;
-    headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/json; charset=utf-8");
-    headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    HttpHeaders headers;
+    headers.append(HttpHeaders::WellKnownHeader::ContentType, "application/json; charset=utf-8");
+    headers.append(HttpHeaders::WellKnownHeader::CacheControl, "no-store");
     QHttpServerResponse response(QByteArray("application/json"), QJsonDocument(object).toJson(QJsonDocument::Compact), status);
-    response.setHeaders(std::move(headers));
+    setResponseHeaders(response, headers);
     return response;
 }
 
@@ -107,8 +113,7 @@ QHttpServerResponse httpFailureResponse(const HttpFailure& failure) {
     return errorResponse(failure.status, failure.code, failure.message, failure.retryable);
 }
 
-QByteArray cookieValue(const QHttpServerRequest& request, const QByteArray& name) {
-    const QByteArray cookies = request.headers().value(QHttpHeaders::WellKnownHeader::Cookie).toByteArray();
+QByteArray cookieValueFromHeader(const QByteArray& cookies, const QByteArray& name) {
     for (const QByteArray& item : cookies.split(';')) {
         const QByteArray trimmed = item.trimmed();
         const qsizetype equals = trimmed.indexOf('=');
@@ -116,6 +121,19 @@ QByteArray cookieValue(const QHttpServerRequest& request, const QByteArray& name
         if (trimmed.left(equals).trimmed() == name) return trimmed.mid(equals + 1).trimmed();
     }
     return {};
+}
+
+QByteArray cookieValue(const QHttpServerRequest& request, const QByteArray& name) {
+    return cookieValueFromHeader(
+        requestHeader(request, HttpHeaders::WellKnownHeader::Cookie), name);
+}
+
+bool webSocketOriginMatchesHost(const QByteArray& origin, const QByteArray& host) {
+    const QUrl originUrl(QString::fromLatin1(origin));
+    return !origin.isEmpty() && !host.isEmpty() && originUrl.isValid()
+        && !originUrl.host().isEmpty()
+        && QString::compare(originUrl.authority(), QString::fromLatin1(host),
+                            Qt::CaseInsensitive) == 0;
 }
 
 QJsonObject parseJsonObject(const QHttpServerRequest& request) {
@@ -349,12 +367,10 @@ QString titleForEvent(const QString& eventType) {
 }
 
 void addSecurityHeaders(QHttpServerResponse& response) {
-    QHttpHeaders headers = response.headers();
-    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::XContentTypeOptions, "nosniff");
-    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::XFrameOptions, "DENY");
-    headers.replaceOrAppend(QByteArray("Referrer-Policy"), "no-referrer");
-    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
-    response.setHeaders(std::move(headers));
+    setResponseHeader(response, "X-Content-Type-Options", "nosniff");
+    setResponseHeader(response, "X-Frame-Options", "DENY");
+    setResponseHeader(response, "Referrer-Policy", "no-referrer");
+    setResponseHeader(response, "Cache-Control", "no-store");
 }
 
 bool hasTraversal(const QString& path) {
@@ -476,17 +492,23 @@ bool CoreServer::listen(const QHostAddress& address, quint16 port, QString* erro
         return false;
     }
     // QAbstractHttpServer takes ownership and reparents the bound server.
+#if defined(FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER)
     if (!server_.bind(tcpServer)) {
         delete tcpServer;
         if (errorMessage) *errorMessage = QStringLiteral("fg-core HTTP bind failed");
         return false;
     }
+#else
+    // Qt 6.4's bind() returns void; the QTcpServer has already bound above.
+    server_.bind(tcpServer);
+#endif
     startOutbox();
     return true;
 }
 
 quint16 CoreServer::port() const {
-    const QList<quint16> ports = server_.serverPorts();
+    // Qt 6.4 exposes serverPorts() as non-const while newer releases make it const.
+    const QList<quint16> ports = const_cast<QHttpServer&>(server_).serverPorts();
     return ports.isEmpty() ? 0 : ports.constFirst();
 }
 
@@ -649,9 +671,17 @@ void CoreServer::registerCommonRoutes() {
                       return evidenceDownload(request, incidentId, evidenceId);
                   });
 
-    server_.setMissingHandler(this, [this](const QHttpServerRequest& request, QHttpServerResponder& responder) {
+#if defined(FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER)
+    server_.setMissingHandler(this, [this](const QHttpServerRequest& request,
+                                            QHttpServerResponder& responder) {
         responder.sendResponse(staticResponse(request));
     });
+#else
+    server_.setMissingHandler([this](const QHttpServerRequest& request,
+                                     QHttpServerResponder&& responder) {
+        staticResponse(request).write(std::move(responder));
+    });
+#endif
 }
 
 void CoreServer::registerM1TestFixtures() {
@@ -659,11 +689,36 @@ void CoreServer::registerM1TestFixtures() {
                   [this](const QHttpServerRequest& request) { return rangeFixture(request); });
     server_.route(QStringLiteral("/__m1__/range"), QHttpServerRequest::Method::Head,
                   [this](const QHttpServerRequest& request) { return rangeFixture(request); });
+#if defined(FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER)
     server_.route(QStringLiteral("/__m1__/stream"), QHttpServerRequest::Method::Get,
-                  [this](const QHttpServerRequest&, QHttpServerResponder& responder) { streamFixture(responder); });
+                  [this](const QHttpServerRequest&, QHttpServerResponder& responder) {
+                      streamFixture(responder);
+                  });
+#else
+    server_.route(QStringLiteral("/__m1__/stream"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest&, QHttpServerResponder&& responder) {
+                      streamFixture(responder);
+                  });
+#endif
 }
 
 void CoreServer::acceptWebSockets() {
+#if !defined(FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER)
+    // Qt 6.4 only promotes a WebSocket connection when handleRequest() reports
+    // the upgrade request as handled and newWebSocketConnection has a receiver.
+    // Register a terminal upgrade route: it intentionally writes nothing for a
+    // valid upgrade request, while a plain GET receives 426 Upgrade Required.
+    server_.route(QStringLiteral("/ws/events"), QHttpServerRequest::Method::Get,
+                  [](const QHttpServerRequest& request, QHttpServerResponder&& responder) {
+                      const QByteArray upgrade = requestHeader(request, "Upgrade");
+                      if (upgrade.compare("websocket", Qt::CaseInsensitive) == 0) return;
+                      errorResponse(QHttpServerResponse::StatusCode::UpgradeRequired,
+                                    "UPGRADE_REQUIRED", "WebSocket upgrade required")
+                          .write(std::move(responder));
+                  });
+#endif
+
+#if defined(FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER)
     server_.addWebSocketUpgradeVerifier(this, [this](const QHttpServerRequest& request) {
         if (request.url().path() != QStringLiteral("/ws/events")) {
             return QHttpServerWebSocketUpgradeResponse::passToNext();
@@ -678,20 +733,17 @@ void CoreServer::acceptWebSockets() {
             return QHttpServerWebSocketUpgradeResponse::accept();
         }
 
-        const QByteArray origin = request.headers().value("Origin").toByteArray();
-        const QByteArray host = request.headers().value(QHttpHeaders::WellKnownHeader::Host)
-                                    .toByteArray();
-        const QUrl originUrl(QString::fromLatin1(origin));
-        if (origin.isEmpty() || host.isEmpty() || !originUrl.isValid()
-            || originUrl.host().isEmpty()
-            || QString::compare(originUrl.authority(), QString::fromLatin1(host),
-                                Qt::CaseInsensitive) != 0) {
-            return QHttpServerWebSocketUpgradeResponse::deny(403, QByteArrayLiteral("invalid origin"));
+        const QByteArray origin = requestHeader(request, "Origin");
+        const QByteArray host = requestHeader(request, HttpHeaders::WellKnownHeader::Host);
+        if (!webSocketOriginMatchesHost(origin, host)) {
+            return QHttpServerWebSocketUpgradeResponse::deny(403,
+                                                              QByteArrayLiteral("invalid origin"));
         }
 
         const QByteArray token = cookieValue(request, "fg_session");
         if (token.isEmpty()) {
-            return QHttpServerWebSocketUpgradeResponse::deny(401, QByteArrayLiteral("login required"));
+            return QHttpServerWebSocketUpgradeResponse::deny(
+                401, QByteArrayLiteral("login required"));
         }
         try {
             const QJsonObject context = callData(
@@ -705,14 +757,72 @@ void CoreServer::acceptWebSockets() {
                                                               error.message.toUtf8());
         }
     });
+#endif
 
     connect(&server_, &QAbstractHttpServer::newWebSocketConnection, this, [this] {
         while (server_.hasPendingWebSocketConnections()) {
             std::unique_ptr<QWebSocket> pending = server_.nextPendingWebSocketConnection();
             QWebSocket* socket = pending.release();
             socket->setParent(this);
-            const WebSocketAdmission admission = pendingWebSocketAdmissions_.isEmpty()
-                ? WebSocketAdmission{} : pendingWebSocketAdmissions_.dequeue();
+
+            WebSocketAdmission admission;
+#if defined(FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER)
+            if (pendingWebSocketAdmissions_.isEmpty()) {
+                socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                              QStringLiteral("WebSocket admission missing"));
+                socket->deleteLater();
+                continue;
+            }
+            admission = pendingWebSocketAdmissions_.dequeue();
+#else
+            // Qt 6.4 can only inspect a WebSocket after the HTTP upgrade. The
+            // connection is never admitted to business handling unless all
+            // handshake checks pass; rejected clients receive an immediate close.
+            if (socket->requestUrl().path() != QStringLiteral("/ws/events")) {
+                socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                              QStringLiteral("invalid WebSocket path"));
+                socket->deleteLater();
+                continue;
+            }
+            if (webSocketClients_.size() >= kMaxWebSocketClients) {
+                socket->close(QWebSocketProtocol::CloseCodeGoingAway,
+                              QStringLiteral("too many WebSocket connections"));
+                socket->deleteLater();
+                continue;
+            }
+            if (m1TestFixtures_) {
+                admission = WebSocketAdmission{};
+            } else {
+                const QByteArray origin = socket->origin().toLatin1();
+                const QByteArray host = socket->request().rawHeader("Host");
+                if (!webSocketOriginMatchesHost(origin, host)) {
+                    socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                                  QStringLiteral("invalid origin"));
+                    socket->deleteLater();
+                    continue;
+                }
+                const QByteArray token = cookieValueFromHeader(
+                    socket->request().rawHeader("Cookie"), "fg_session");
+                if (token.isEmpty()) {
+                    socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                                  QStringLiteral("login required"));
+                    socket->deleteLater();
+                    continue;
+                }
+                try {
+                    const QJsonObject context = callData(
+                        QStringLiteral("auth.validate"),
+                        QJsonObject{{"token", QString::fromLatin1(token)}}).result;
+                    admission = WebSocketAdmission{token, context};
+                } catch (const IpcClientError& error) {
+                    socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
+                                  error.message);
+                    socket->deleteLater();
+                    continue;
+                }
+            }
+#endif
+
             webSocketClients_.insert(socket);
             webSocketAdmissions_.insert(socket, admission);
             connect(socket, &QWebSocket::disconnected, socket, [this, socket] {
@@ -879,7 +989,7 @@ QHttpServerResponse CoreServer::bootstrapStatus() const {
 
 QHttpServerResponse CoreServer::bootstrapRoot(const QHttpServerRequest& request) {
     try {
-        if (request.headers().value("X-FactoryGuard-Setup").toByteArray() != "1") {
+        if (requestHeader(request, "X-FactoryGuard-Setup") != "1") {
             throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
                               "setup confirmation header is required"};
         }
@@ -938,15 +1048,13 @@ QHttpServerResponse CoreServer::login(const QHttpServerRequest& request) {
                                        {"csrfToken", csrfToken},
                                        {"expiresAt", loginResult.value(QStringLiteral("expiresAt"))}};
         QHttpServerResponse response = jsonResponse(responseBody);
-        QHttpHeaders headers = response.headers();
         const QString attributes = cookieAttributes(cookieSecure_);
-        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
-                       QStringLiteral("fg_session=%1; HttpOnly; Max-Age=43200%2")
-                           .arg(sessionToken, attributes).toUtf8());
-        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
-                       QStringLiteral("fg_csrf=%1; Max-Age=43200%2")
-                           .arg(csrfToken, attributes).toUtf8());
-        response.setHeaders(std::move(headers));
+        addResponseHeader(response, "Set-Cookie",
+                          QStringLiteral("fg_session=%1; HttpOnly; Max-Age=43200%2")
+                              .arg(sessionToken, attributes).toUtf8());
+        addResponseHeader(response, "Set-Cookie",
+                          QStringLiteral("fg_csrf=%1; Max-Age=43200%2")
+                              .arg(csrfToken, attributes).toUtf8());
         addSecurityHeaders(response);
         return response;
     } catch (const HttpFailure& failure) {
@@ -974,13 +1082,11 @@ QHttpServerResponse CoreServer::logout(const QHttpServerRequest& request) {
             }
         }
         QHttpServerResponse response = jsonResponse(result);
-        QHttpHeaders headers = response.headers();
         const QString attributes = cookieAttributes(cookieSecure_);
-        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
-                       QStringLiteral("fg_session=; HttpOnly; Max-Age=0%1").arg(attributes).toUtf8());
-        headers.append(QHttpHeaders::WellKnownHeader::SetCookie,
-                       QStringLiteral("fg_csrf=; Max-Age=0%1").arg(attributes).toUtf8());
-        response.setHeaders(std::move(headers));
+        addResponseHeader(response, "Set-Cookie",
+                          QStringLiteral("fg_session=; HttpOnly; Max-Age=0%1").arg(attributes).toUtf8());
+        addResponseHeader(response, "Set-Cookie",
+                          QStringLiteral("fg_csrf=; Max-Age=0%1").arg(attributes).toUtf8());
         addSecurityHeaders(response);
         return response;
     } catch (const HttpFailure& failure) {
@@ -1075,7 +1181,7 @@ QJsonObject CoreServer::requireSession(const QHttpServerRequest& request,
 void CoreServer::requireCsrf(const QHttpServerRequest& request) const {
     const QByteArray cookie = cookieValue(request, "fg_csrf");
     const QByteArray header =
-        request.headers().value(QByteArray("X-CSRF-Token")).toByteArray();
+        requestHeader(request, QByteArray("X-CSRF-Token"));
     if (cookie.isEmpty() || header.isEmpty() || cookie != header) {
         throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
                           "CSRF validation failed"};
@@ -1083,9 +1189,9 @@ void CoreServer::requireCsrf(const QHttpServerRequest& request) const {
 }
 
 QString CoreServer::authenticateEventRequest(const QHttpServerRequest& request) const {
-    const QByteArray signature = request.headers().value("X-FG-Signature").toByteArray();
+    const QByteArray signature = requestHeader(request, "X-FG-Signature");
     if (!signature.isEmpty()) {
-        const QByteArray timestamp = request.headers().value("X-FG-Timestamp").toByteArray();
+        const QByteArray timestamp = requestHeader(request, "X-FG-Timestamp");
         bool timestampOk = false;
         const qint64 timestampSeconds = timestamp.toLongLong(&timestampOk);
         const qint64 now = QDateTime::currentSecsSinceEpoch();
@@ -1119,7 +1225,7 @@ QString CoreServer::authenticateEventRequest(const QHttpServerRequest& request) 
         return QStringLiteral("user-root");
     }
 
-    const QByteArray simulator = request.headers().value("X-Simulator-Token").toByteArray();
+    const QByteArray simulator = requestHeader(request, "X-Simulator-Token");
     if (!simulator.isEmpty()) {
         const QByteArray configured = simulatorToken_.isEmpty()
             ? qEnvironmentVariable("FG_SIMULATOR_TOKEN").toUtf8()
@@ -1183,28 +1289,36 @@ void CoreServer::broadcastEvent(const QJsonObject& event) {
     if (webSocketAdmissions_.isEmpty()) return;
     const QByteArray payload = QJsonDocument(event).toJson(QJsonDocument::Compact);
     QHash<QByteArray, QJsonObject> currentContexts;
-    for (auto it = webSocketAdmissions_.begin(); it != webSocketAdmissions_.end();) {
-        QWebSocket* socket = it.key();
+
+    // Socket operations can synchronously emit disconnected(), whose handler
+    // removes entries from webSocketAdmissions_. Iterate over a snapshot and
+    // never retain a QHash iterator or value reference across such calls.
+    const QList<QWebSocket*> sockets = webSocketAdmissions_.keys();
+    for (QWebSocket* socket : sockets) {
+        auto admissionIt = webSocketAdmissions_.find(socket);
+        if (admissionIt == webSocketAdmissions_.end()) continue;
         if (!socket || !socket->isValid()) {
-            it = webSocketAdmissions_.erase(it);
+            webSocketAdmissions_.remove(socket);
             continue;
         }
         if (socket->bytesToWrite() > kMaxWebSocketBacklogBytes) {
+            webSocketAdmissions_.remove(socket);
             socket->close(QWebSocketProtocol::CloseCodeGoingAway,
                           QStringLiteral("client is too slow"));
-            it = webSocketAdmissions_.erase(it);
             continue;
         }
 
-        if (!it->sessionToken.isEmpty()) {
-            auto current = currentContexts.constFind(it->sessionToken);
+        WebSocketAdmission admission = admissionIt.value();
+        if (!admission.sessionToken.isEmpty()) {
+            auto current = currentContexts.constFind(admission.sessionToken);
             if (current == currentContexts.constEnd()) {
                 try {
                     const QJsonObject context = callData(
                         QStringLiteral("auth.validate"),
-                        QJsonObject{{"token", QString::fromLatin1(it->sessionToken)}}).result;
-                    current = currentContexts.insert(it->sessionToken, context);
+                        QJsonObject{{"token", QString::fromLatin1(admission.sessionToken)}}).result;
+                    current = currentContexts.insert(admission.sessionToken, context);
                 } catch (const IpcClientError& error) {
+                    webSocketAdmissions_.remove(socket);
                     socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
                         {"type", "session.revoked"},
                         {"payload", QJsonObject{{"code", error.code},
@@ -1212,14 +1326,13 @@ void CoreServer::broadcastEvent(const QJsonObject& event) {
                     }).toJson(QJsonDocument::Compact)));
                     socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
                                   QStringLiteral("session authorization unavailable"));
-                    it = webSocketAdmissions_.erase(it);
                     continue;
                 }
             }
-            const int admittedVersion = it->context.value(QStringLiteral("authzVersion")).toInt();
+            const int admittedVersion = admission.context.value(QStringLiteral("authzVersion")).toInt();
             const int currentVersion = current->value(QStringLiteral("authzVersion")).toInt();
             if (admittedVersion != currentVersion) {
-                it->terminating = true;
+                webSocketAdmissions_.remove(socket);
                 socket->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject{
                     {"type", "session.revoked"},
                     {"payload", QJsonObject{{"reason", "authorization_changed"},
@@ -1228,21 +1341,19 @@ void CoreServer::broadcastEvent(const QJsonObject& event) {
                 }).toJson(QJsonDocument::Compact)));
                 socket->close(QWebSocketProtocol::CloseCodePolicyViolated,
                               QStringLiteral("authorization changed"));
-                it = webSocketAdmissions_.erase(it);
                 continue;
             }
-            it->context = current.value();
+            admission.context = current.value();
+            admissionIt = webSocketAdmissions_.find(socket);
+            if (admissionIt == webSocketAdmissions_.end()) continue;
+            admissionIt->context = admission.context;
         }
 
-        if (!contextCanReceiveEvent(it->context, event)) {
-            ++it;
-            continue;
+        if (contextCanReceiveEvent(admission.context, event)) {
+            socket->sendTextMessage(QString::fromUtf8(payload));
         }
-        socket->sendTextMessage(QString::fromUtf8(payload));
-        ++it;
     }
 }
-
 bool CoreServer::refreshWebSocketAuthorization(QWebSocket* socket,
                                                WebSocketAdmission& admission) {
     if (admission.terminating) return false;
@@ -1758,11 +1869,11 @@ QHttpServerResponse CoreServer::hlsPlaylist(const QHttpServerRequest& request,
                         {"name", QStringLiteral("index.m3u8")}});
         session->expiresAt = hlsNow().addSecs(kHlsSessionLifetimeSeconds);
         QHttpServerResponse response(QByteArray("application/vnd.apple.mpegurl"), reply.binary);
-        QHttpHeaders headers;
-        headers.append(QHttpHeaders::WellKnownHeader::ContentType,
+        HttpHeaders headers;
+        headers.append(HttpHeaders::WellKnownHeader::ContentType,
                        "application/vnd.apple.mpegurl");
-        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
-        response.setHeaders(std::move(headers));
+        headers.append(HttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        setResponseHeaders(response, headers);
         return response;
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
@@ -1793,10 +1904,10 @@ QHttpServerResponse CoreServer::hlsSegment(const QHttpServerRequest& request,
             QJsonObject{{"sessionId", session->mediaSessionId}, {"name", segment}});
         session->expiresAt = hlsNow().addSecs(kHlsSessionLifetimeSeconds);
         QHttpServerResponse response(QByteArray("video/mp2t"), reply.binary);
-        QHttpHeaders headers;
-        headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp2t");
-        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
-        response.setHeaders(std::move(headers));
+        HttpHeaders headers;
+        headers.append(HttpHeaders::WellKnownHeader::ContentType, "video/mp2t");
+        headers.append(HttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        setResponseHeaders(response, headers);
         return response;
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
@@ -1830,10 +1941,10 @@ QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& reque
         const QByteArray disposition =
             QByteArray("attachment; filename=\"") + evidenceId.toLatin1() + ".mp4\"";
         const QByteArray sha256 = evidence.value(QStringLiteral("sha256")).toString().toLatin1();
-        QHttpHeaders headers;
-        headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp4");
-        headers.append(QHttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
-        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        HttpHeaders headers;
+        headers.append(HttpHeaders::WellKnownHeader::ContentType, "video/mp4");
+        headers.append(HttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
+        headers.append(HttpHeaders::WellKnownHeader::CacheControl, "no-store");
         headers.append(QByteArray("Content-Disposition"), disposition);
         headers.append(QByteArray("X-Content-SHA256"), sha256);
 
@@ -1842,16 +1953,14 @@ QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& reque
             QJsonObject{{"ticket", evidence.value(QStringLiteral("evidenceTicket")).toString()}});
         const qsizetype total = opened.binary.size();
         const ByteRange range = parseByteRange(
-            request.headers().value(QHttpHeaders::WellKnownHeader::Range).toByteArray(), total);
+            requestHeader(request, HttpHeaders::WellKnownHeader::Range), total);
         if (!range.valid) {
             QHttpServerResponse response = errorResponse(
                 QHttpServerResponse::StatusCode::RequestRangeNotSatisfiable,
                 "BAD_REQUEST", "invalid range");
-            QHttpHeaders invalidHeaders = response.headers();
-            invalidHeaders.replaceOrAppend(QHttpHeaders::WellKnownHeader::ContentRange,
-                                           QByteArray("bytes */") + QByteArray::number(total));
-            invalidHeaders.replaceOrAppend(QHttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
-            response.setHeaders(std::move(invalidHeaders));
+            setResponseHeader(response, "Content-Range",
+                              QByteArray("bytes */") + QByteArray::number(total));
+            setResponseHeader(response, "Accept-Ranges", "bytes");
             return response;
         }
 
@@ -1874,17 +1983,17 @@ QHttpServerResponse CoreServer::evidenceDownload(const QHttpServerRequest& reque
                                           QJsonDocument(detail).toJson(QJsonDocument::Compact))}});
             }
             QHttpServerResponse response(QByteArray("video/mp4"), responseBody);
-            response.setHeaders(std::move(headers));
+            setResponseHeaders(response, headers);
             return response;
         }
 
         const QByteArray body = responseBody.mid(range.start, range.end - range.start + 1);
-        headers.append(QHttpHeaders::WellKnownHeader::ContentRange,
+        headers.append(HttpHeaders::WellKnownHeader::ContentRange,
                        QByteArray("bytes ") + QByteArray::number(range.start) + '-'
                            + QByteArray::number(range.end) + '/' + QByteArray::number(total));
         QHttpServerResponse response(QByteArray("video/mp4"), body,
                                      QHttpServerResponse::StatusCode::PartialContent);
-        response.setHeaders(std::move(headers));
+        setResponseHeaders(response, headers);
         return response;
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
@@ -2609,20 +2718,18 @@ QHttpServerResponse CoreServer::staticResponse(const QHttpServerRequest& request
     }
 
     if (request.method() == QHttpServerRequest::Method::Head) {
-        QHttpHeaders headers;
-        headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(info.size()));
-        headers.append(QHttpHeaders::WellKnownHeader::ContentType,
+        HttpHeaders headers;
+        headers.append(HttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(info.size()));
+        headers.append(HttpHeaders::WellKnownHeader::ContentType,
                        QMimeDatabase().mimeTypeForFile(info).name().toLatin1());
-        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-cache");
+        headers.append(HttpHeaders::WellKnownHeader::CacheControl, "no-cache");
         QHttpServerResponse response(QByteArray("application/octet-stream"), QByteArray{});
-        response.setHeaders(std::move(headers));
+        setResponseHeaders(response, headers);
         return response;
     }
 
     QHttpServerResponse response = QHttpServerResponse::fromFile(canonical);
-    QHttpHeaders headers = response.headers();
-    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::CacheControl, "no-cache");
-    response.setHeaders(std::move(headers));
+    setResponseHeader(response, "Cache-Control", "no-cache");
     return response;
 }
 
@@ -2631,27 +2738,26 @@ QHttpServerResponse CoreServer::rangeFixture(const QHttpServerRequest& request) 
     for (qsizetype i = 0; i < payload.size(); ++i) payload[i] = static_cast<char>(i % 251);
 
     const qsizetype size = payload.size();
-    const bool head = request.method() == QHttpServerRequest::Method::Head;
-    const QByteArray rangeHeader = request.headers().value(QHttpHeaders::WellKnownHeader::Range).toByteArray();
-    QHttpHeaders headers;
-    headers.append(QHttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
-    headers.append(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(size));
+    const QByteArray rangeHeader = requestHeader(request, HttpHeaders::WellKnownHeader::Range);
+    HttpHeaders headers;
+    headers.append(HttpHeaders::WellKnownHeader::AcceptRanges, "bytes");
 
     if (rangeHeader.isEmpty()) {
-        QHttpServerResponse response(QByteArray("application/octet-stream"), head ? QByteArray{} : payload);
-        response.setHeaders(std::move(headers));
+        // Qt derives Content-Length from the response body. For HEAD, retain the
+        // payload so Qt advertises its size, while HTTP clients suppress the body.
+        QHttpServerResponse response(QByteArray("application/octet-stream"), payload);
+        setResponseHeaders(response, headers);
         return response;
     }
 
     static const QRegularExpression singleRange(QStringLiteral("^bytes=(\\d*)-(\\d*)$"));
     const QRegularExpressionMatch match = singleRange.match(QString::fromLatin1(rangeHeader));
     if (!match.hasMatch() || (match.captured(1).isEmpty() && match.captured(2).isEmpty())) {
-        QHttpHeaders invalid;
-        invalid.append(QHttpHeaders::WellKnownHeader::ContentRange, QByteArray("bytes */") + QByteArray::number(size));
-        invalid.append(QHttpHeaders::WellKnownHeader::ContentLength, "0");
+        HttpHeaders invalid;
+        invalid.append(HttpHeaders::WellKnownHeader::ContentRange, QByteArray("bytes */") + QByteArray::number(size));
         QHttpServerResponse response(QByteArray("application/octet-stream"), QByteArray{},
                                      QHttpServerResponse::StatusCode::RequestRangeNotSatisfiable);
-        response.setHeaders(std::move(invalid));
+        setResponseHeaders(response, invalid);
         return response;
     }
 
@@ -2669,27 +2775,26 @@ QHttpServerResponse CoreServer::rangeFixture(const QHttpServerRequest& request) 
         if (!match.captured(2).isEmpty()) end = match.captured(2).toLongLong();
     }
     if (start < 0 || start >= size || end < start) {
-        QHttpHeaders invalid;
-        invalid.append(QHttpHeaders::WellKnownHeader::ContentRange, QByteArray("bytes */") + QByteArray::number(size));
-        invalid.append(QHttpHeaders::WellKnownHeader::ContentLength, "0");
+        HttpHeaders invalid;
+        invalid.append(HttpHeaders::WellKnownHeader::ContentRange, QByteArray("bytes */") + QByteArray::number(size));
         QHttpServerResponse response(QByteArray("application/octet-stream"), QByteArray{},
                                      QHttpServerResponse::StatusCode::RequestRangeNotSatisfiable);
-        response.setHeaders(std::move(invalid));
+        setResponseHeaders(response, invalid);
         return response;
     }
     end = std::min(end, size - 1);
-    const QByteArray body = head ? QByteArray{} : payload.mid(start, end - start + 1);
-    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::ContentLength, QByteArray::number(end - start + 1));
-    headers.replaceOrAppend(QHttpHeaders::WellKnownHeader::ContentRange,
+    const QByteArray body = payload.mid(start, end - start + 1);
+    headers.replaceOrAppend(HttpHeaders::WellKnownHeader::ContentRange,
                             QByteArray("bytes ") + QByteArray::number(start) + '-' + QByteArray::number(end)
                                 + '/' + QByteArray::number(size));
     QHttpServerResponse response(QByteArray("application/octet-stream"), body,
                                  QHttpServerResponse::StatusCode::PartialContent);
-    response.setHeaders(std::move(headers));
+    setResponseHeaders(response, headers);
     return response;
 }
 
 void CoreServer::streamFixture(QHttpServerResponder& responder) {
+#if defined(FG_QT_HAS_WEBSOCKET_UPGRADE_VERIFIER)
     auto stream = std::make_shared<QHttpServerResponder>(std::move(responder));
     stream->writeBeginChunked("application/octet-stream");
 
@@ -2718,6 +2823,15 @@ void CoreServer::streamFixture(QHttpServerResponder& responder) {
         }
     });
     timer->start();
+#else
+    // Qt 6.4 has no chunked-write API. This endpoint is an M1-only test fixture,
+    // not a product route; send the same fixture as one bounded response there.
+    QByteArray payload(4 * 1024 * 1024, '\0');
+    for (qsizetype i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<char>(i % 251);
+    }
+    responder.write(payload, "application/octet-stream");
+#endif
 }
 
 } // namespace factoryguard::core

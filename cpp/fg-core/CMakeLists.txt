@@ -11,6 +11,7 @@ add_library(fg_core_runtime STATIC
   src/agent_report.cpp
   src/agent_snapshot.cpp
   src/core_server.cpp
+  src/http_headers_compat.cpp
   src/ipc_client.cpp
   src/lifecycle_server.cpp
   src/notification_email.cpp
