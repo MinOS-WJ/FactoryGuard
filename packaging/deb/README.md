@@ -100,6 +100,8 @@ FG_UNINSTALL_BACKUP_ROOT=/home/example/factoryguard-backups
 
 备份中包含数据库、密钥和证据，目录权限为 `0700`。不要上传到 Git、聊天工具、工单或普通共享目录。
 
+安装时会把备份根目录和账号来源记录到 `/etc/factoryguard/.uninstall-backup-root`，文件权限为 `0600`。该状态文件由 root/dpkg 管理，不位于服务账号可写的 `/var/lib/factoryguard`，避免服务进程篡改卸载备份目标或账号清理策略。
+
 ## 布局
 
 ```text

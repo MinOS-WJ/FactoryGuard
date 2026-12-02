@@ -322,7 +322,7 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 - 七进程短时音视频全流程。
 - 四路合成源 30 分钟稳定性采样；健康/HLS 失败采样均为 0，证据、完整性、备份和资源回收通过。
 - 二进制测试包预检、启动、health、bootstrap status 和停止回收；最终包源提交 `8ed7063`，当前包直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过，归档 SHA-256 以最新验收报告为准。
-- `.deb` 安装包原型构建、解包布局、包内七进程 smoke 和 systemd unit 静态校验；最终原型由 clean worktree `4853837` 构建，SHA-256 为 `3be577bdc506a93f41387e02d49605aa058431c116594c5149ba46abe5a81c16`。
+- `.deb` 安装包原型构建、解包布局、可配置监听 preflight、包内七进程 smoke、systemd unit 静态校验、维护脚本临时目录回归和最终包 SHA-256 校验；最终原型由 clean worktree `__DEB_BASELINE_COMMIT__` 构建，SHA-256 为 `__DEB_SHA256__`。
 - supervisor 控制端发送后立即断连的 `SIGPIPE` + 连接缓冲 use-after-free 回归；32 个断连连接 × CTest 重复 10 轮通过。
 
 未执行或未完成：

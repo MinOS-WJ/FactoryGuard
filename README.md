@@ -159,7 +159,7 @@ sudo systemctl status factoryguard.service
 sudo factoryguardctl preflight
 ```
 
-当前包已完成构建、解包布局校验、包内七进程 smoke 和 systemd unit 静态校验；尚未在目标机完成真实 `dpkg -i`、开机自启、升级/回滚、卸载保留数据和 Ubuntu 22.04/24.04 回归。当前 UDS 来源白名单与密钥域分离两个 P0 仍未关闭，因此该包只是可审查的安装包原型，不是生产安全发布包。完整设计见 `docs/architecture/FactoryGuard_智守3.0_Debian打包设计.md`，操作说明见 `packaging/deb/README.md`。
+当前包已完成构建、解包布局校验、可配置监听 preflight、包内七进程 smoke、systemd unit 静态校验和维护脚本临时目录回归；维护脚本会把数据备份到安装用户家目录，备份成功后才清理安装内容。尚未在目标机完成真实 `dpkg -i`、开机自启、升级/回滚、卸载保留数据和 Ubuntu 22.04/24.04 回归。当前 UDS 来源白名单与密钥域分离两个 P0 仍未关闭，因此该包只是可审查的安装包原型，不是生产安全发布包。完整设计见 `docs/architecture/FactoryGuard_智守3.0_Debian打包设计.md`，操作说明见 `packaging/deb/README.md`。
 
 ## Python 测试工具与前端
 

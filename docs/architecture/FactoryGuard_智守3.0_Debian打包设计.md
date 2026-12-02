@@ -156,11 +156,14 @@ sudo apt purge factoryguard
 卸载流程如下：
 
 1. `prerm` 停止并禁用 systemd 服务，再把当前非敏感配置复制到运行数据的临时卸载目录；
-2. `postrm` 将 `/var/lib/factoryguard`、`/var/log/factoryguard` 和配置副本复制到家目录备份目录；
-3. 备份完成后，从备份副本生成 `BACKUP-INFO.txt`，确认目录和文件属于执行安装的用户；
-4. 只有备份成功才删除 `/var/lib/factoryguard`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和 `/usr/lib/factoryguard` 残留；
-5. 清理 `factoryguard` 系统用户和用户组，卸载包内 systemd unit、sysusers 声明和命令；
-6. 备份目录不随卸载删除，供重新安装、取证或人工恢复使用。
+2. `postrm` 从 `/etc/factoryguard/.uninstall-backup-root` 读取安装时确定的备份根目录、文件所有者和账号来源；
+3. `postrm` 将 `/var/lib/factoryguard`、`/var/log/factoryguard` 和配置副本复制到家目录备份目录；
+4. 备份完成后，从备份副本生成 `BACKUP-INFO.txt`，确认目录和文件属于执行安装的用户；
+5. 只有备份成功并完成文件系统同步后，才删除 `/var/lib/factoryguard`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和 `/usr/lib/factoryguard` 残留；
+6. 清理本包创建的 `factoryguard` 系统用户和用户组，卸载包内 systemd unit、sysusers 声明和命令；安装前已存在的账号不删除；
+7. 备份目录不随卸载删除，供重新安装、取证或人工恢复使用。
+
+备份根目录与账号来源记录在 `/etc/factoryguard/.uninstall-backup-root`，由 root/dpkg 创建并保持 `0600`。该文件不能放在服务账号可写的 `/var/lib/factoryguard`，因为服务进程若能改写备份目标或账号来源，就会把 root 卸载流程变成提权路径。`systemd` unit 不把 `/etc/factoryguard` 加入 `ReadWritePaths`；维护脚本拒绝备份根目录自身为符号链接，也拒绝把备份根目录放在 FactoryGuard 状态目录内部。
 
 默认备份根目录按照安装时的调用用户确定：
 

@@ -2,7 +2,7 @@
 
 > 文档状态：Ubuntu 短时全流程、30 分钟稳定性与二进制部署测试包基线
 > 快照日期：2026-12-02
-> 代码基线：`8ed7063 fix(supervisor): survive disconnected control clients`；最终二进制测试包也由该 clean worktree 构建。远程状态不能替代本轮 Ubuntu 工作区验证。
+> 代码基线：`8ed7063 fix(supervisor): survive disconnected control clients`；最终二进制测试包也由该 clean worktree 构建。Debian 维护脚本与可配置监听增量基线为 `__DEB_BASELINE_COMMIT__`。远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -45,7 +45,7 @@ factoryguard-supervisor
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
 | Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收；最终包源提交 `8ed7063`，直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过。该产物不是正式安装包 |
-| Linux `.deb` 安装包原型 | 已验证（包原型） | `scripts/package_deb.sh` 组装七个 C++ ELF、Vue 构建、systemd unit、系统用户声明、`factoryguardctl` 和 conffile；clean worktree `4853837` 的包内 smoke 已验证七进程启动、health、bootstrap 和停止回收，依赖由 `dpkg-shlibdeps` 计算。真实目标机安装、开机自启、升级/回滚/卸载和数据保留未验收 |
+| Linux `.deb` 安装包原型 | 已验证（包原型） | `scripts/package_deb.sh` 组装七个 C++ ELF、Vue 构建、systemd unit、系统用户声明、`factoryguardctl` 和 conffile；clean worktree `__DEB_BASELINE_COMMIT__` 的最终包内 smoke 已验证七进程启动、health、bootstrap 和停止回收，依赖由 `dpkg-shlibdeps` 计算。监听地址可由 conffile 配置，绑定通配地址时强制要求 `FG_PUBLIC_ORIGIN`；卸载维护脚本临时目录回归覆盖安装用户家目录备份、备份失败保留数据、成功备份后清理安装内容、重复卸载、账号来源保护，以及 root 管理的 `/etc/factoryguard/.uninstall-backup-root` 标记。真实目标机安装、开机自启、升级/回滚/卸载和数据保留未验收 |
 
 状态含义：
 
