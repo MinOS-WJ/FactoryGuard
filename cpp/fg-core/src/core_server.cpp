@@ -24,6 +24,7 @@
 #include <QMimeDatabase>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QTcpServer>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -468,12 +469,15 @@ void CoreServer::setHlsClockForTesting(std::function<QDateTime()> clock) {
 }
 
 bool CoreServer::listen(const QHostAddress& address, quint16 port, QString* errorMessage) {
-    if (!tcpServer_.listen(address, port)) {
-        if (errorMessage) *errorMessage = tcpServer_.errorString();
+    auto* tcpServer = new QTcpServer;
+    if (!tcpServer->listen(address, port)) {
+        if (errorMessage) *errorMessage = tcpServer->errorString();
+        delete tcpServer;
         return false;
     }
-    if (!server_.bind(&tcpServer_)) {
-        tcpServer_.close();
+    // QAbstractHttpServer takes ownership and reparents the bound server.
+    if (!server_.bind(tcpServer)) {
+        delete tcpServer;
         if (errorMessage) *errorMessage = QStringLiteral("fg-core HTTP bind failed");
         return false;
     }
@@ -482,7 +486,8 @@ bool CoreServer::listen(const QHostAddress& address, quint16 port, QString* erro
 }
 
 quint16 CoreServer::port() const {
-    return tcpServer_.serverPort();
+    const QList<quint16> ports = server_.serverPorts();
+    return ports.isEmpty() ? 0 : ports.constFirst();
 }
 
 void CoreServer::startOutbox() {

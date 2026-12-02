@@ -13,5 +13,5 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavut
 find_package(OpenSSL REQUIRED)
 target_link_libraries(fg-media PRIVATE PkgConfig::FFMPEG OpenSSL::Crypto)
 
-enable_testing()
+include(CTest)
 add_test(NAME fg-media-selftest COMMAND fg-media --selftest)

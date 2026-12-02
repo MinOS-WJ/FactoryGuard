@@ -23,7 +23,7 @@ add_executable(fg-core src/main.cpp)
 target_include_directories(fg-core PRIVATE include src)
 target_link_libraries(fg-core PRIVATE fg_core_runtime)
 
-enable_testing()
+include(CTest)
 add_executable(fg-core-selftest tests/core_selftest.cpp)
 target_include_directories(fg-core-selftest PRIVATE include src)
 target_link_libraries(fg-core-selftest PRIVATE fg_core_runtime Qt6::Test)

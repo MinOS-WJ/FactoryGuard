@@ -17,7 +17,7 @@ add_executable(factoryguard-supervisor src/main.cpp)
 target_include_directories(factoryguard-supervisor PRIVATE include src)
 target_link_libraries(factoryguard-supervisor PRIVATE factoryguard_supervisor_runtime)
 
-enable_testing()
+include(CTest)
 add_executable(factoryguard-supervisor-selftest tests/supervisor_selftest.cpp)
 target_include_directories(factoryguard-supervisor-selftest PRIVATE include src)
 target_link_libraries(factoryguard-supervisor-selftest PRIVATE factoryguard_supervisor_runtime Qt6::Test)

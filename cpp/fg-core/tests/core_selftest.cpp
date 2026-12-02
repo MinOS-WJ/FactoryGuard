@@ -268,7 +268,7 @@ struct IpcScriptEntry {
     QJsonObject result;
     QJsonObject error;
     QByteArray binary;
-    std::function<QJsonObject(const QJsonObject&)> resultBuilder;
+    std::function<QJsonObject(const QJsonObject&)> resultBuilder = nullptr;
 };
 
 class ScriptedIpcServer final : public QThread {
@@ -892,6 +892,7 @@ void CoreSelftest::chunkedStreamingDoesNotBlockOtherClients() {
 void CoreSelftest::websocketHelloAndPing() {
     QWebSocket socket;
     QSignalSpy connected(&socket, &QWebSocket::connected);
+    QSignalSpy disconnected(&socket, &QWebSocket::disconnected);
     QSignalSpy messages(&socket, &QWebSocket::textMessageReceived);
     socket.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(port_)));
     QVERIFY(connected.wait(4000));
@@ -907,6 +908,8 @@ void CoreSelftest::websocketHelloAndPing() {
     QCOMPARE(pong.value(QStringLiteral("type")).toString(), QStringLiteral("pong"));
     QVERIFY(!pong.value(QStringLiteral("serverTime")).toString().isEmpty());
     socket.close();
+    QVERIFY(disconnected.wait(4000));
+    QCoreApplication::processEvents();
 }
 
 void CoreSelftest::websocketRequiresSession() {
@@ -1002,6 +1005,7 @@ void CoreSelftest::websocketEventAuthorization() {
     QWebSocket rootSocket;
     QSignalSpy rootConnected(&rootSocket, &QWebSocket::connected);
     QSignalSpy rootMessages(&rootSocket, &QWebSocket::textMessageReceived);
+    QSignalSpy rootDisconnected(&rootSocket, &QWebSocket::disconnected);
     QNetworkRequest rootRequest(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws/events").arg(authzPort)));
     rootRequest.setRawHeader("Origin", origin);
     rootRequest.setRawHeader("Cookie", "fg_session=" + tokenRoot.toUtf8());
@@ -1110,6 +1114,12 @@ void CoreSelftest::websocketEventAuthorization() {
     rootSocket.close();
     allowedSocket.close();
     deniedSocket.close();
+    outOfScopeSocket.close();
+    QVERIFY(rootDisconnected.wait(4000));
+    QVERIFY(allowedDisconnected.count() > 0);
+    QVERIFY(deniedDisconnected.count() > 0);
+    QVERIFY(outOfScopeDisconnected.count() > 0);
+    QCoreApplication::processEvents();
     dataServer.stop();
     deviceServer.stop();
     QVERIFY2(dataServer.wait(6000), "dynamic data IPC server did not stop");

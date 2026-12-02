@@ -17,7 +17,7 @@ add_executable(fg-egress src/main.cpp)
 target_include_directories(fg-egress PRIVATE include src)
 target_link_libraries(fg-egress PRIVATE fg_egress_runtime)
 
-enable_testing()
+include(CTest)
 add_executable(fg-egress-selftest tests/egress_selftest.cpp)
 target_include_directories(fg-egress-selftest PRIVATE include src)
 target_link_libraries(fg-egress-selftest PRIVATE fg_egress_runtime Qt6::Test)

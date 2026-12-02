@@ -10,7 +10,7 @@ add_executable(fg-data
   src/main.cpp src/crypto.cpp src/peer_identity.cpp src/store.cpp src/store_dispatch.cpp src/commands_auth.cpp src/commands_business.cpp src/commands_agent_ops.cpp src/commands_notification.cpp)
 target_include_directories(fg-data PRIVATE include src)
 target_link_libraries(fg-data PRIVATE Qt6::Core Qt6::Network sqlite3)
-enable_testing()
+include(CTest)
 add_test(NAME fg-data-selftest COMMAND fg-data --selftest --data-dir "${CMAKE_BINARY_DIR}/selftest-data")
 set_tests_properties(fg-data-selftest PROPERTIES ENVIRONMENT "FG_BOOTSTRAP_KEY_HASH=3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9")
 

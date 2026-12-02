@@ -114,10 +114,6 @@ bool removeSocketFile(const QString& path) {
     return QFile::remove(path);
 }
 
-QString jsonString(const QJsonValue& value, const QString& fallback = {}) {
-    return value.isString() ? value.toString() : fallback;
-}
-
 } // namespace
 
 struct SupervisorService::ModuleRuntime {

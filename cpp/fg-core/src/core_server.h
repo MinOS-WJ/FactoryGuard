@@ -11,7 +11,6 @@
 #include <QQueue>
 #include <QSet>
 #include <QString>
-#include <QTcpServer>
 #include <QVector>
 
 #include <functional>
@@ -130,7 +129,6 @@ private:
     static void requireRoot(const QJsonObject& context);
 
     QHttpServer server_;
-    QTcpServer tcpServer_;
     QString staticRoot_;
     QString ipcDirectory_;
     std::unique_ptr<IpcClient> dataClient_;
