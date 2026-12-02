@@ -73,21 +73,21 @@ case "$ID" in
       exit 2
     fi
     packages=(
-      g++ cmake ninja-build pkg-config ca-certificates
+      g++ cmake ninja-build pkg-config ca-certificates git
       qt6-base-dev qt6-websockets-dev qt6-httpserver-dev
       libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
-      libssl-dev
+      libssl-dev openssl
     )
     run_root apt-get update
     run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
     ;;
   fedora)
     packages=(
-      gcc-c++ cmake ninja-build pkgconf-pkg-config ca-certificates
+      gcc-c++ cmake ninja-build pkgconf-pkg-config ca-certificates git
       qt6-qtbase-devel qt6-qtwebsockets-devel qt6-qthttpserver-devel
-      ffmpeg-free-devel openssl-devel
+      ffmpeg-free-devel openssl-devel openssl
     )
-    run_root dnf install -y "${packages[@]}"
+    run_root dnf install -y --setopt=install_weak_deps=False "${packages[@]}"
     ;;
   rhel|centos|rocky|almalinux)
     if (( MAJOR < 10 )); then
@@ -97,26 +97,26 @@ case "$ID" in
     fi
     run_root dnf install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${MAJOR}.noarch.rpm"
     packages=(
-      gcc-c++ cmake ninja-build pkgconf-pkg-config ca-certificates
+      gcc-c++ cmake ninja-build pkgconf-pkg-config ca-certificates git
       qt6-qtbase-devel qt6-qtwebsockets-devel qt6-qthttpserver-devel
-      ffmpeg-free-devel openssl-devel
+      ffmpeg-free-devel openssl-devel openssl
     )
-    run_root dnf install -y "${packages[@]}"
+    run_root dnf install -y --setopt=install_weak_deps=False "${packages[@]}"
     ;;
   arch)
     packages=(
-      base-devel cmake ninja pkgconf ca-certificates
+      base-devel cmake ninja pkgconf ca-certificates git
       qt6-base qt6-websockets qt6-httpserver ffmpeg openssl
     )
     run_root pacman -Syu --noconfirm --needed "${packages[@]}"
     ;;
   opensuse*|sles)
     packages=(
-      gcc-c++ cmake ninja pkgconf-pkg-config ca-certificates
+      gcc-c++ cmake ninja pkgconf-pkg-config ca-certificates git
       qt6-base-devel qt6-websockets-devel qt6-httpserver-devel
       ffmpeg-9-libavformat-devel ffmpeg-9-libavcodec-devel ffmpeg-9-libavutil-devel
       ffmpeg-9-libswscale-devel ffmpeg-9-libswresample-devel
-      libopenssl-devel
+      libopenssl-devel openssl
     )
     run_root zypper --non-interactive refresh
     run_root zypper --non-interactive install --no-recommends "${packages[@]}"

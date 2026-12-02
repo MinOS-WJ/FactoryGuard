@@ -37,7 +37,7 @@ if [[ -r /etc/os-release ]]; then
 fi
 echo
 
-for command in "$CXX" cc cmake ctest ninja pkg-config git; do
+for command in "$CXX" cc cmake ctest ninja pkg-config git openssl; do
   check_command "$command"
 done
 if command -v "$CXX" >/dev/null 2>&1; then
