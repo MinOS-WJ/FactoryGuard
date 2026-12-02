@@ -2,6 +2,7 @@
 #include "supervisor_service.h"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -84,6 +85,53 @@ bool pidExists(qint64 pid) {
     return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno != ESRCH;
 }
 
+QByteArray frameRequest(const QString& id, const QString& method) {
+    const QJsonObject request{
+        {"jsonrpc", "2.0"},
+        {"id", id},
+        {"method", method},
+        {"params", QJsonObject{}},
+        {"meta", QJsonObject{{"schemaVersion", "2.0"}, {"traceId", id}}}};
+    const QByteArray payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    QByteArray frame(8, '\0');
+    frame[0] = static_cast<char>(0x01);
+    const quint32 length = static_cast<quint32>(payload.size());
+    for (int index = 0; index < 4; ++index) {
+        frame[4 + index] = static_cast<char>((length >> (index * 8)) & 0xff);
+    }
+    return frame + payload;
+}
+
+bool readResponse(QLocalSocket& socket, QJsonObject* response) {
+    QDeadlineTimer deadline(5000);
+    QByteArray header;
+    while (header.size() < 8) {
+        if (socket.bytesAvailable() <= 0
+            && !socket.waitForReadyRead(static_cast<int>(deadline.remainingTime()))) {
+            return false;
+        }
+        header.append(socket.read(8 - header.size()));
+    }
+    if (static_cast<quint8>(header[0]) != 0x01) return false;
+    const quint32 length = static_cast<quint8>(header[4])
+        | (static_cast<quint32>(static_cast<quint8>(header[5])) << 8)
+        | (static_cast<quint32>(static_cast<quint8>(header[6])) << 16)
+        | (static_cast<quint32>(static_cast<quint8>(header[7])) << 24);
+    if (length == 0 || length > 1024 * 1024) return false;
+    QByteArray payload;
+    while (payload.size() < static_cast<qsizetype>(length)) {
+        if (socket.bytesAvailable() <= 0
+            && !socket.waitForReadyRead(static_cast<int>(deadline.remainingTime()))) {
+            return false;
+        }
+        payload.append(socket.read(length - payload.size()));
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(payload);
+    if (!document.isObject()) return false;
+    *response = document.object();
+    return true;
+}
+
 } // namespace
 
 class SupervisorSelftest final : public QObject {
@@ -96,6 +144,7 @@ private slots:
     void dependencyReadyOrderAndCleanup();
     void readyGateFailureRollsBack();
     void sigkillRestartsCleanly();
+    void shutdownResponsePrecedesExit();
     void supervisorDeathTerminatesModules();
 };
 
@@ -310,6 +359,57 @@ void SupervisorSelftest::sigkillRestartsCleanly() {
     QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-core.pid")));
     QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-data")));
     QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-core")));
+}
+
+void SupervisorSelftest::shutdownResponsePrecedesExit() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, completeFormalModules(record)));
+    const QString runDir = QDir(temp.path()).filePath("run");
+    QVERIFY(QDir().mkpath(runDir));
+    QFile::setPermissions(runDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                     | QFileDevice::ExeOwner);
+
+    const QString supervisorExecutable = QDir(QCoreApplication::applicationDirPath())
+                                             .filePath(QStringLiteral("factoryguard-supervisor"));
+    QVERIFY2(QFileInfo(supervisorExecutable).isExecutable(), qPrintable(supervisorExecutable));
+    QProcess supervisor;
+    supervisor.setProgram(supervisorExecutable);
+    supervisor.setArguments({QStringLiteral("--manifest"), manifestPath,
+                             QStringLiteral("--run-dir"), runDir,
+                             QStringLiteral("--autostart")});
+    supervisor.setProcessChannelMode(QProcess::ForwardedChannels);
+    supervisor.start();
+    QVERIFY2(supervisor.waitForStarted(5000), qPrintable(supervisor.errorString()));
+
+    const QString socketPath = QDir(runDir).filePath(QStringLiteral("factoryguard-supervisor.sock"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(socketPath), 10000);
+
+    QLocalSocket socket;
+    socket.connectToServer(socketPath);
+    QVERIFY2(socket.waitForConnected(3000), qPrintable(socket.errorString()));
+
+    const QByteArray statusRequest = frameRequest(QStringLiteral("status-1"), QStringLiteral("supervisor.status"));
+    QCOMPARE(socket.write(statusRequest), statusRequest.size());
+    QVERIFY(socket.waitForBytesWritten(3000));
+    QJsonObject response;
+    QVERIFY2(readResponse(socket, &response), "timed out waiting for supervisor.status response");
+    QCOMPARE(response.value("id").toString(), QStringLiteral("status-1"));
+    QVERIFY(response.value("error").isNull());
+
+    const QByteArray shutdownRequest = frameRequest(QStringLiteral("shutdown-1"), QStringLiteral("supervisor.shutdown"));
+    QCOMPARE(socket.write(shutdownRequest), shutdownRequest.size());
+    QVERIFY(socket.waitForBytesWritten(3000));
+    QVERIFY2(readResponse(socket, &response), "timed out waiting for supervisor.shutdown response");
+    QCOMPARE(response.value("id").toString(), QStringLiteral("shutdown-1"));
+    QVERIFY(response.value("error").isNull());
+    QCOMPARE(response.value("result").toObject().value("stopping").toBool(), true);
+
+    QVERIFY2(supervisor.waitForFinished(15000), "supervisor did not exit after shutdown response");
+    QCOMPARE(supervisor.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(supervisor.exitCode(), 0);
 }
 
 void SupervisorSelftest::supervisorDeathTerminatesModules() {

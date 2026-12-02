@@ -65,7 +65,7 @@ private:
     void acceptConnections();
     void handleFrame(QLocalSocket* socket, const QByteArray& payload);
     QJsonObject dispatch(const QString& method, const QJsonObject& params, QString* errorMessage);
-    void sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
+    bool sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
                       const QJsonObject& error);
     bool prepareRuntimeDirectory(const QString& path, QString* errorMessage) const;
     QString pidFilePath(const QString& name) const;

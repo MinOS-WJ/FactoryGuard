@@ -997,8 +997,17 @@ void SupervisorService::handleFrame(QLocalSocket* socket, const QByteArray& payl
             shutdown = method == "supervisor.shutdown" && error.isEmpty();
         }
     }
-    sendResponse(socket, id, result, error);
+    const bool responseSent = sendResponse(socket, id, result, error);
     if (shutdown) {
+        // The shutdown response must reach the control client before the event
+        // loop stops. A plain flush() only queues the bytes in the socket and
+        // racing QCoreApplication::quit() can close the connection first.
+        if (!responseSent) {
+            QFile file(QDir(runtimeDirectory_).filePath("supervisor-errors.log"));
+            if (file.open(QIODevice::Append)) {
+                file.write("failed to flush supervisor.shutdown response\n");
+            }
+        }
         QTimer::singleShot(0, this, [this] {
             shutdownAll();
             emit shutdownRequested();
@@ -1006,14 +1015,16 @@ void SupervisorService::handleFrame(QLocalSocket* socket, const QByteArray& payl
     }
 }
 
-void SupervisorService::sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
+bool SupervisorService::sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
                                      const QJsonObject& error) {
     const QJsonObject response{{"jsonrpc", "2.0"},
                                {"id", id},
                                {"result", error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
                                {"error", error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error)}};
-    socket->write(frame(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+    const QByteArray payload = frame(QJsonDocument(response).toJson(QJsonDocument::Compact));
+    if (socket->write(payload) != payload.size()) return false;
     socket->flush();
+    return socket->bytesToWrite() == 0 || socket->waitForBytesWritten(1000);
 }
 
 QJsonObject SupervisorService::dispatch(const QString& method, const QJsonObject& params,
