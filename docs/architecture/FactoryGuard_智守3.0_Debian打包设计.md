@@ -245,6 +245,7 @@ dpkg-deb --contents testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
 - 真实 systemd 主机上的 enable/active 已验证；重启和失败恢复仍需执行；
 - 首次安装的用户创建、tmpfiles/状态目录权限和 conffile 升级；
 - 真实 `dpkg` 安装与 `3.0.0-4 → 3.0.0-5` 覆盖升级已验证；回滚和加固版 purge 仍需执行；
+- 当前 `3.0.0-5` 最终重打包由 clean worktree `d7d159e` 构建，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`，包内 smoke 和覆盖重装已通过；
 - 监听地址改为 `0.0.0.0` 或指定网卡地址后的防火墙和浏览器访问；
 - 新加固版安装包的真实家目录备份、`SHA256SUMS` 校验、特殊文件失败保护和用户删除；临时文件树回归已执行，加固前版本已真实 purge 一次，加固版真实 purge 仍需执行；
 - 真实摄像头、慢客户端、模块崩溃、supervisor 自身故障；

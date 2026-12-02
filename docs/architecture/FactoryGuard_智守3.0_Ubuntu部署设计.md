@@ -324,6 +324,7 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 - 四路合成源 30 分钟稳定性采样；健康/HLS 失败采样均为 0，证据、完整性、备份和资源回收通过。
 - 二进制测试包预检、启动、health、bootstrap status 和停止回收；最终包源提交 `8ed7063`，当前包直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过，归档 SHA-256 以最新验收报告为准。
 - `.deb` 安装包原型构建、解包布局、可配置监听 preflight、包内七进程 smoke、systemd unit 静态校验、维护脚本临时目录回归和最终包 SHA-256 校验；最终原型由 clean worktree `0c26b3c` 构建，SHA-256 为 `1c421eb5924852f53767013ae8f11af5dccea7533ebc928cd08c7c94367f8e51`。
+- 当前 `3.0.0-5` 最终重打包由 clean worktree `d7d159e` 构建，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`；包内 smoke、维护脚本回归、覆盖重装、systemd enabled/active、七进程 READY、health 和 bootstrap 状态均已复核。
 - supervisor 控制端发送后立即断连的 `SIGPIPE` + 连接缓冲 use-after-free 回归；32 个断连连接 × CTest 重复 10 轮通过。
 
 未执行或未完成：
