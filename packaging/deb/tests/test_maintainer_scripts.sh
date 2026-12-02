@@ -83,6 +83,7 @@ printf '%s\n' 'FG_HOST=127.0.0.1' 'FG_PORT=9995' > "$ROOT_PREFIX/etc/factoryguar
 printf '%s\n' 'sqlite-data' > "$ROOT_PREFIX/var/lib/factoryguard/factoryguard.db"
 printf '%s\n' 'evidence-data' > "$ROOT_PREFIX/var/lib/factoryguard/media/evidence.mp4"
 printf '%s\n' 'secret-data' > "$ROOT_PREFIX/var/lib/factoryguard/.factoryguard.key"
+ln -s media/evidence.mp4 "$ROOT_PREFIX/var/lib/factoryguard/latest-evidence.mp4"
 printf '%s\n' 'log-data' > "$ROOT_PREFIX/var/log/factoryguard/runtime.log"
 printf '%s\n' 'installed' > "$ROOT_PREFIX/usr/lib/factoryguard/bin/fg-core"
 printf '%s\n' 'installed' > "$ROOT_PREFIX/usr/bin/factoryguardctl"
@@ -139,9 +140,12 @@ backup_dir="$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -name 'factory
 }
 for required in \
     "$backup_dir/BACKUP-INFO.txt" \
+    "$backup_dir/RESTORE.txt" \
+    "$backup_dir/SHA256SUMS" \
     "$backup_dir/data/factoryguard.db" \
     "$backup_dir/data/media/evidence.mp4" \
     "$backup_dir/data/.factoryguard.key" \
+    "$backup_dir/data/latest-evidence.mp4" \
     "$backup_dir/config/factoryguard.env" \
     "$backup_dir/logs/runtime.log"; do
     [ -e "$required" ] || {
@@ -149,8 +153,39 @@ for required in \
         exit 1
     }
 done
+(
+    cd "$backup_dir"
+    sha256sum -c SHA256SUMS >/dev/null
+) || {
+    echo "uninstall backup checksum manifest did not verify" >&2
+    exit 1
+}
+grep -Fxq 'verification=file-symlink-directory-metadata-digest-match' "$backup_dir/BACKUP-INFO.txt" || {
+    echo "uninstall backup did not record copy verification" >&2
+    exit 1
+}
+[ -L "$backup_dir/data/latest-evidence.mp4" ] || {
+    echo "uninstall backup did not preserve a data symlink" >&2
+    exit 1
+}
+[ "$(readlink "$backup_dir/data/latest-evidence.mp4")" = "media/evidence.mp4" ] || {
+    echo "uninstall backup changed a symlink target" >&2
+    exit 1
+}
+[ -z "$(find "$backup_root" -mindepth 1 -maxdepth 1 -type d -name '.factoryguard-backup-*' -print -quit)" ] || {
+    echo "uninstall left an incomplete staging backup behind" >&2
+    exit 1
+}
+[ "$(stat -c '%a' "$backup_root")" = "755" ] || {
+    echo "uninstall backup root is not the root-managed mode 0755" >&2
+    exit 1
+}
 [ "$(stat -c '%a' "$backup_dir")" = "700" ] || {
     echo "uninstall backup directory is not mode 0700" >&2
+    exit 1
+}
+[ -z "$(find "$backup_dir" -type f -perm /077 -print -quit)" ] || {
+    echo "uninstall backup contains a file with group/other permissions" >&2
     exit 1
 }
 [ ! -e "$ROOT_PREFIX/var/lib/factoryguard" ] || {
@@ -232,6 +267,24 @@ unset FG_UNINSTALL_BACKUP_ROOT
     echo "retry uninstall did not clean runtime data" >&2
     exit 1
 }
+
+# Unsupported special files must fail the backup instead of being silently lost.
+SPECIAL_ROOT="$TEST_ROOT/special-root"
+mkdir -p "$SPECIAL_ROOT/var/lib/factoryguard" "$SPECIAL_ROOT/etc/factoryguard"
+printf '%s\n' 'FG_HOST=127.0.0.1' > "$SPECIAL_ROOT/etc/factoryguard/factoryguard.env"
+mkfifo "$SPECIAL_ROOT/var/lib/factoryguard/runtime.fifo"
+export FG_DEB_ROOT_PREFIX="$SPECIAL_ROOT"
+"$PRERM" remove
+if "$POSTRM" remove >/dev/null 2>&1; then
+    echo "postrm unexpectedly backed up an unsupported special file" >&2
+    exit 1
+fi
+[ -p "$SPECIAL_ROOT/var/lib/factoryguard/runtime.fifo" ] || {
+    echo "postrm deleted source data after unsupported-file backup failure" >&2
+    exit 1
+}
+rm -f -- "$SPECIAL_ROOT/var/lib/factoryguard/runtime.fifo"
+"$POSTRM" remove >/dev/null
 
 # A pre-existing administrator account must never be deleted by uninstall.
 PRESERVED_ROOT="$TEST_ROOT/preserved-root"

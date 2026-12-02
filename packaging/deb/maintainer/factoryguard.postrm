@@ -102,6 +102,85 @@ cleanup_installation() {
     fi
 }
 
+tree_digest() {
+    tree_root="$1"
+    digest_work="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-tree.XXXXXX")" || return 1
+    if ! (
+        cd "$tree_root" || exit 1
+        find . -mindepth 1 -type d -printf 'D\t%m\t%u\t%g\t%p\0' > "$digest_work/dirs" || exit 1
+        find . -type f -printf 'F\t%m\t%u\t%g\t%p\0' > "$digest_work/files-meta" || exit 1
+        find . -type l -printf 'L\t%m\t%u\t%g\t%p\t%l\0' > "$digest_work/links" || exit 1
+        find . -type f -print0 > "$digest_work/files" || exit 1
+        LC_ALL=C sort -z "$digest_work/dirs" > "$digest_work/dirs.sorted" || exit 1
+        LC_ALL=C sort -z "$digest_work/files-meta" > "$digest_work/files-meta.sorted" || exit 1
+        LC_ALL=C sort -z "$digest_work/links" > "$digest_work/links.sorted" || exit 1
+        LC_ALL=C sort -z "$digest_work/files" > "$digest_work/files.sorted" || exit 1
+        cat "$digest_work/dirs.sorted" "$digest_work/files-meta.sorted" \
+            "$digest_work/links.sorted" > "$digest_work/manifest" || exit 1
+        xargs -0 -r sha256sum < "$digest_work/files.sorted" >> "$digest_work/manifest" || exit 1
+    ); then
+        rm -rf -- "$digest_work"
+        return 1
+    fi
+    digest="$(sha256sum "$digest_work/manifest" | cut -d' ' -f1)"
+    rm -rf -- "$digest_work"
+    printf '%s\n' "$digest"
+}
+
+ensure_backup_tree_supported() {
+    supported_root="$1"
+    unsupported_entry="$(find "$supported_root" -mindepth 1 \
+        ! -type f ! -type d ! -type l -print -quit)"
+    if [ -n "$unsupported_entry" ]; then
+        echo "unsupported special file in uninstall backup source: $unsupported_entry" >&2
+        return 1
+    fi
+}
+
+file_digest() {
+    sha256sum "$1" | cut -d' ' -f1
+}
+
+write_restore_notes() {
+    restore_dir="$1"
+    cat > "$restore_dir/RESTORE.txt" <<'EOF'
+FactoryGuard uninstall backup restore notes
+===========================================
+
+The backup was copied while the FactoryGuard service was stopped. SHA256SUMS
+records every backup file except itself. Verify it before restoring:
+
+  cd <this-backup-directory>
+  sha256sum -c SHA256SUMS
+
+Install the same or a newer FactoryGuard package, then stop the service before
+restoring. The package may have created a fresh empty database during install;
+the restored database must replace it completely.
+
+  sudo systemctl stop factoryguard.service
+  sudo install -d -m 0700 -o factoryguard -g factoryguard /var/lib/factoryguard
+  sudo find /var/lib/factoryguard -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+  sudo cp -a data/. /var/lib/factoryguard/
+  sudo chown -R factoryguard:factoryguard /var/lib/factoryguard
+  sudo chmod -R go-rwx /var/lib/factoryguard
+  if [ -f config/factoryguard.env ]; then
+      sudo install -d -m 0755 /etc/factoryguard
+      sudo install -m 0644 -o root -g root config/factoryguard.env /etc/factoryguard/factoryguard.env
+  fi
+  sudo systemctl start factoryguard.service
+  sudo systemctl status factoryguard.service --no-pager
+
+The backup includes the SQLite databases, encryption key, bootstrap key,
+simulator token, media/evidence and configuration. Never upload it to Git,
+chat, a ticket or a shared directory.
+
+After restore, use the application's system-integrity check to verify the
+databases. If the original backup was taken from an already corrupted database,
+the checksum manifest can still prove the copy is faithful, but cannot make the
+database logically valid.
+EOF
+}
+
 case "${1:-}" in
     remove|purge)
         explicit_root="${FG_UNINSTALL_BACKUP_ROOT:-}"
@@ -165,26 +244,61 @@ case "${1:-}" in
 
         if [ -d "$DATA_DIR" ] || [ -d "$LOG_DIR" ] || [ -f "$ENV_FILE" ]; then
             if [ "$TEST_MODE" -eq 0 ]; then
-                install -d -m 0700 -o "$backup_uid" -g "$backup_gid" "$backup_root"
+                install -d -m 0755 -o root -g root "$backup_root"
             else
-                install -d -m 0700 "$backup_root"
+                install -d -m 0755 "$backup_root"
             fi
             stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-            backup_dir="$(mktemp -d "$backup_root/factoryguard-backup-${stamp}.XXXXXX")"
-            if ! (
+            staging_dir="$(mktemp -d "$backup_root/.factoryguard-backup-${stamp}.XXXXXX")"
+            staging_name="${staging_dir##*/}"
+            backup_dir="$backup_root/${staging_name#.}"
+            (
                 set -e
-                mkdir -p "$backup_dir/data" "$backup_dir/config" "$backup_dir/logs"
+                trap 'backup_status=$?; if [ "$backup_status" -ne 0 ]; then rm -rf -- "$staging_dir" "$backup_dir"; echo "FactoryGuard uninstall backup failed; original data was preserved" >&2; fi' EXIT
+                [ -d "$staging_dir" ] && [ ! -L "$staging_dir" ]
+                mkdir -p "$staging_dir/data" "$staging_dir/config" "$staging_dir/logs"
                 if [ -d "$DATA_DIR" ]; then
-                    cp -a "$DATA_DIR/." "$backup_dir/data/"
+                    ensure_backup_tree_supported "$DATA_DIR"
+                    cp -a "$DATA_DIR/." "$staging_dir/data/"
                 fi
                 if [ -d "$LOG_DIR" ]; then
-                    cp -a "$LOG_DIR/." "$backup_dir/logs/"
+                    ensure_backup_tree_supported "$LOG_DIR"
+                    cp -a "$LOG_DIR/." "$staging_dir/logs/"
                 fi
+                config_source=""
                 if [ -f "$SNAPSHOT_FILE" ]; then
-                    cp -p "$SNAPSHOT_FILE" "$backup_dir/config/factoryguard.env"
+                    config_source="$SNAPSHOT_FILE"
+                    cp -p "$config_source" "$staging_dir/config/factoryguard.env"
                 elif [ -f "$ENV_FILE" ]; then
-                    cp -p "$ENV_FILE" "$backup_dir/config/factoryguard.env"
+                    config_source="$ENV_FILE"
+                    cp -p "$config_source" "$staging_dir/config/factoryguard.env"
                 fi
+
+                # The service is stopped, so byte-for-byte tree hashes must match
+                # before the source is eligible for deletion.
+                if [ -d "$DATA_DIR" ]; then
+                    source_digest="$(tree_digest "$DATA_DIR")"
+                    copy_digest="$(tree_digest "$staging_dir/data")"
+                    [ "$source_digest" = "$copy_digest" ] || {
+                        echo "FactoryGuard uninstall backup data verification failed" >&2
+                        exit 1
+                    }
+                fi
+                if [ -d "$LOG_DIR" ]; then
+                    source_digest="$(tree_digest "$LOG_DIR")"
+                    copy_digest="$(tree_digest "$staging_dir/logs")"
+                    [ "$source_digest" = "$copy_digest" ] || {
+                        echo "FactoryGuard uninstall backup log verification failed" >&2
+                        exit 1
+                    }
+                fi
+                if [ -n "$config_source" ]; then
+                    [ "$(file_digest "$config_source")" = "$(file_digest "$staging_dir/config/factoryguard.env")" ] || {
+                        echo "FactoryGuard uninstall backup config verification failed" >&2
+                        exit 1
+                    }
+                fi
+
                 package_version="$(dpkg-query -W -f='${Version}' factoryguard 2>/dev/null || true)"
                 [ -n "$package_version" ] || package_version="unknown"
                 {
@@ -194,19 +308,29 @@ case "${1:-}" in
                     printf 'source_data=%s\n' "$DATA_DIR"
                     printf 'source_logs=%s\n' "$LOG_DIR"
                     printf 'source_config=%s\n' "$ENV_FILE"
+                    printf '%s\n' 'verification=file-symlink-directory-metadata-digest-match'
+                    printf '%s\n' 'restore_instructions=RESTORE.txt'
+                    printf '%s\n' 'file_manifest=SHA256SUMS'
                     printf '%s\n' 'This backup can contain credentials, media and evidence.'
-                } > "$backup_dir/BACKUP-INFO.txt"
-                chmod 0700 "$backup_dir"
-                chmod -R go-rwx "$backup_dir"
+                } > "$staging_dir/BACKUP-INFO.txt"
+                write_restore_notes "$staging_dir"
+                (
+                    set -e
+                    cd "$staging_dir"
+                    find . -type f ! -path './SHA256SUMS' -print0 \
+                        | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+                    sha256sum -c SHA256SUMS >/dev/null
+                )
+                chmod 0700 "$staging_dir"
+                chmod -R go-rwx "$staging_dir"
+                sync -f "$staging_dir"
+                mv -T "$staging_dir" "$backup_dir"
                 if [ "$TEST_MODE" -eq 0 ]; then
                     chown -R "$backup_uid:$backup_gid" "$backup_dir"
                 fi
                 sync -f "$backup_dir"
-            ); then
-                rm -rf -- "$backup_dir"
-                echo "FactoryGuard uninstall backup failed; original data was preserved" >&2
-                exit 1
-            fi
+                sync -f "$backup_root"
+            )
             echo "FactoryGuard uninstall backup created: $backup_dir"
         else
             echo "FactoryGuard uninstall: no runtime data to back up"

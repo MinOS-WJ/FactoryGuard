@@ -133,9 +133,9 @@ case "${1:-}" in
             exit 1
         fi
         if [ "$TEST_MODE" -eq 0 ]; then
-            install -d -m 0700 -o "$backup_uid" -g "$backup_gid" "$backup_root"
+            install -d -m 0755 -o root -g root "$backup_root"
         else
-            install -d -m 0700 "$backup_root"
+            install -d -m 0755 "$backup_root"
         fi
 
         # Preserve the original owner and account ownership across upgrades.

@@ -83,7 +83,7 @@ sudo systemctl stop factoryguard.service
 sudo apt purge factoryguard
 ```
 
-卸载前会停止并禁用服务；如果服务仍在活动状态，卸载会中止而不是在运行中的数据库上继续备份或删除。随后把数据库、密钥、媒体、证据、日志和配置复制到安装用户家目录：
+卸载前会停止并禁用服务；如果服务仍在活动状态，卸载会中止而不是在运行中的数据库上继续备份或删除。随后把数据库、密钥、媒体、证据、日志和配置复制到安装用户家目录。备份根目录由 root 创建并管理（`0755`），最终备份目录交给执行安装的用户并保持 `0700`；这样 root 在做递归复制和校验时不会把用户可写目录当作受信任的暂存区：
 
 ```text
 /home/<安装用户>/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
@@ -96,9 +96,17 @@ sudo apt purge factoryguard
 FG_UNINSTALL_BACKUP_ROOT=/home/example/factoryguard-backups
 ```
 
-只有在备份成功后，卸载才会清理 `/var/lib/factoryguard`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和安装程序残留。若备份失败，卸载返回失败并保留原数据，先处理磁盘空间或权限问题再重试。
+`postrm` 先在备份根下的隐藏 root 暂存目录中完成复制，校验普通文件 SHA-256、符号链接目标以及目录/文件元数据，生成 `SHA256SUMS` 和 `RESTORE.txt`，再把暂存目录原子改名为最终备份并交给安装用户。发现 FIFO、socket 等不支持的特殊文件时，备份会失败而不是静默丢数据。
 
-备份中包含数据库、密钥和证据，目录权限为 `0700`。不要上传到 Git、聊天工具、工单或普通共享目录。
+只有在备份成功后，卸载才会清理 `/var/lib/factoryguard`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和安装程序残留。若复制、校验、同步或改名任一步失败，卸载返回非零并保留原数据；先处理磁盘空间或权限问题再重试。恢复前执行：
+
+```bash
+cd <备份目录>
+sha256sum -c SHA256SUMS
+less RESTORE.txt
+```
+
+备份中包含数据库、密钥和证据，最终目录权限为 `0700`、文件为 `0600`。不要上传到 Git、聊天工具、工单或普通共享目录。
 
 安装时会把备份根目录和账号来源记录到 `/etc/factoryguard/.uninstall-backup-root`，文件权限为 `0600`。该状态文件由 root/dpkg 管理，不位于服务账号可写的 `/var/lib/factoryguard`，避免服务进程篡改卸载备份目标或账号清理策略。
 
@@ -122,5 +130,6 @@ FG_UNINSTALL_BACKUP_ROOT=/home/example/factoryguard-backups
 
 - 目标平台当前为 Ubuntu 26.04.x x86_64；没有完成 Ubuntu 22.04/24.04 回归。
 - 包内二进制动态链接系统 Qt 6、OpenSSL 和 libav；没有捆绑运行库。
-- 当前只验证了源码工作区构建、deb 解包、包内短时 smoke 和维护脚本临时目录回归；真实 `apt` 安装、systemd 开机自启、重启恢复、升级/回滚及真实家目录卸载备份尚需在目标机验收。
+- 已完成一次真实 `dpkg -i`、首次初始化、服务启动和 `sudo apt purge factoryguard`；卸载后包、unit、端口、运行目录、配置、安装文件及包创建账号均已复核清理，家目录备份保留且数据库完整性检查通过。该次卸载使用加固前脚本；root 受控暂存、树摘要、`SHA256SUMS` 和 `RESTORE.txt` 仍需随下一版安装包再执行一次真实 purge 验收。
+- systemd 开机自启、重启恢复、升级/回滚和跨版本数据库恢复仍待目标机验收。
 - 当前 AI 复审的 P0-1 UDS 来源白名单和 P0-2 密钥域分离问题仍未关闭；本安装包不改变这些安全门的结论。
