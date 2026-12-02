@@ -1,0 +1,68 @@
+name: Linux C++ build matrix
+
+on:
+  pull_request:
+  push:
+    branches:
+      - develop
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-cpp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04 / GCC
+            image: ubuntu:24.04
+            prep: |
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates
+          - name: Debian 12 / GCC
+            image: debian:12
+            prep: |
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates
+          - name: Fedora 43 / GCC
+            image: fedora:43
+            prep: |
+              dnf install -y git ca-certificates
+          - name: Arch Linux / GCC
+            image: archlinux:base-devel
+            prep: |
+              pacman -Syu --noconfirm --needed git ca-certificates
+          - name: openSUSE Tumbleweed / GCC
+            image: opensuse/tumbleweed:latest
+            prep: |
+              zypper --non-interactive refresh
+              zypper --non-interactive install --no-recommends git ca-certificates
+          - name: AlmaLinux 10 / GCC
+            image: almalinux:10
+            prep: |
+              dnf install -y git ca-certificates
+    container:
+      image: ${{ matrix.image }}
+      options: --user root
+    steps:
+      - name: Install checkout prerequisites
+        run: ${{ matrix.prep }}
+
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: ./scripts/install_linux_build_deps.sh
+
+      - name: Build seven modules from scratch and run CTest
+        run: ./scripts/test_cpp_linux_matrix.sh

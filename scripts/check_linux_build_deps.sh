@@ -16,11 +16,16 @@ check_command() {
 
 check_pkg() {
   if pkg-config --exists "$1"; then
-    printf 'ok      pkg:%s %s\n' "$1" "$(pkg-config --modversion "$1")"
+    printf 'ok      pkg:%-12s %s\n' "$1" "$(pkg-config --modversion "$1")"
   else
     printf 'missing pkg:%s\n' "$1" >&2
     missing=1
   fi
+}
+
+version_at_least() {
+  local actual="$1" required="$2"
+  printf '%s\n%s\n' "$required" "$actual" | sort -V -C
 }
 
 echo "FactoryGuard native Linux C++ build dependencies"
@@ -32,7 +37,7 @@ if [[ -r /etc/os-release ]]; then
 fi
 echo
 
-for command in "$CXX" cmake ninja pkg-config git; do
+for command in "$CXX" cc cmake ctest ninja pkg-config git; do
   check_command "$command"
 done
 if command -v "$CXX" >/dev/null 2>&1; then
@@ -50,6 +55,22 @@ for module in Qt6Core Qt6Network Qt6HttpServer Qt6WebSockets Qt6Test \
               libavformat libavcodec libavutil libswscale libswresample openssl; do
   check_pkg "$module"
 done
+
+if command -v cmake >/dev/null 2>&1; then
+  cmake_version="$(cmake --version | sed -n '1s/^cmake version //p')"
+  if ! version_at_least "$cmake_version" "3.22.0"; then
+    echo "cmake 3.22.0 or newer is required; found $cmake_version" >&2
+    missing=1
+  fi
+fi
+
+if pkg-config --exists Qt6Core; then
+  qt_version="$(pkg-config --modversion Qt6Core)"
+  if ! version_at_least "$qt_version" "6.4.0"; then
+    echo "Qt 6.4.0 or newer is required because fg-core uses Qt HttpServer; found $qt_version" >&2
+    missing=1
+  fi
+fi
 
 if (( missing != 0 )); then
   echo >&2
