@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc --noEmit -p tsconfig.app.json && vite build --configLoader runner",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@element-plus/icons-vue": "2.3.2",
@@ -19,6 +20,7 @@
     "vue-router": "4.6.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "24.10.1",
     "@vitejs/plugin-vue": "6.0.5",
