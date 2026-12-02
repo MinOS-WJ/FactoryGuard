@@ -155,15 +155,15 @@ sudo apt purge factoryguard
 
 卸载流程如下：
 
-1. `prerm` 停止并禁用 systemd 服务，再把当前非敏感配置复制到运行数据的临时卸载目录；
+1. `prerm` 停止并禁用 systemd 服务；若服务仍处于活动状态则拒绝继续卸载，然后把当前非敏感配置复制到 root 专属、权限为 `0700` 的 `/var/lib/factoryguard-uninstall` 临时目录；
 2. `postrm` 从 `/etc/factoryguard/.uninstall-backup-root` 读取安装时确定的备份根目录、文件所有者和账号来源；
 3. `postrm` 将 `/var/lib/factoryguard`、`/var/log/factoryguard` 和配置副本复制到家目录备份目录；
 4. 备份完成后，从备份副本生成 `BACKUP-INFO.txt`，确认目录和文件属于执行安装的用户；
-5. 只有备份成功并完成文件系统同步后，才删除 `/var/lib/factoryguard`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和 `/usr/lib/factoryguard` 残留；
+5. 只有备份成功并完成文件系统同步后，才删除 `/var/lib/factoryguard`、`/var/lib/factoryguard-uninstall`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和 `/usr/lib/factoryguard` 残留；
 6. 清理本包创建的 `factoryguard` 系统用户和用户组，卸载包内 systemd unit、sysusers 声明和命令；安装前已存在的账号不删除；
 7. 备份目录不随卸载删除，供重新安装、取证或人工恢复使用。
 
-备份根目录与账号来源记录在 `/etc/factoryguard/.uninstall-backup-root`，由 root/dpkg 创建并保持 `0600`。该文件不能放在服务账号可写的 `/var/lib/factoryguard`，因为服务进程若能改写备份目标或账号来源，就会把 root 卸载流程变成提权路径。`systemd` unit 不把 `/etc/factoryguard` 加入 `ReadWritePaths`；维护脚本拒绝备份根目录自身为符号链接，也拒绝把备份根目录放在 FactoryGuard 状态目录内部。
+备份根目录与账号来源记录在 `/etc/factoryguard/.uninstall-backup-root`，由 root/dpkg 创建并保持 `0600`。该文件不能放在服务账号可写的 `/var/lib/factoryguard`，因为服务进程若能改写备份目标或账号来源，就会把 root 卸载流程变成提权路径。配置快照同样不写入服务数据目录，而是暂存在 root 专属的 `/var/lib/factoryguard-uninstall`，避免服务账号通过 `.uninstall-config` 符号链接重定向 root 的复制操作。`systemd` unit 不把 `/etc/factoryguard` 加入 `ReadWritePaths`；维护脚本拒绝备份根目录自身为符号链接，也拒绝把备份根目录放在 FactoryGuard 数据、配置、运行或安装目录内部。
 
 默认备份根目录按照安装时的调用用户确定：
 
@@ -241,7 +241,7 @@ dpkg-deb --contents testbuild-linux/deb/factoryguard_3.0.0-1_amd64.deb
 - 首次安装的用户创建、tmpfiles/状态目录权限和 conffile 升级；
 - 真实 `apt`/`dpkg` 安装、升级、回滚和卸载；
 - 监听地址改为 `0.0.0.0` 或指定网卡地址后的防火墙和浏览器访问；
-- 卸载脚本在临时文件树中的备份/清理回归，以及真实目标机上的家目录备份和用户删除；
+- 真实目标机上的家目录备份和用户删除；临时文件树中的备份/清理回归已执行；
 - 真实摄像头、慢客户端、模块崩溃、supervisor 自身故障；
 - 两小时稳定性和 Ubuntu 22.04/24.04 回归。
 

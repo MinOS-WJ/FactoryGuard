@@ -4,6 +4,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-maintainer-test.XXXXXX")"
 ROOT_PREFIX="$TEST_ROOT/root"
+UNINSTALL_STATE_DIR="$ROOT_PREFIX/var/lib/factoryguard-uninstall"
 FAKE_HOME="$TEST_ROOT/home/fgtest"
 FAKE_BIN="$TEST_ROOT/bin"
 STATE_DIR="$TEST_ROOT/state"
@@ -93,9 +94,23 @@ printf '%s\n' 'installed' > "$ROOT_PREFIX/usr/lib/sysusers.d/factoryguard.conf"
 # fresh-install provenance, then verify postrm removes it through fake tools.
 touch "$USER_STATE" "$GROUP_STATE"
 export FG_DEB_TEST_ACCOUNT_CLEANUP=1
+
+# A compromised service can write inside its data directory. A symlink there
+# must never redirect the root-owned config snapshot.
+SYMLINK_TARGET="$TEST_ROOT/symlink-target"
+mkdir -p "$SYMLINK_TARGET"
+ln -s "$SYMLINK_TARGET" "$ROOT_PREFIX/var/lib/factoryguard/.uninstall-config"
 "$PRERM" remove
-[ -f "$ROOT_PREFIX/var/lib/factoryguard/.uninstall-config/factoryguard.env" ] || {
-    echo "prerm did not stage the current configuration" >&2
+[ -f "$UNINSTALL_STATE_DIR/factoryguard.env" ] || {
+    echo "prerm did not stage the current configuration outside service data" >&2
+    exit 1
+}
+[ "$(stat -c '%a' "$UNINSTALL_STATE_DIR/factoryguard.env")" = "600" ] || {
+    echo "staged uninstall configuration is not mode 0600" >&2
+    exit 1
+}
+[ -z "$(find "$SYMLINK_TARGET" -mindepth 1 -print -quit)" ] || {
+    echo "prerm followed a service-writable uninstall config symlink" >&2
     exit 1
 }
 "$POSTRM" remove
@@ -110,6 +125,7 @@ for required in \
     "$backup_dir/BACKUP-INFO.txt" \
     "$backup_dir/data/factoryguard.db" \
     "$backup_dir/data/media/evidence.mp4" \
+    "$backup_dir/data/.factoryguard.key" \
     "$backup_dir/config/factoryguard.env" \
     "$backup_dir/logs/runtime.log"; do
     [ -e "$required" ] || {
@@ -133,6 +149,30 @@ done
     echo "configuration files were not cleaned" >&2
     exit 1
 }
+[ ! -e "$UNINSTALL_STATE_DIR" ] || {
+    echo "root-owned uninstall staging directory was not cleaned" >&2
+    exit 1
+}
+[ ! -e "$ROOT_PREFIX/var/log/factoryguard" ] || {
+    echo "runtime logs were not cleaned" >&2
+    exit 1
+}
+[ ! -e "$ROOT_PREFIX/run/factoryguard" ] || {
+    echo "runtime run directory was not cleaned" >&2
+    exit 1
+}
+[ ! -e "$ROOT_PREFIX/usr/bin/factoryguardctl" ] || {
+    echo "factoryguardctl was not cleaned" >&2
+    exit 1
+}
+[ ! -e "$ROOT_PREFIX/lib/systemd/system/factoryguard.service" ] || {
+    echo "systemd unit was not cleaned" >&2
+    exit 1
+}
+[ ! -e "$ROOT_PREFIX/usr/lib/sysusers.d/factoryguard.conf" ] || {
+    echo "sysusers declaration was not cleaned" >&2
+    exit 1
+}
 grep -Fxq 'userdel factoryguard' "$ACCOUNT_LOG" || {
     echo "postrm did not remove the package-created user" >&2
     exit 1
@@ -149,6 +189,11 @@ grep -Fxq 'groupdel factoryguard' "$ACCOUNT_LOG" || {
 mkdir -p "$ROOT_PREFIX/var/lib/factoryguard" "$ROOT_PREFIX/etc/factoryguard"
 printf '%s\n' 'must-survive' > "$ROOT_PREFIX/var/lib/factoryguard/factoryguard.db"
 printf '%s\n' 'FG_HOST=127.0.0.1' > "$ROOT_PREFIX/etc/factoryguard/factoryguard.env"
+"$PRERM" remove
+[ -f "$UNINSTALL_STATE_DIR/factoryguard.env" ] || {
+    echo "retry fixture did not stage uninstall configuration" >&2
+    exit 1
+}
 export FG_UNINSTALL_BACKUP_ROOT="/proc/factoryguard-backup-$$"
 if "$POSTRM" remove >/dev/null 2>&1; then
     echo "postrm unexpectedly succeeded with an impossible backup root" >&2
@@ -158,7 +203,19 @@ fi
     echo "postrm deleted source data after backup failure" >&2
     exit 1
 }
+[ -f "$UNINSTALL_STATE_DIR/factoryguard.env" ] || {
+    echo "postrm removed the staged configuration needed for uninstall retry" >&2
+    exit 1
+}
 unset FG_UNINSTALL_BACKUP_ROOT
+
+# After fixing the backup destination, the same uninstall must be retryable.
+"$PRERM" remove
+"$POSTRM" remove >/dev/null
+[ ! -e "$ROOT_PREFIX/var/lib/factoryguard" ] || {
+    echo "retry uninstall did not clean runtime data" >&2
+    exit 1
+}
 
 # A pre-existing administrator account must never be deleted by uninstall.
 PRESERVED_ROOT="$TEST_ROOT/preserved-root"

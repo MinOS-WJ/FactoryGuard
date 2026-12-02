@@ -8,6 +8,8 @@ if [ -n "$ROOT_PREFIX" ]; then
 fi
 
 DATA_DIR="${ROOT_PREFIX}/var/lib/factoryguard"
+UNINSTALL_STATE_DIR="${ROOT_PREFIX}/var/lib/factoryguard-uninstall"
+SNAPSHOT_FILE="$UNINSTALL_STATE_DIR/factoryguard.env"
 LOG_DIR="${ROOT_PREFIX}/var/log/factoryguard"
 RUN_DIR="${ROOT_PREFIX}/run/factoryguard"
 CONFIG_DIR="${ROOT_PREFIX}/etc/factoryguard"
@@ -88,7 +90,7 @@ read_marker() {
 }
 
 cleanup_installation() {
-    rm -rf -- "$DATA_DIR" "$LOG_DIR" "$RUN_DIR" "$CONFIG_DIR" "$INSTALL_DIR"
+    rm -rf -- "$DATA_DIR" "$UNINSTALL_STATE_DIR" "$LOG_DIR" "$RUN_DIR" "$CONFIG_DIR" "$INSTALL_DIR"
     rm -f -- "$CTL_FILE" "$UNIT_FILE" "$SYSUSERS_FILE"
     if [ "$TEST_MODE" -eq 1 ]; then
         rmdir "$ROOT_PREFIX/usr/lib/sysusers.d" 2>/dev/null || true
@@ -155,7 +157,7 @@ case "${1:-}" in
             exit 1
         fi
         case "$backup_root/" in
-            "$DATA_DIR/"*|"$LOG_DIR/"*|"$RUN_DIR/"*|"$CONFIG_DIR/"*|"$INSTALL_DIR/"*)
+            "$DATA_DIR/"*|"$UNINSTALL_STATE_DIR/"*|"$LOG_DIR/"*|"$RUN_DIR/"*|"$CONFIG_DIR/"*|"$INSTALL_DIR/"*)
                 echo "backup root must not be inside FactoryGuard state paths: $backup_root; data was not deleted" >&2
                 exit 1
                 ;;
@@ -178,8 +180,8 @@ case "${1:-}" in
                 if [ -d "$LOG_DIR" ]; then
                     cp -a "$LOG_DIR/." "$backup_dir/logs/"
                 fi
-                if [ -f "$DATA_DIR/.uninstall-config/factoryguard.env" ]; then
-                    cp -p "$DATA_DIR/.uninstall-config/factoryguard.env" "$backup_dir/config/factoryguard.env"
+                if [ -f "$SNAPSHOT_FILE" ]; then
+                    cp -p "$SNAPSHOT_FILE" "$backup_dir/config/factoryguard.env"
                 elif [ -f "$ENV_FILE" ]; then
                     cp -p "$ENV_FILE" "$backup_dir/config/factoryguard.env"
                 fi

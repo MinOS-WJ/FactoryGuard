@@ -83,7 +83,7 @@ sudo systemctl stop factoryguard.service
 sudo apt purge factoryguard
 ```
 
-卸载前会停止并禁用服务，然后把数据库、密钥、媒体、证据、日志和配置复制到安装用户家目录：
+卸载前会停止并禁用服务；如果服务仍在活动状态，卸载会中止而不是在运行中的数据库上继续备份或删除。随后把数据库、密钥、媒体、证据、日志和配置复制到安装用户家目录：
 
 ```text
 /home/<安装用户>/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
@@ -102,6 +102,8 @@ FG_UNINSTALL_BACKUP_ROOT=/home/example/factoryguard-backups
 
 安装时会把备份根目录和账号来源记录到 `/etc/factoryguard/.uninstall-backup-root`，文件权限为 `0600`。该状态文件由 root/dpkg 管理，不位于服务账号可写的 `/var/lib/factoryguard`，避免服务进程篡改卸载备份目标或账号清理策略。
 
+配置快照暂存在 root 专属的 `/var/lib/factoryguard-uninstall`（目录 `0700`、文件 `0600`），成功卸载后清理。该目录不位于服务账号可写路径，服务进程无法用符号链接把 root 的配置复制重定向到其他目录。
+
 ## 布局
 
 ```text
@@ -112,6 +114,7 @@ FG_UNINSTALL_BACKUP_ROOT=/home/example/factoryguard-backups
 /lib/systemd/system/factoryguard.service   systemd 服务
 /usr/lib/sysusers.d/factoryguard.conf      系统用户声明
 /var/lib/factoryguard/                     运行时数据，卸载时先备份再清理
+/var/lib/factoryguard-uninstall/           卸载配置快照，root 专属并在成功后清理
 /run/factoryguard/                         PID、UDS 和 runtime manifest，卸载时清理
 ```
 
