@@ -14,6 +14,22 @@ ACCOUNT_LOG="$STATE_DIR/account-commands.log"
 POSTINST="$HERE/../maintainer/factoryguard.postinst"
 PRERM="$HERE/../maintainer/factoryguard.prerm"
 POSTRM="$HERE/../maintainer/factoryguard.postrm"
+SYSUSERS_FILE="$HERE/../factoryguard.sysusers"
+
+# Validate the real sysusers syntax when the host provides dry-run support.
+# Older distributions without --dry-run still exercise the shell flow below.
+if command -v systemd-sysusers >/dev/null 2>&1 \
+    && systemd-sysusers --help 2>&1 | grep -Fq -- '--dry-run'; then
+    if ! sysusers_output="$(
+        systemd-sysusers --dry-run \
+            --replace=/usr/lib/sysusers.d/factoryguard.conf - \
+            < "$SYSUSERS_FILE" 2>&1
+    )"; then
+        echo "invalid factoryguard.sysusers syntax:" >&2
+        printf '%s\n' "$sysusers_output" >&2
+        exit 1
+    fi
+fi
 
 cleanup() {
     rm -rf -- "$TEST_ROOT"
