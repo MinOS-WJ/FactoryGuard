@@ -53,34 +53,56 @@ simulators/             Python 模拟器、黑盒测试和开发验证工具（�
 docs/                   架构、审核、测试和迁移文档
 ```
 
-## Ubuntu 编译器与第三方库
+## Linux 构建工具链与第三方库
 
-当前 Ubuntu 26.04.1 工作区使用原生工具链：
+C++ 产品构建使用宿主发行版的原生工具链，不携带独立 GCC/Clang：
 
-- GCC/G++ 15.2.0，来自 Ubuntu `build-essential`，不交叉编译。
-- CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1。
-- Qt 6.10.2 Core/Network/HttpServer/WebSockets，通过 `find_package(Qt6)`。
-- OpenSSL 3.5.5，通过 `find_package(OpenSSL)`。
-- 系统 libav/FFmpeg 8.0.1，通过 `pkg-config` 链接。
-- SQLite 3.54.1 amalgamation 位于仓库内，只由 `fg-data` 编译和打开。
-- Python 3.14.4 仅用于模拟器、黑盒测试和开发验证。
-- Node/npm 仅作为 Linux 构建工具。
+- Ubuntu 26.04.1 基线使用 GCC/G++ 15.2.0、CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1。
+- Qt 6 Core/Network/HttpServer/WebSockets 通过 `find_package(Qt6)` 查找。
+- OpenSSL 3 通过 `find_package(OpenSSL)` 查找。
+- libav/FFmpeg 通过 `pkg-config` 查找 `libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
+- SQLite 使用仓库内固定 amalgamation，只由 `fg-data` 编译和打开。
+- CMake 最低版本为 3.22，源码使用 C++20；Debian/Ubuntu、Fedora/RHEL、Arch、openSUSE 等发行版应使用其官方 GCC 或 Clang 开发包。
+- CMake 不依赖发行版专属路径；不同发行版只需提供上述系统开发库。当前自动验证基线仍是 Ubuntu 26.04.1，其他发行版结论必须有对应构建记录后才能写入验收事实。
 
-Qt HttpServer `6.10.2-4build1` 和 Qt WebSockets `6.10.2-1` 已作为 Ubuntu 系统包安装。`fg-core-selftest` 覆盖 HTTP/WS、Range/HEAD 和分块流夹具；七进程短时流程已验证 HLS 视频与可解码 AAC、视频 MP4 证据、权限化 WS、Agent、integrity/backup 和正常停止回收。慢客户端背压、浏览器端音频播放、真实设备音频编码矩阵、长期稳定性和真实摄像头仍以最新验收报告为准，不得回退到 Python 网络层。
+构建前检查原生依赖：
 
-安装基础依赖：
+```bash
+./scripts/check_linux_build_deps.sh
+```
+
+Ubuntu 安装示例：
 
 ```bash
 sudo apt update
 sudo apt install -y \
-  build-essential cmake ninja-build pkg-config \
+  build-essential cmake ninja-build pkg-config git \
   qt6-base-dev qt6-httpserver-dev qt6-websockets-dev \
   libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
-  libssl-dev python3-venv python3-pip python3-dev \
-  nodejs npm curl git ffmpeg xvfb patchelf binutils
+  libssl-dev curl ffmpeg xvfb patchelf binutils
 ```
 
-Qt HttpServer/WebSockets 已包含在上面的依赖安装中。安装后必须用 `dpkg-query`、`CMake` 和 HTTP/WS 测试记录实际可用性，不能只依据包名。
+Fedora/RHEL、Arch 和 openSUSE 使用对应发行版的 GCC/Clang、CMake、Ninja、Qt 6 HttpServer/WebSockets、FFmpeg 和 OpenSSL 开发包。`check_linux_build_deps.sh` 会按实际 `pkg-config` 模块报告缺项，不绑定包管理器。
+
+Node.js 和 Python 不进入产品运行时，但开发环境固定到仓库内：
+
+- Node.js `26.14.0`（Lithium LTS）和 npm `11.21.3`。
+- Python `3.14.10`，依赖由 `requirements-test.lock` 完整锁定。
+- 版本、官方 SHA-256 和下载来源记录在 `toolchains.lock`。
+- 运行时和缓存放在 `.tools/`，`.venv/` 和 `web/node_modules/` 均由 `.gitignore` 排除，不进入产品包。
+
+首次安装或重建：
+
+```bash
+./scripts/setup_toolchain.sh
+source scripts/activate_toolchain.sh
+node --version
+python --version
+```
+
+`setup_toolchain.sh` 只支持当前 Linux x86_64 开发机，下载后先校验官方 SHA-256；已有同版本工具链时不会重复下载。
+
+Qt HttpServer/WebSockets 由原生系统包提供。`fg-core-selftest` 覆盖 HTTP/WS、Range/HEAD 和分块流夹具；七进程短时流程已验证 HLS 视频与可解码 AAC、视频 MP4 证据、权限化 WS、Agent、integrity/backup 和正常停止回收。慢客户端背压、浏览器端音频播放、真实设备音频编码矩阵、长期稳定性和真实摄像头仍以最新验收报告为准，不得回退到 Python 网络层。
 
 ## 构建当前 C++ 模块
 
@@ -164,13 +186,15 @@ sudo factoryguardctl preflight
 ## Python 测试工具与前端
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements-test.txt
-cd web && npm ci && npm run build
+cd /home/fgdev/workspace/FactoryGuard
+./scripts/setup_toolchain.sh
+source scripts/activate_toolchain.sh
+cd web && npm run build
 ```
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
+source scripts/activate_toolchain.sh
 .venv/bin/python -m ruff check simulators
 .venv/bin/python -m mypy simulators
 .venv/bin/python -m pytest -q simulators/tests

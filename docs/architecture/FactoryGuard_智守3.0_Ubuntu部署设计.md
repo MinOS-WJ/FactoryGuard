@@ -6,7 +6,7 @@
 > 当前实现状态：见 [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)
 > 架构决策：见 [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)
 
-目标平台为 Ubuntu 26.04.1 LTS x86_64。Ubuntu 22.04/24.04 只是后续兼容目标，尚未独立回归。本轮同时提供**二进制部署测试包**和**可由 `dpkg` 安装的 `.deb` 原型**；后者用于冻结安装布局和 systemd 生命周期，不宣称已完成生产发布验收。
+目标平台为 Ubuntu 26.04.1 LTS x86_64。Ubuntu 22.04/24.04 只是后续兼容目标，尚未独立回归。C++ 源码构建使用发行版原生 GCC/Clang、CMake 和系统开发库，不绑定 Ubuntu 专属编译路径；Fedora/RHEL、Arch、openSUSE 等发行版的可用性必须在对应构建环境验证后记录。本轮同时提供**二进制部署测试包**和**可由 `dpkg` 安装的 `.deb` 原型**；后者用于冻结安装布局和 systemd 生命周期，不宣称已完成生产发布验收。
 
 ## 1. 部署目标与边界
 
@@ -41,7 +41,8 @@
 | OpenSSL | 3.5.5 |
 | libav/FFmpeg | 系统 FFmpeg 8.0.1，经 `pkg-config` 链接 |
 | SQLite | 3.54.1 amalgamation，仓库内固定，只由 `fg-data` 编译 |
-| Node/npm | 仅构建 Vue，不进入部署包 |
+| Node/npm | 项目 `.tools` 中便携 Node.js 26.14.0 LTS/npm 11.21.3，仅构建 Vue，不进入部署包 |
+| Python | 项目 `.tools` 中便携 Python 3.14.10，仅用于模拟器和开发测试，不进入部署包 |
 
 包内 ELF 是动态链接二进制，依赖目标机系统 Qt、OpenSSL 和 libav。二进制测试包的 `DEPENDENCIES.txt` 来自构建主机实际 `ldd` 结果，`.deb` 的 `Depends` 由 `dpkg-shlibdeps` 从实际 ELF 计算；不能用其他发行版或 Windows 动态库替代。
 

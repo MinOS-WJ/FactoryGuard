@@ -24,7 +24,7 @@ web/dist/
 web/.vite/
 web/.env.local
 
-# Local portable toolchain (Node/MediaMTX), never committed
+# Local portable development runtimes and caches, never committed
 /.tools/
 
 # User-provided test recordings

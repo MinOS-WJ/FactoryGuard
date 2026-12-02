@@ -14,8 +14,8 @@ MediaMTX 是独立 Linux x86_64 可执行程序，不是 Python 库。FFmpeg 默
 
 ## 依赖
 
-- Python 3.12+。
-- 测试依赖由仓库 `requirements-test.txt` 固定：`httpx`、`websockets`、`pytest`、`ruff`、`mypy`。
+- Python 3.14.10，由仓库 `.python-version`、`toolchains.lock` 和 `.tools/` 便携运行时固定。
+- 测试依赖由 `requirements-test.lock` 完整固定；直接依赖清单为 `requirements-test.txt`。
 - 系统 FFmpeg 与 Linux MediaMTX 可执行文件。
 - 七个 C++ 工程已构建到 `cpp/<module>/build/`，Vue 已生成 `web/dist/`。
 
@@ -32,6 +32,8 @@ cd /home/fgdev/workspace/FactoryGuard
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
+./scripts/setup_toolchain.sh
+source scripts/activate_toolchain.sh
 .venv/bin/python simulators/full_flow_smoke.py
 ```
 

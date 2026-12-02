@@ -3,3 +3,4 @@ mypy==2.4.1
 pytest==9.1.1
 ruff==0.17.6
 websockets==17.4
+python-dotenv==1.2.4

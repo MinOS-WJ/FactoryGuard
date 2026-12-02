@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/activate_toolchain.sh
+source "$ROOT/scripts/activate_toolchain.sh"
 PYTHON="${PYTHON:-$ROOT/.venv/bin/python}"
 CMAKE="${CMAKE:-cmake}"
 CTEST="${CTEST:-ctest}"

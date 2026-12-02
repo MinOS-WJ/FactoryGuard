@@ -4,6 +4,10 @@ set -euo pipefail
 umask 022
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Use the repository-pinned Node.js instead of a user or system node.
+# shellcheck source=scripts/activate_toolchain.sh
+source "$ROOT/scripts/activate_toolchain.sh"
 OUTPUT_DIR="${FG_DEB_OUTPUT_DIR:-$ROOT/testbuild-linux/deb}"
 VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
 REVISION="${FG_DEB_REVISION:-1}"
