@@ -382,6 +382,10 @@ Agent 固定快照持久化：
 - `system.integrity`
 - `system.backup`
 
+`provider.secret.get` 仅用于 `fg-core` 的服务端出站编排，成功响应固定为
+`{"secret":"<runtime secret>"}`。它不是浏览器 API，调用方不得记录、缓存或回显
+该字段；`provider.config.get` 只返回 `hasApiKey`，不返回密钥或密文。
+
 ### 7.2 `fg-device`
 
 - `device.discover`

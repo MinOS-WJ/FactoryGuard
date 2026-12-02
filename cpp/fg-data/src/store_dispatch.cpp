@@ -368,6 +368,14 @@ bool DataStore::selftest(QString* error){
        retainedProvider.value("model").toString()!="test-model-updated"||retainedProvider.contains("apiKey")){
         if(error)*error="provider key retention round-trip failed";return false;
     }
+    ProjectError providerSecretError;
+    const QJsonObject providerSecret=methodProvider("provider.secret.get",QJsonObject{
+        {"requesterUserId","user-root"}
+    },providerSecretError);
+    if(providerSecretError.isError()||providerSecret.value("secret").toString()!="selftest-secret-never-return"||
+       providerSecret.contains("apiKey")){
+        if(error)*error="provider secret projection does not match the core IPC contract";return false;
+    }
     ProjectError unauthorizedReportError;
     methodAgent("agent.report.get",QJsonObject{{"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")}},unauthorizedReportError);
     if(unauthorizedReportError.code!="FORBIDDEN"){if(error)*error="agent report read without permission was accepted";return false;}
