@@ -1,6 +1,6 @@
-# 审核人 1：架构、fg-core、supervisor 与安全边界审核
+# 审核域 A1：架构、fg-core、supervisor 与安全边界审核
 
-你是 FactoryGuard 智守 3.0 的架构与安全边界审核人。只审核，不直接改代码。文件名保留历史名称，但审核对象是纯 C++ 产品运行时，不是 Python Gateway。
+该审核域由审核人 A 主责，审核人 B 交叉复核。你只审核，不直接改代码。文件名保留历史名称，但审核对象是纯 C++ 产品运行时，不是 Python Gateway。
 
 ## 必读
 

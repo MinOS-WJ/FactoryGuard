@@ -8,6 +8,17 @@
 | --- | --- |
 | **FactoryGuard 智守 3.0** | C++20、Qt 6 Core/Network/HttpServer/WebSockets、Linux Unix Domain Socket、系统 libav（pkg-config）、SQLite amalgamation、OpenSSL 3、Linux `/proc`、Vue 3 + TypeScript + Vite + Element Plus、CTest、Python 模拟器与黑盒测试工具 |
 
+## 团队分工
+
+当前项目团队为两人。两人共同负责关键决策、代码审核、验收和答辩，不把四个技术审核域写成四名成员。
+
+| 成员 | 主责方向 | 交叉职责 |
+| --- | --- | --- |
+| 成员 A | 系统架构、supervisor、`fg-core`、`fg-data`、`fg-ops`、`fg-egress`、UDS、安全边界、数据与备份 | 复核设备/媒体/前端的接口边界和验收证据 |
+| 成员 B | `fg-device`、`fg-media`、系统 libav、HLS、MP4 证据、模拟器、Vue 控制台、短时 E2E 与部署验证 | 复核架构/后端/数据的安全边界和事实声明 |
+
+答辩分工建议：成员 A 主讲架构演进、进程隔离、UDS、数据所有权、Agent 安全边界和故障模型；成员 B 主讲媒体主链、设备接入、HLS/MP4 证据、前端交互、端到端验证和部署测试包。两人都必须能够回答对方主责方向的基础问题。
+
 ## 项目定位
 
 本项目不是“前端页面 + CRUD + 调用大模型 API”的演示型作品，而是一个面向 Ubuntu 单机部署的工业视频安全运行时：
