@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Verify a configured external LLM provider against a fresh C++ runtime."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import sys
+import time
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+
+DEFAULT_BASE_URL = "http://127.0.0.1:19996"
+DEFAULT_PROVIDER_URL = "https://api.deepseek.com/v1"
+DEFAULT_MODEL = "deepseek-chat"
+SECRET_ENV = "FG_LLM_API_KEY"
+
+
+class ProviderSmokeError(RuntimeError):
+    """A sanitized provider smoke-test failure."""
+
+
+def _json_object(response: httpx.Response, label: str) -> dict[str, Any]:
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ProviderSmokeError(f"{label}: response is not JSON") from exc
+    if not isinstance(payload, dict):
+        raise ProviderSmokeError(f"{label}: response is not a JSON object")
+    return cast(dict[str, Any], payload)
+
+
+def _require_status(response: httpx.Response, expected: int, label: str) -> dict[str, Any]:
+    if response.status_code != expected:
+        code = "unknown"
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                error = body.get("error")
+                if isinstance(error, dict) and isinstance(error.get("code"), str):
+                    code = error["code"]
+        except ValueError:
+            pass
+        raise ProviderSmokeError(f"{label}: HTTP {response.status_code}, code={code}")
+    return _json_object(response, label)
+
+
+def _wait_ready(client: httpx.Client, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            response = client.get("/health")
+            if response.status_code == 200:
+                body = _json_object(response, "health")
+                if body.get("status") == "READY":
+                    return
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.5)
+    raise ProviderSmokeError("runtime did not become READY")
+
+
+def _bootstrap_and_login(
+    client: httpx.Client, data_dir: Path
+) -> tuple[str, dict[str, str]]:
+    key_path = data_dir / ".bootstrap-key"
+    if not key_path.is_file():
+        raise ProviderSmokeError("fresh runtime bootstrap key is missing")
+    bootstrap_key = key_path.read_text(encoding="utf-8").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{32}", bootstrap_key) is None:
+        raise ProviderSmokeError("fresh runtime bootstrap key has an invalid format")
+
+    status = _require_status(client.get("/api/bootstrap/status"), 200, "bootstrap status")
+    if status.get("initialized") is not False:
+        raise ProviderSmokeError("provider smoke requires a fresh, uninitialized runtime")
+
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    _require_status(
+        client.post(
+            "/api/bootstrap/root",
+            headers={"X-FactoryGuard-Setup": "1"},
+            json={
+                "username": "root",
+                "displayName": "FactoryGuard Provider Smoke",
+                "password": password,
+                "bootstrapKey": bootstrap_key,
+            },
+        ),
+        200,
+        "bootstrap root",
+    )
+    login = _require_status(
+        client.post("/api/auth/login", json={"username": "root", "password": password}),
+        200,
+        "root login",
+    )
+    csrf_token = login.get("csrfToken")
+    if not isinstance(csrf_token, str) or not csrf_token:
+        raise ProviderSmokeError("root login did not return a CSRF token")
+    return csrf_token, {"X-CSRF-Token": csrf_token}
+
+
+def _assert_no_secret(body: bytes, secret: bytes, label: str) -> None:
+    if secret in body:
+        raise ProviderSmokeError(f"{label} contains the provider API key")
+
+
+def _scan_runtime_files(paths: list[Path], secret: bytes) -> int:
+    scanned = 0
+    for root in paths:
+        if not root.exists():
+            continue
+        for path in root.rglob("*"):
+            if not path.is_file() or path.stat().st_size > 64 * 1024 * 1024:
+                continue
+            if secret in path.read_bytes():
+                raise ProviderSmokeError(f"provider API key leaked into runtime file {path.name}")
+            scanned += 1
+    return scanned
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Run a sanitized DeepSeek/OpenAI-compatible Provider smoke test against "
+            "a fresh seven-process FactoryGuard runtime."
+        )
+    )
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--provider-url", default=DEFAULT_PROVIDER_URL)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--secret-env", default=SECRET_ENV)
+    parser.add_argument("--startup-timeout", type=float, default=30.0)
+    parser.add_argument("--json", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    secret = os.environ.get(str(args.secret_env), "")
+    if not secret:
+        raise ProviderSmokeError(f"set {args.secret_env} in the process environment")
+    secret_bytes = secret.encode("utf-8")
+    responses: list[bytes] = []
+
+    with httpx.Client(base_url=str(args.base_url), timeout=150.0, follow_redirects=False) as client:
+        _wait_ready(client, float(args.startup_timeout))
+        csrf_token, csrf_headers = _bootstrap_and_login(client, cast(Path, args.data_dir))
+        headers = {"Content-Type": "application/json", **csrf_headers}
+        session_headers = {"X-CSRF-Token": csrf_token}
+
+        saved = client.put(
+            "/api/agent/provider",
+            headers=headers,
+            json={
+                "providerMode": "chat_completions",
+                "baseUrl": str(args.provider_url),
+                "model": str(args.model),
+                "apiKey": secret,
+                "timeoutSeconds": 120,
+                "maxOutputTokens": 4096,
+                "enabled": True,
+            },
+        )
+        responses.append(saved.content)
+        saved_body = _require_status(saved, 200, "save provider")
+        if saved_body.get("saved") is not True or saved_body.get("hasApiKey") is not True:
+            raise ProviderSmokeError("provider save did not report persisted API key state")
+
+        configured = client.get("/api/agent/provider", headers=session_headers)
+        responses.append(configured.content)
+        configured_body = _require_status(configured, 200, "read provider")
+        if configured_body.get("enabled") is not True or configured_body.get("hasApiKey") is not True:
+            raise ProviderSmokeError("provider read-back is not configured and enabled")
+
+        probe = client.post("/api/agent/provider/test", headers=headers, json={})
+        responses.append(probe.content)
+        probe_body = _require_status(probe, 200, "provider connectivity test")
+        if probe_body.get("ok") is not True:
+            raise ProviderSmokeError("provider connectivity test did not report ok=true")
+
+        report = client.post(
+            "/api/agent/reports/run",
+            headers=headers,
+            json={"reportType": "situation", "siteId": "site-demo"},
+        )
+        responses.append(report.content)
+        report_body = _require_status(report, 200, "provider report run")
+        report_id = report_body.get("reportId")
+        mode = report_body.get("mode")
+        payload = report_body.get("report")
+        if not isinstance(report_id, str) or not report_id:
+            raise ProviderSmokeError("provider report run did not return reportId")
+        if mode != "llm":
+            raise ProviderSmokeError(f"provider report run used mode={mode!r}, expected 'llm'")
+        if not isinstance(payload, dict) or payload.get("generatedBy") != "llm":
+            raise ProviderSmokeError("provider report was not generated by the LLM renderer")
+
+        persisted = client.get(f"/api/agent/reports/{report_id}", headers=session_headers)
+        responses.append(persisted.content)
+        _require_status(persisted, 200, "persisted provider report")
+
+    for index, body in enumerate(responses):
+        _assert_no_secret(body, secret_bytes, f"HTTP response {index + 1}")
+    scanned = _scan_runtime_files(
+        [cast(Path, args.data_dir), cast(Path, args.run_dir)], secret_bytes
+    )
+
+    summary = {
+        "providerMode": "chat_completions",
+        "model": str(args.model),
+        "connectivity": "ok",
+        "reportMode": "llm",
+        "reportId": report_id,
+        "riskLevel": payload.get("riskLevel"),
+        "secretLeakChecks": len(responses) + scanned,
+    }
+    if bool(args.json):
+        print(json.dumps(summary, ensure_ascii=False))
+    else:
+        print(
+            "Provider smoke passed: "
+            f"model={summary['model']} reportMode=llm "
+            f"risk={summary['riskLevel']} leakChecks={summary['secretLeakChecks']}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ProviderSmokeError as exc:
+        print(f"provider smoke failed: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
