@@ -36,6 +36,24 @@ sudo apt-get -f install
 
 服务默认监听 `127.0.0.1:9995`，配置文件为 `/etc/factoryguard/factoryguard.env`。
 
+监听地址可以按现场需要修改：
+
+```bash
+sudoedit /etc/factoryguard/factoryguard.env
+sudo systemctl restart factoryguard.service
+sudo systemctl status factoryguard.service
+```
+
+局域网访问示例：
+
+```bash
+FG_HOST=0.0.0.0
+FG_PORT=9995
+FG_PUBLIC_ORIGIN=http://192.168.1.20:9995
+```
+
+`FG_HOST` 只接受 IP 地址。对外开放前必须配置防火墙；公网或不可信网络必须通过 TLS 反向代理，并把 `FG_PUBLIC_ORIGIN` 设置为浏览器实际访问的 HTTPS 地址。绑定 `0.0.0.0` 时不要使用自动生成的 `http://0.0.0.0:9995` 作为 Origin。
+
 ## 首次初始化
 
 首次启动会在 `/var/lib/factoryguard/` 生成一次性 bootstrap key 和模拟器 token，不会输出到终端或日志。由本机管理员读取：
@@ -57,6 +75,31 @@ sudo systemctl stop factoryguard.service
 
 系统不允许使用 `pkill -f` 或按进程名模糊匹配来停止产品进程。
 
+## 卸载备份
+
+推荐使用 purge：
+
+```bash
+sudo apt purge factoryguard
+```
+
+卸载前会停止并禁用服务，然后把数据库、密钥、媒体、证据、日志和配置复制到安装用户家目录：
+
+```text
+/home/<安装用户>/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
+/root/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
+```
+
+可以通过 `/etc/factoryguard/factoryguard.env` 中的绝对路径覆盖备份根目录：
+
+```bash
+FG_UNINSTALL_BACKUP_ROOT=/home/example/factoryguard-backups
+```
+
+只有在备份成功后，卸载才会清理 `/var/lib/factoryguard`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和安装程序残留。若备份失败，卸载返回失败并保留原数据，先处理磁盘空间或权限问题再重试。
+
+备份中包含数据库、密钥和证据，目录权限为 `0700`。不要上传到 Git、聊天工具、工单或普通共享目录。
+
 ## 布局
 
 ```text
@@ -66,13 +109,13 @@ sudo systemctl stop factoryguard.service
 /etc/factoryguard/factoryguard.env         非敏感配置（conffile）
 /lib/systemd/system/factoryguard.service   systemd 服务
 /usr/lib/sysusers.d/factoryguard.conf      系统用户声明
-/var/lib/factoryguard/                     运行时数据，默认保留
-/run/factoryguard/                         PID、UDS 和 runtime manifest
+/var/lib/factoryguard/                     运行时数据，卸载时先备份再清理
+/run/factoryguard/                         PID、UDS 和 runtime manifest，卸载时清理
 ```
 
 ## 边界
 
 - 目标平台当前为 Ubuntu 26.04.x x86_64；没有完成 Ubuntu 22.04/24.04 回归。
 - 包内二进制动态链接系统 Qt 6、OpenSSL 和 libav；没有捆绑运行库。
-- 当前只验证了源码工作区构建、deb 解包和包内短时 smoke；真实 `apt` 安装、systemd 开机自启、重启恢复、升级/回滚和卸载后的数据保留尚需在目标机验收。
+- 当前只验证了源码工作区构建、deb 解包、包内短时 smoke 和维护脚本临时目录回归；真实 `apt` 安装、systemd 开机自启、重启恢复、升级/回滚及真实家目录卸载备份尚需在目标机验收。
 - 当前 AI 复审的 P0-1 UDS 来源白名单和 P0-2 密钥域分离问题仍未关闭；本安装包不改变这些安全门的结论。

@@ -118,18 +118,22 @@ Group=factoryguard
 ```bash
 FG_HOST=127.0.0.1
 FG_PORT=9995
+# FG_PUBLIC_ORIGIN=http://factoryguard.example.com:9995
 FG_COOKIE_SECURE=false
 FG_DATA_DIR=/var/lib/factoryguard
 FG_RUN_DIR=/run/factoryguard
 FG_BIN_DIR=/usr/lib/factoryguard/bin
 FG_WEB_ROOT=/usr/lib/factoryguard/web/dist
+# FG_UNINSTALL_BACKUP_ROOT=/home/example/factoryguard-backups
 ```
 
-生产环境必须由现场反向代理或后续 TLS 模块终止 HTTPS，并设置：
+监听配置规则：
 
-```bash
-FG_COOKIE_SECURE=true
-```
+- `FG_HOST` 是 `fg-core` 实际绑定的 IP 地址，默认只监听 `127.0.0.1`；需要局域网访问时可设置为 `0.0.0.0` 或指定网卡地址，修改后执行 `systemctl restart factoryguard.service`。
+- `FG_PORT` 是 TCP 监听端口，必须在 `1..65535` 范围内；修改时必须同步防火墙、反向代理和 `FG_PUBLIC_ORIGIN`。
+- `FG_PUBLIC_ORIGIN` 是浏览器实际访问的 `scheme://host[:port]`，用于 `fg-egress` 的 Origin allow-list。绑定 `0.0.0.0` 时不能依赖默认值，必须填写现场可访问地址。
+- 对局域网或公网开放监听前，必须先配置防火墙和 TLS 反向代理；不得直接把无 TLS 的 `0.0.0.0:9995` 暴露到不可信网络。
+- 生产环境必须由现场反向代理或后续 TLS 模块终止 HTTPS，并设置 `FG_COOKIE_SECURE=true`。
 
 升级流程：
 
@@ -141,13 +145,52 @@ sudo journalctl -u factoryguard.service --since "10 min ago"
 
 失败时可以使用上一版本的 `.deb` 重新安装，但数据库迁移和秘密文件兼容性仍应单独验收；本设计不宣称已完成自动回滚或跨版本数据库迁移。
 
-卸载：
+### 6.1 卸载备份与清理
+
+推荐使用 purge 完成卸载：
 
 ```bash
-sudo apt remove factoryguard
+sudo apt purge factoryguard
 ```
 
-`remove` 停止并禁用服务；`/var/lib/factoryguard` 默认保留，避免误删数据库、密钥和证据索引。若确需清理数据，必须由现场管理员单独确认后执行，不由包管理器自动删除。
+卸载流程如下：
+
+1. `prerm` 停止并禁用 systemd 服务，再把当前非敏感配置复制到运行数据的临时卸载目录；
+2. `postrm` 将 `/var/lib/factoryguard`、`/var/log/factoryguard` 和配置副本复制到家目录备份目录；
+3. 备份完成后，从备份副本生成 `BACKUP-INFO.txt`，确认目录和文件属于执行安装的用户；
+4. 只有备份成功才删除 `/var/lib/factoryguard`、`/var/log/factoryguard`、`/run/factoryguard`、`/etc/factoryguard` 和 `/usr/lib/factoryguard` 残留；
+5. 清理 `factoryguard` 系统用户和用户组，卸载包内 systemd unit、sysusers 声明和命令；
+6. 备份目录不随卸载删除，供重新安装、取证或人工恢复使用。
+
+默认备份根目录按照安装时的调用用户确定：
+
+```text
+/home/<安装用户>/factoryguard-backups/
+/root/factoryguard-backups/                 # 无 SUDO_USER 时
+```
+
+也允许在 `/etc/factoryguard/factoryguard.env` 中用绝对路径覆盖：
+
+```bash
+FG_UNINSTALL_BACKUP_ROOT=/home/<用户>/factoryguard-backups
+```
+
+实际备份目录形如：
+
+```text
+<backup-root>/factoryguard-backup-YYYYMMDDTHHMMSSZ.XXXXXX/
+├── BACKUP-INFO.txt
+├── config/
+│   └── factoryguard.env
+├── data/
+│   ├── factoryguard.db
+│   ├── .factoryguard.key
+│   ├── media/
+│   └── ...
+└── logs/
+```
+
+备份失败时，卸载必须返回失败并保留原数据目录，不能先删除再尝试备份。备份目录包含数据库、密钥和证据，默认权限必须为 `0700`，不得上传到 Git、聊天工具或普通共享目录。
 
 ## 7. 构建流程
 
@@ -194,6 +237,8 @@ dpkg-deb --contents testbuild-linux/deb/factoryguard_3.0.0-1_amd64.deb
 - 在真实 systemd 主机上执行 `systemctl enable --now`、重启和失败恢复；
 - 首次安装的用户创建、tmpfiles/状态目录权限和 conffile 升级；
 - 真实 `apt`/`dpkg` 安装、升级、回滚和卸载；
+- 监听地址改为 `0.0.0.0` 或指定网卡地址后的防火墙和浏览器访问；
+- 卸载脚本在临时文件树中的备份/清理回归，以及真实目标机上的家目录备份和用户删除；
 - 真实摄像头、慢客户端、模块崩溃、supervisor 自身故障；
 - 两小时稳定性和 Ubuntu 22.04/24.04 回归。
 
