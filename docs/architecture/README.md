@@ -18,8 +18,9 @@
 7. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、用户权限和秘密边界。
 8. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：业务对象、状态机、事务和数据流。
 9. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：编译、运行、二进制测试包和部署边界。
-10. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
-11. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：后续里程碑、门禁和停止条件。
+10. [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)：Ubuntu `.deb` 安装布局、systemd 生命周期和打包验证。
+11. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
+12. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：后续里程碑、门禁和停止条件。
 
 ## 2. 文档唯一职责
 
@@ -35,6 +36,7 @@
 | `FactoryGuard_智守3.0_可信模块身份与秘密边界.md` | IPC 身份推导、授权双门禁、Agent 写入范围、秘密保存 | 通用业务流程、构建命令 |
 | `FactoryGuard_智守3.0_数据流与业务设计.md` | 业务对象、状态、事务、数据责任和端到端业务流 | 当前验收结论、发布状态 |
 | `FactoryGuard_智守3.0_Ubuntu部署设计.md` | 工具链、构建、启动停止、二进制测试包和部署约束 | 业务状态机、历史迁移过程 |
+| `FactoryGuard_智守3.0_Debian打包设计.md` | Debian 包布局、systemd 生命周期、安装/升级边界和打包验收 | 业务状态机、逐路由实现状态 |
 | `FactoryGuard_智守3.0开发目标与实施计划.md` | 后续里程碑、执行顺序、验收门禁和退出条件 | 与状态文档重复的逐项完成表 |
 
 ## 3. 当前架构基线
@@ -84,7 +86,7 @@ testbuild-linux/FactoryGuard-<version>-linux-x86_64.tar.gz
 ./testbuild-linux/current/smoke-test.sh
 ```
 
-正式安装、systemd 服务化、HTTPS 终止、自动升级和跨发行版可移植包仍属于后续工作。
+已有由 `scripts/package_deb.sh` 组装的 `.deb` 安装包原型和 systemd unit；真实目标机 `dpkg` 安装、开机自启、升级/回滚、卸载保留数据、HTTPS 终止、自动升级和跨发行版可移植包仍属于后续工作。
 
 ## 5. 状态标记与维护规则
 

@@ -2,11 +2,11 @@
 
 > 文档版本：V3.0
 > 修订日期：2026-12-02
-> 文档职责：工具链、构建、启动停止、二进制部署测试包和部署边界
+> 文档职责：工具链、构建、启动停止、二进制测试包、`.deb` 安装包原型和部署边界
 > 当前实现状态：见 [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)
 > 架构决策：见 [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)
 
-目标平台为 Ubuntu 26.04.1 LTS x86_64。Ubuntu 22.04/24.04 只是后续兼容目标，尚未独立回归。本轮产物是**二进制部署测试包**，不是正式安装包。
+目标平台为 Ubuntu 26.04.1 LTS x86_64。Ubuntu 22.04/24.04 只是后续兼容目标，尚未独立回归。本轮同时提供**二进制部署测试包**和**可由 `dpkg` 安装的 `.deb` 原型**；后者用于冻结安装布局和 systemd 生命周期，不宣称已完成生产发布验收。
 
 ## 1. 部署目标与边界
 
@@ -14,13 +14,14 @@
 
 - 在 Ubuntu 26.04.1 x86_64 上从源码独立构建七个 C++ 工程和 Vue。
 - 将已编译二进制、Vue 生产构建和运行脚本组装到单一目录。
+- 将同一批产物组装为带 systemd unit、系统用户声明和 conffile 的 Debian 安装包原型。
 - 目标机不安装编译器、Node 或 Python 产品运行时，也能执行预检、启动、访问健康状态并停止。
 - 包内不携带数据库、密钥、日志、媒体、证据、FFmpeg CLI 或 MediaMTX。
 - 将部署成本作为可验证指标：记录解压到健康状态的耗时、动态依赖、包体积、空载/负载资源、模块重启时间和升级回滚人工步骤。
 
 本轮不包含：
 
-- systemd 服务、开机自启、正式安装/卸载/升级。
+- 真实目标机上的 `dpkg` 安装/升级/回滚/卸载、systemd 开机自启和失败恢复验收。
 - HTTPS 证书自动签发和反向代理配置。
 - Qt、OpenSSL、libav 动态库捆绑或跨发行版 AppImage。
 - 两小时稳定性、真实摄像头兼容性和异常故障注入验收。
@@ -42,9 +43,9 @@
 | SQLite | 3.54.1 amalgamation，仓库内固定，只由 `fg-data` 编译 |
 | Node/npm | 仅构建 Vue，不进入部署包 |
 
-包内 ELF 是动态链接二进制，依赖目标机系统 Qt、OpenSSL 和 libav。构建包的 `DEPENDENCIES.txt` 是从构建主机实际 `ldd` 结果生成的事实清单；不能用其他发行版或 Windows 动态库替代。
+包内 ELF 是动态链接二进制，依赖目标机系统 Qt、OpenSSL 和 libav。二进制测试包的 `DEPENDENCIES.txt` 来自构建主机实际 `ldd` 结果，`.deb` 的 `Depends` 由 `dpkg-shlibdeps` 从实际 ELF 计算；不能用其他发行版或 Windows 动态库替代。
 
-C++ + Linux 的目标是降低单位边缘节点的边际部署成本和运行不确定性，不等于“零依赖”或“开发成本更低”。在当前阶段，必须同时承认：目标机需要匹配 Ubuntu 26.04.x ABI 的 Qt、OpenSSL 和 libav；项目仍缺少正式性能基准、systemd 发布包和长期运维数据。具体成本结构和验收门禁见 [`../defense/07_工业化工程能力与技术深度.md`](../defense/07_工业化工程能力与技术深度.md)。
+C++ + Linux 的目标是降低单位边缘节点的边际部署成本和运行不确定性，不等于“零依赖”或“开发成本更低”。在当前阶段，必须同时承认：目标机需要匹配 Ubuntu 26.04.x ABI 的 Qt、OpenSSL 和 libav；项目已有 systemd 安装包骨架，但仍缺少真实系统安装验收、正式性能基准和长期运维数据。具体成本结构和验收门禁见 [`../defense/07_工业化工程能力与技术深度.md`](../defense/07_工业化工程能力与技术深度.md)。
 
 ## 3. 运行模型
 
@@ -215,6 +216,32 @@ testbuild-linux/
 - 压缩包名中的时间戳和 commit 来自实际构建。
 - 当前包不是跨发行版便携包；目标机必须兼容 Ubuntu 26.04.x x86_64 ABI。
 
+### 6.1 Debian 安装包原型
+
+构建并执行包内 smoke：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+./scripts/package_deb.sh
+./scripts/package_deb.sh --skip-build --smoke
+```
+
+默认输出 `testbuild-linux/deb/factoryguard_3.0.0-1_amd64.deb` 及 `.sha256`。安装布局为：
+
+```text
+/usr/lib/factoryguard/bin/                 七个 C++ 产品进程
+/usr/lib/factoryguard/web/dist/            Vue 生产构建
+/usr/lib/factoryguard/scripts/             启停、预检和包内 smoke
+/etc/factoryguard/factoryguard.env         systemd 环境文件，conffile
+/lib/systemd/system/factoryguard.service   systemd unit
+/usr/lib/sysusers.d/factoryguard.conf      factoryguard 系统用户
+/usr/bin/factoryguardctl                   运维入口
+/var/lib/factoryguard/                     首次运行时生成的数据和秘密
+/run/factoryguard/                         PID、UDS 和 runtime manifest
+```
+
+安装包由 `dpkg-deb` 直接组装，不引入 debhelper/sbuild；正式发布前应迁移到隔离构建、`lintian` 和签名流程。`factoryguardctl` 的 start/stop/restart/status 统一委托给 systemd，禁止在 systemd 管理之外再启动一套后台 supervisor。详细设计、维护脚本和未验收边界见 [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)。
+
 ## 7. 启动、停止与配置
 
 在包根目录启动：
@@ -305,6 +332,6 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 - 慢客户端背压、数据/媒体模块特定崩溃、模块服务端半关闭、二进制传输中断恢复、整机磁盘满/WAL 写满和 supervisor 自身故障；通用子模块连续两次 SIGKILL 后独立重启、控制客户端发送后立即断连、fg-core 对端响应帧中途断开、备份目标不可创建/在线备份失败及 HTTP 503 传播已有 CTest 证据。
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
 - Ubuntu 22.04/24.04 独立回归。
-- systemd、HTTPS 终止、正式安装包和自动升级。
+- `.deb` 在真实目标机的安装/升级/回滚/卸载、开机自启和故障恢复；HTTPS 终止和自动升级。
 
 验收事实、已知问题和未执行项必须同时参考 [`../testing/验收报告.md`](../testing/验收报告.md) 和 [`../testing/已知问题.md`](../testing/已知问题.md)。

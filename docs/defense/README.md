@@ -80,7 +80,7 @@
 | --- | --- |
 | 已实现并有本地验证 | 七进程启动与停止、UDS 星型通信、`fg-data` 独占 SQLite、`fg-media` 独占媒体文件、四路合成 RTSP/HLS、30 分钟四路稳定性观察、事件转险情、MP4 证据与 SHA-256、权限化 WebSocket、固定快照规则/Provider 报告、Provider 管理路由、DeepSeek 官方基础路径真实 smoke、Webhook allow-list、SMTP 底层传输与本地 SMTPS TLS 夹具、邮件草稿/自审核/一次性确认/Outbox 投递、数据库完整性与备份 |
 | 已设计，尚待实现和验证 | `POST /api/agent/chat` 固定意图自然语言问询、授权快照重建、citation/coverage 校验、前端邮件操作页和现场邮件演示流程 |
-| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、其他企业 Provider/代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、真实摄像头兼容矩阵、真实设备音频编码矩阵、浏览器端音频播放、两小时稳定性、异常故障注入、正式安装器和 systemd 发布包 |
+| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、其他企业 Provider/代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、真实摄像头兼容矩阵、真实设备音频编码矩阵、浏览器端音频播放、两小时稳定性、异常故障注入、真实目标机 `.deb` 安装/升级/回滚和 systemd 开机自启；已有包原型和 systemd unit |
 
 邮件 C++ 组件链已验证到 `CONFIRMED + queued`、Outbox SMTP 成功/拒绝/超时和状态持久化；前端页面、真实企业 SMTP 和现场投递仍未验收。现场不得把本地夹具或确认动作写成“邮件已发送”。
 
