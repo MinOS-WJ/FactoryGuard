@@ -28,7 +28,7 @@ cd /home/fgdev/workspace/FactoryGuard
 sudo apt install -y clang-tidy valgrind
 ```
 
-当前已验证环境为 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Ubuntu LLVM 21.1.8、Valgrind 3.26.0。Ubuntu 22.04/24.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立执行这些门禁。
+完整质量门禁已验证环境为 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Ubuntu LLVM 21.1.8、Valgrind 3.26.0。另在 Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）和 Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）的隔离环境中完成七模块从零 Release 构建与 12/12 CTest；尚未在这些发行版重复 sanitizer、Valgrind 和 clang-tidy。Ubuntu 22.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立执行。
 
 ## 3. 执行命令
 
@@ -92,9 +92,25 @@ Valgrind 运行时显式设置 `QT_ENABLE_REGEXP_JIT=0`。Qt 内嵌 PCRE2 的 JI
 
 本轮同时清理了 supervisor 未使用函数和测试聚合初始化警告。修复了 `fg-core` 的测试生命周期问题：`QTcpServer` 现在由 `QHttpServer` 接管所有权，WebSocket 测试在退出前等待 `disconnected` 信号并处理事件循环。修复后 `fg-core-selftest` 40 项、全部 12 项 CTest、Valgrind 和 clang-tidy 均通过，且没有引入 suppression。
 
+### 5.1 Qt 6.4 兼容验证
+
+`fg-core` 通过小型响应头兼容层同时支持 Qt 6.4 的 `request.value()` / `response.addHeader()` API 与新版 `QHttpHeaders`。Qt 6.4 的 `QHttpServer::bind()`、`serverPorts()`、missing handler 和 WebSocket 升级行为也已单独适配。
+
+安全边界：Qt 6.4 没有升级前 WebSocket verifier。`/ws/events` 会在 HTTP upgrade 完成后立即检查路径、Origin/Host、会话 Cookie 和 `auth.validate`；任一失败即关闭连接，不发送 hello，也不进入业务事件处理。新版 Qt 在握手阶段执行同等校验并拒绝非法升级。该差异是 API 能力边界，不应表述为 Qt 6.4 已完成“握手前拒绝”。
+
+```text
+Ubuntu 24.04 + GCC 13.2 + Qt 6.4.2 + libav 6.1
+  -> 7 modules clean Release build
+  -> 12/12 CTest passed
+
+Debian 12 + GCC 12.2 + Qt 6.4.2 + libav 5.1.9
+  -> 7 modules clean Release build
+  -> 12/12 CTest passed
+```
+
 ## 6. 尚未覆盖
 
 - 这些门禁验证的是当前 CTest、夹具和合成媒体路径，不等同于真实摄像头、真实企业 Provider、真实 SMTP/短信网关或长时间生产负载验收。
 - 尚未增加 ThreadSanitizer 系统性数据竞争门禁；Qt 事件循环、第三方 libav 和真实设备并发路径需要单独设计后再启用。
 - 尚未执行模糊测试、故障注入矩阵、整机磁盘满/WAL 写满、模块服务端半关闭和 supervisor 自身故障测试。
-- 尚未在 Ubuntu 22.04/24.04 或其他主流发行版重复部分析与内存检查。
+- Ubuntu 24.04 和 Debian 12 已完成兼容构建与 CTest，但尚未在这两个发行版重复 sanitizer、Valgrind 和 clang-tidy；Ubuntu 22.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立回归。

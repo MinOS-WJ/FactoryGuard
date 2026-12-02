@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态势平台。当前唯一实机基线为 Ubuntu 26.04.1 LTS；Ubuntu 22.04/24.04 尚未独立回归。
+FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。当前实机运行基线为 Ubuntu 26.04.1 LTS；七个 C++ 模块已在 Ubuntu 24.04 和 Debian 12 的独立环境中完成从零构建与 CTest。Ubuntu 22.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立回归。
 
 ## 当前状态
 
@@ -58,11 +58,13 @@ docs/                   架构、审核、测试和迁移文档
 C++ 产品构建使用宿主发行版的原生工具链，不携带独立 GCC/Clang：
 
 - Ubuntu 26.04.1 基线使用 GCC/G++ 15.2.0、CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1。
+- 2026-12-03 兼容构建记录：Ubuntu 24.04 使用 GCC 13.2、CMake 3.28、Qt 6.4.2、libav 6.1；Debian 12 使用 GCC 12.2、CMake 3.25、Qt 6.4.2、libav 5.1.9。两套环境均完成七个模块从零 Release 构建和 12/12 CTest。该结果证明源码和 API 兼容性，不等同于完整 sanitizer/Valgrind/clang-tidy 门禁、`.deb` 跨发行版部署或真实媒体/设备验收。
 - Qt 6 Core/Network/HttpServer/WebSockets 通过 `find_package(Qt6)` 查找。
 - OpenSSL 3 通过 `find_package(OpenSSL)` 查找。
 - libav/FFmpeg 通过 `pkg-config` 查找 `libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
 - SQLite 使用仓库内固定 amalgamation，只由 `fg-data` 编译和打开。
 - CMake 最低版本为 3.22，源码使用 C++20；Debian/Ubuntu、Fedora/RHEL、Arch、openSUSE 等发行版应使用其官方 GCC 或 Clang 开发包。
+- Qt 6.4 没有升级前 WebSocket 校验 API。该版本下 `/ws/events` 在 HTTP upgrade 完成后立即校验路径、Origin/Host、会话 Cookie 和 `auth.validate`；失败连接直接关闭，不发送 hello，也不进入业务事件处理。新版 Qt 使用升级前校验并可在握手阶段拒绝。
 - CMake 不依赖发行版专属路径；不同发行版只需提供上述系统开发库。当前自动验证基线仍是 Ubuntu 26.04.1，其他发行版结论必须有对应构建记录后才能写入验收事实。
 
 构建前检查原生依赖：
