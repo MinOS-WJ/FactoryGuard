@@ -21,7 +21,10 @@ http.interceptors.request.use((config) => {
 
 http.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<{ detail?: { message?: string; code?: string } }>) => {
+  (error: AxiosError<{
+    detail?: string | { message?: string; code?: string }
+    error?: string | { message?: string; code?: string }
+  }>) => {
     if (error.response?.status === 401 && window.location.pathname !== '/login') {
       window.location.assign('/login')
     }
@@ -31,9 +34,13 @@ http.interceptors.response.use(
 
 export function errorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
-    const detail = error.response?.data?.detail
+    const responseData = error.response?.data
+    const detail = responseData?.detail
     if (typeof detail === 'string') return detail
     if (detail?.message) return detail.message
+    const backendError = responseData?.error
+    if (typeof backendError === 'string') return backendError
+    if (backendError?.message) return backendError.message
     return error.message
   }
   return error instanceof Error ? error.message : '请求失败'

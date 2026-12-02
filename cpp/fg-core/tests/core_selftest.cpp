@@ -561,6 +561,7 @@ private slots:
     void agentRunFinishFailureDoesNotRemainRunning();
     void agentQueryDefaultsAndSituationPermission();
     void agentProviderRoutes();
+    void agentProviderRejectsUnlistedOrigin();
     void notificationEmailDraftRoutes();
     void notificationEmailSendRoute();
     void readOnlyBusinessRoutes();
@@ -1927,7 +1928,9 @@ void CoreSelftest::agentRunUsesProviderForLlmReport() {
                       {"alerts", QJsonArray{}}, {"summary", QJsonObject{}}}, {}, {}}});
     ScriptedIpcServer egressServer(
         QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")),
-        {{QStringLiteral("egress.llm.complete"), {}, {}, {},
+        {{QStringLiteral("egress.allowlist.check"),
+          QJsonObject{{"allowed", true}, {"origin", QStringLiteral("https://api.example.invalid:443")}}, {}, {}},
+         {QStringLiteral("egress.llm.complete"), {}, {}, {},
           [](const QJsonObject& request) {
               return QJsonObject{{"content", llmReportForRequest(request)},
                                  {"statusCode", 200}};
@@ -1967,7 +1970,9 @@ void CoreSelftest::agentRunUsesProviderForLlmReport() {
                           QStringLiteral("incident.list"), QStringLiteral("provider.config.get"),
                           QStringLiteral("provider.secret.get"), QStringLiteral("agent.report_create"),
                           QStringLiteral("agent.run.finish")}));
-    QCOMPARE(egressServer.methods, QStringList({QStringLiteral("egress.llm.complete")}));
+    QCOMPARE(egressServer.methods,
+             QStringList({QStringLiteral("egress.allowlist.check"),
+                          QStringLiteral("egress.llm.complete")}));
     const QJsonObject beginParams = dataServer.requests.at(1)
                                         .value(QStringLiteral("params")).toObject();
     const QString snapshotId = beginParams.value(QStringLiteral("snapshotId")).toString();
@@ -1980,7 +1985,7 @@ void CoreSelftest::agentRunUsesProviderForLlmReport() {
     QCOMPARE(finishParams.value(QStringLiteral("status")).toString(), QStringLiteral("DONE"));
     QCOMPARE(finishParams.value(QStringLiteral("error")).toString(), QString());
 
-    const QJsonObject egressParams = egressServer.requests.first()
+    const QJsonObject egressParams = egressServer.requests.at(1)
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(egressParams.value(QStringLiteral("model")).toString(), QStringLiteral("test-model"));
     QVERIFY(egressParams.value(QStringLiteral("prompt")).toString()
@@ -2037,7 +2042,9 @@ void CoreSelftest::agentRunFallsBackWhenProviderReportIsInvalid() {
                       {"alerts", QJsonArray{}}, {"summary", QJsonObject{}}}, {}, {}}});
     ScriptedIpcServer egressServer(
         QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")),
-        {{QStringLiteral("egress.llm.complete"),
+        {{QStringLiteral("egress.allowlist.check"),
+          QJsonObject{{"allowed", true}, {"origin", QStringLiteral("https://api.example.invalid:443")}}, {}, {}},
+         {QStringLiteral("egress.llm.complete"),
           QJsonObject{{"content", QStringLiteral("not-json")}, {"statusCode", 200}}, {}, {}}});
 
     for (ScriptedIpcServer* fixture :
@@ -2069,7 +2076,9 @@ void CoreSelftest::agentRunFallsBackWhenProviderReportIsInvalid() {
         QVERIFY2(fixture->wait(8000), "scripted fallback IPC server did not stop");
         QVERIFY2(fixture->failure.isEmpty(), qPrintable(fixture->failure));
     }
-    QCOMPARE(egressServer.methods, QStringList({QStringLiteral("egress.llm.complete")}));
+    QCOMPARE(egressServer.methods,
+             QStringList({QStringLiteral("egress.allowlist.check"),
+                          QStringLiteral("egress.llm.complete")}));
     const QJsonObject finishParams = dataServer.requests.at(6)
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(finishParams.value(QStringLiteral("status")).toString(), QStringLiteral("DEGRADED"));
@@ -2373,7 +2382,9 @@ void CoreSelftest::agentProviderRoutes() {
           QJsonObject{{"secret", QStringLiteral("provider-secret")}}}});
     ScriptedIpcServer egressServer(
         QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")),
-        {{QStringLiteral("egress.llm.complete"),
+        {{QStringLiteral("egress.allowlist.check"),
+          QJsonObject{{"allowed", true}, {"origin", QStringLiteral("https://provider.example:443")}}, {}, {}},
+         {QStringLiteral("egress.llm.complete"),
           QJsonObject{{"content", QStringLiteral("OK")}, {"statusCode", 200}}, {}, {}}});
     dataServer.start();
     egressServer.start();
@@ -2441,14 +2452,81 @@ void CoreSelftest::agentProviderRoutes() {
     QVERIFY(dataServer.methods.contains(QStringLiteral("provider.config.set")));
     QVERIFY(dataServer.methods.contains(QStringLiteral("provider.secret.get")));
     QCOMPARE(egressServer.methods,
-             QStringList({QStringLiteral("egress.llm.complete")}));
-    const QJsonObject egressParams = egressServer.requests.at(0)
+             QStringList({QStringLiteral("egress.allowlist.check"),
+                          QStringLiteral("egress.llm.complete")}));
+    const QJsonObject allowlistParams = egressServer.requests.at(0)
+                                            .value(QStringLiteral("params")).toObject();
+    QCOMPARE(allowlistParams.value(QStringLiteral("url")).toString(),
+             QStringLiteral("https://provider.example/v1"));
+    const QJsonObject egressParams = egressServer.requests.at(1)
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(egressParams.value(QStringLiteral("baseUrl")).toString(),
              QStringLiteral("https://provider.example/v1"));
     QCOMPARE(egressParams.value(QStringLiteral("apiKey")).toString(),
              QStringLiteral("provider-secret"));
     QCOMPARE(egressParams.value(QStringLiteral("maxOutputTokens")).toInt(), 32);
+}
+
+void CoreSelftest::agentProviderRejectsUnlistedOrigin() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-provider-allowlist-denied"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject rootContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-root")},
+                             {"username", QStringLiteral("root")},
+                             {"displayName", QStringLiteral("Root")},
+                             {"isRoot", true}}},
+        {"permissions", QJsonArray{}},
+        {"siteIds", QJsonArray{}},
+        {"authzVersion", 1}};
+    const QJsonObject providerConfig{
+        {"configured", true},
+        {"providerMode", QStringLiteral("chat_completions")},
+        {"baseUrl", QStringLiteral("https://not-allowlisted.example/v1")},
+        {"model", QStringLiteral("model-a")},
+        {"timeoutSeconds", 30},
+        {"maxOutputTokens", 512},
+        {"enabled", true},
+        {"hasApiKey", true}
+    };
+    DynamicIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("root-session"), rootContext}},
+        {{QStringLiteral("provider.config.get"), providerConfig}});
+    ScriptedIpcServer egressServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-egress.sock")),
+        {{QStringLiteral("egress.allowlist.check"),
+          QJsonObject{{"allowed", false}, {"origin", QString()}}, {}, {}}});
+    dataServer.start();
+    egressServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+    QVERIFY(egressServer.waitUntilReady());
+
+    CoreServer providerServer;
+    providerServer.setStaticRoot(tempDir_.path());
+    providerServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(providerServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const QList<QPair<QByteArray, QByteArray>> writeHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=root-session; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}};
+    const HttpResult rejected = request(
+        "POST", QStringLiteral("/api/agent/provider/test"), writeHeaders, QByteArrayLiteral("{}"),
+        providerServer.port());
+    QCOMPARE(rejected.status, 409);
+    QVERIFY(rejected.body.contains("PROVIDER_ORIGIN_NOT_ALLOWED"));
+    QVERIFY(rejected.body.contains("FG_EGRESS_ALLOWED_ORIGINS"));
+
+    dataServer.stop();
+    QVERIFY2(dataServer.wait(10000), "dynamic allow-list data IPC server did not stop");
+    QVERIFY2(egressServer.wait(6000), "allow-list rejection egress IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QVERIFY2(egressServer.failure.isEmpty(), qPrintable(egressServer.failure));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"),
+                          QStringLiteral("provider.config.get")}));
+    QVERIFY(!dataServer.methods.contains(QStringLiteral("provider.secret.get")));
+    QCOMPARE(egressServer.methods, QStringList({QStringLiteral("egress.allowlist.check")}));
 }
 
 void CoreSelftest::notificationEmailDraftRoutes() {

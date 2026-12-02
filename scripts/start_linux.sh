@@ -148,6 +148,11 @@ export FG_RUN_DIR="$RUN_DIR"
 export FG_IPC_DIR="$RUN_DIR"
 export FG_COOKIE_SECURE
 export FG_PUBLIC_ORIGIN="$PUBLIC_ORIGIN"
+# Conffiles are retained across package upgrades, so an older installation may
+# not yet contain the packaged DeepSeek origin. Keep the built-in default until
+# the administrator explicitly configures another Provider allow-list.
+FG_EGRESS_ALLOWED_ORIGINS="${FG_EGRESS_ALLOWED_ORIGINS:-https://api.deepseek.com:443}"
+export FG_EGRESS_ALLOWED_ORIGINS
 
 json_escape() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'

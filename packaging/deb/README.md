@@ -54,6 +54,27 @@ FG_PUBLIC_ORIGIN=http://192.168.1.20:9995
 
 `FG_HOST` 只接受 IP 地址。对外开放前必须配置防火墙；公网或不可信网络必须通过 TLS 反向代理，并把 `FG_PUBLIC_ORIGIN` 设置为浏览器实际访问的 HTTPS 地址。绑定 `0.0.0.0` 时不要使用自动生成的 `http://0.0.0.0:9995` 作为 Origin。
 
+## AI 服务配置
+
+使用应用 root 登录后进入“系统设置 → AI 服务配置”。可以填写 OpenAI Chat Completions 或 Responses 兼容接口、模型、接口地址、超时和最大输出 Token，并使用“保存并测试连接”验证出站链路。
+
+Provider API 密钥只能在页面中提交，由 `fg-data` 使用 AES-256-GCM 和权限为 `0600` 的本地主密钥加密保存。不要把密钥写入 `factoryguard.env`、命令行、日志或提交。
+
+默认非敏感配置已放行 DeepSeek：
+
+```bash
+FG_EGRESS_ALLOWED_ORIGINS=https://api.deepseek.com:443
+```
+
+该 allow-list 只接受 scheme、host 和 port，不能包含 `/v1` 等路径。`FG_PUBLIC_ORIGIN` 负责浏览器来源，`FG_EGRESS_ALLOWED_ORIGINS` 负责 Provider 出站目标，两者不能互相替代。使用自定义 Provider 时同时修改配置并重启服务：
+
+```bash
+sudoedit /etc/factoryguard/factoryguard.env
+sudo systemctl restart factoryguard.service
+```
+
+如果连接测试返回 `PROVIDER_ORIGIN_NOT_ALLOWED`，说明页面上填写的接口地址尚未加入该 allow-list。启用 AI 增强后，如果 Provider、网络或报告校验失败，系统仍会生成确定性的规则报告，不会中断态势分析。
+
 ## 首次初始化
 
 首次启动会在 `/var/lib/factoryguard/` 生成一次性 bootstrap key 和模拟器 token，不会输出到终端或日志。由本机管理员读取：

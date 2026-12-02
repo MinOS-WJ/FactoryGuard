@@ -2157,31 +2157,39 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
                     if (!providerConfig.value(QStringLiteral("hasApiKey")).toBool()) {
                         llmPathFailed = true;
                     } else {
-                        const QJsonObject secret = callData(
-                            QStringLiteral("provider.secret.get"),
-                            QJsonObject{{"requesterUserId", requesterId}}).result;
-                        const QString prompt = buildAgentPrompt(snapshot);
-                        if (prompt.isEmpty()) {
+                        const QString providerBaseUrl = providerConfig.value(QStringLiteral("baseUrl")).toString();
+                        const QJsonObject allowlist = callEgress(
+                            QStringLiteral("egress.allowlist.check"),
+                            QJsonObject{{"url", providerBaseUrl}}).result;
+                        if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
                             llmPathFailed = true;
                         } else {
-                            const QJsonObject providerResult = callEgress(
-                                QStringLiteral("egress.llm.complete"),
-                                QJsonObject{
-                                    {"baseUrl", providerConfig.value(QStringLiteral("baseUrl")).toString()},
-                                    {"providerMode", providerConfig.value(QStringLiteral("providerMode")).toString()},
-                                    {"model", providerConfig.value(QStringLiteral("model")).toString()},
-                                    {"apiKey", secret.value(QStringLiteral("secret")).toString()},
-                                    {"prompt", prompt},
-                                    {"timeoutSeconds", providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
-                                    {"maxOutputTokens", providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
-                                }).result;
-                            const AgentReportBuildResult llmReport = parseLlmReport(
-                                providerResult.value(QStringLiteral("content")).toString(), snapshot);
-                            if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
-                                reportResult = llmReport;
-                                reportMode = QStringLiteral("llm");
-                            } else {
+                            const QJsonObject secret = callData(
+                                QStringLiteral("provider.secret.get"),
+                                QJsonObject{{"requesterUserId", requesterId}}).result;
+                            const QString prompt = buildAgentPrompt(snapshot);
+                            if (prompt.isEmpty()) {
                                 llmPathFailed = true;
+                            } else {
+                                const QJsonObject providerResult = callEgress(
+                                    QStringLiteral("egress.llm.complete"),
+                                    QJsonObject{
+                                        {"baseUrl", providerBaseUrl},
+                                        {"providerMode", providerConfig.value(QStringLiteral("providerMode")).toString()},
+                                        {"model", providerConfig.value(QStringLiteral("model")).toString()},
+                                        {"apiKey", secret.value(QStringLiteral("secret")).toString()},
+                                        {"prompt", prompt},
+                                        {"timeoutSeconds", providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
+                                        {"maxOutputTokens", providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
+                                    }).result;
+                                const AgentReportBuildResult llmReport = parseLlmReport(
+                                    providerResult.value(QStringLiteral("content")).toString(), snapshot);
+                                if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
+                                    reportResult = llmReport;
+                                    reportMode = QStringLiteral("llm");
+                                } else {
+                                    llmPathFailed = true;
+                                }
                             }
                         }
                     }
@@ -2330,13 +2338,23 @@ QHttpServerResponse CoreServer::testAgentProvider(const QHttpServerRequest& requ
             throw HttpFailure{QHttpServerResponse::StatusCode::Conflict, "CONFLICT",
                               "provider API key is not configured"};
         }
+        const QString baseUrl = config.value(QStringLiteral("baseUrl")).toString();
+        const QJsonObject allowlist = callEgress(
+            QStringLiteral("egress.allowlist.check"),
+            QJsonObject{{"url", baseUrl}}).result;
+        if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
+            throw HttpFailure{
+                QHttpServerResponse::StatusCode::Conflict, "PROVIDER_ORIGIN_NOT_ALLOWED",
+                "provider origin is not allowed; add its scheme, host and port to "
+                "FG_EGRESS_ALLOWED_ORIGINS and restart factoryguard.service"};
+        }
         const QJsonObject secret = callData(
             QStringLiteral("provider.secret.get"),
             QJsonObject{{"requesterUserId", requesterId}}).result;
         const QJsonObject providerResult = callEgress(
             QStringLiteral("egress.llm.complete"),
             QJsonObject{
-                {"baseUrl", config.value(QStringLiteral("baseUrl")).toString()},
+                {"baseUrl", baseUrl},
                 {"providerMode", config.value(QStringLiteral("providerMode")).toString()},
                 {"model", config.value(QStringLiteral("model")).toString()},
                 {"apiKey", secret.value(QStringLiteral("secret")).toString()},

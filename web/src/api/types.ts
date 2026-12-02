@@ -140,6 +140,17 @@ export interface AgentCoverage {
   notes: string[]
 }
 
+export interface AgentReportListItem {
+  id: string
+  siteId: string
+  snapshotId: string
+  reportType: string
+  riskLevel: 'low' | 'medium' | 'high' | 'critical'
+  summary: string
+  generatedBy: 'llm' | 'rules'
+  publishedAt: string
+}
+
 export interface AgentReport {
   id: string
   runId: string
@@ -155,6 +166,25 @@ export interface AgentReport {
   coverage?: AgentCoverage
   status: string
   publishedAt: string
+}
+
+export interface AgentProviderConfig {
+  configured: boolean
+  providerMode?: 'responses' | 'chat_completions'
+  baseUrl?: string
+  model?: string
+  timeoutSeconds?: number
+  maxOutputTokens?: number
+  enabled?: boolean
+  hasApiKey?: boolean
+}
+
+export interface AgentProviderTestResult {
+  ok: boolean
+  providerMode: string
+  model: string
+  statusCode: number
+  outputBytes: number
 }
 
 export interface RuntimeModule {
