@@ -2,7 +2,7 @@
 
 > 文档状态：Ubuntu 短时全流程、30 分钟稳定性与二进制部署测试包基线
 > 快照日期：2026-12-02
-> 代码基线：`24572f0 test(provider): add sanitized external LLM smoke test`；远程状态不能替代本轮 Ubuntu 工作区验证。
+> 代码基线：`8ed7063 fix(supervisor): survive disconnected control clients`；最终二进制测试包也由该 clean worktree 构建。远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -32,7 +32,7 @@ factoryguard-supervisor
 | 能力 | 状态 | 当前事实 |
 | --- | --- | --- |
 | 七个独立 CMake 工程 | 已建立 | supervisor、fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 均可独立构建 |
-| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；supervisor manifest 拉起六个直接子模块与正常停止资源回收已通过短时黑盒流程；子模块连续两次 SIGKILL 后独立重启、PID/socket 回收已通过 supervisor CTest；磁盘满、模块服务端半关闭、慢客户端和 supervisor 自身故障未验证 |
+| supervisor 进程管理骨架 | 已实现主要能力 | 已支持 JSON manifest、依赖顺序、独立进程组、doctor 就绪门禁、启动/停止/重启、PID 文件、日志和 socket 清理；supervisor manifest 拉起六个直接子模块与正常停止资源回收已通过短时黑盒流程；子模块连续两次 SIGKILL 后独立重启、PID/socket 回收已通过 supervisor CTest；控制客户端发送后立即断连的 `SIGPIPE` + 缓冲 use-after-free 已修复并通过重复回归；磁盘满、模块服务端半关闭、慢客户端和 supervisor 自身故障未验证 |
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
@@ -44,7 +44,7 @@ factoryguard-supervisor
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
-| Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收。该产物不是正式安装包 |
+| Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收；最终包源提交 `8ed7063`，直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过。该产物不是正式安装包 |
 
 状态含义：
 
