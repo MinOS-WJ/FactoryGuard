@@ -16,7 +16,7 @@ INSTALL_DIR="${ROOT_PREFIX}/usr/lib/factoryguard"
 CTL_FILE="${ROOT_PREFIX}/usr/bin/factoryguardctl"
 UNIT_FILE="${ROOT_PREFIX}/lib/systemd/system/factoryguard.service"
 SYSUSERS_FILE="${ROOT_PREFIX}/usr/lib/sysusers.d/factoryguard.conf"
-MARKER="$DATA_DIR/.uninstall-backup-root"
+MARKER="$CONFIG_DIR/.uninstall-backup-root"
 
 config_value() {
     key="$1"

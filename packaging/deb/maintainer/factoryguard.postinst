@@ -8,8 +8,10 @@ if [ -n "$ROOT_PREFIX" ]; then
 fi
 
 DATA_DIR="${ROOT_PREFIX}/var/lib/factoryguard"
-ENV_FILE="${ROOT_PREFIX}/etc/factoryguard/factoryguard.env"
-MARKER="$DATA_DIR/.uninstall-backup-root"
+CONFIG_DIR="${ROOT_PREFIX}/etc/factoryguard"
+ENV_FILE="$CONFIG_DIR/factoryguard.env"
+# Keep privileged uninstall state outside the service-writable data directory.
+MARKER="$CONFIG_DIR/.uninstall-backup-root"
 
 config_value() {
     key="$1"
@@ -96,6 +98,7 @@ case "${1:-}" in
         else
             install -d -m 0700 "$DATA_DIR"
         fi
+        install -d -m 0755 "$CONFIG_DIR"
 
         # An explicit administrator setting wins. Otherwise infer the account
         # that invoked the package installation, with root as the safe fallback.
@@ -147,9 +150,6 @@ case "${1:-}" in
                 printf '%s\n' "$group_preexisting"
             } > "$marker_tmp"
             chmod 0600 "$marker_tmp"
-            if [ "$TEST_MODE" -eq 0 ]; then
-                chown factoryguard:factoryguard "$marker_tmp" 2>/dev/null || true
-            fi
             mv -f "$marker_tmp" "$MARKER"
         fi
 

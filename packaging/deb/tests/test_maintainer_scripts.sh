@@ -73,16 +73,20 @@ printf '%s\n' 'installed' > "$ROOT_PREFIX/lib/systemd/system/factoryguard.servic
 printf '%s\n' 'installed' > "$ROOT_PREFIX/usr/lib/sysusers.d/factoryguard.conf"
 
 "$POSTINST" configure
-[ -s "$ROOT_PREFIX/var/lib/factoryguard/.uninstall-backup-root" ] || {
+[ -s "$ROOT_PREFIX/etc/factoryguard/.uninstall-backup-root" ] || {
     echo "postinst did not write uninstall backup marker" >&2
     exit 1
 }
-[ "$(sed -n '4p' "$ROOT_PREFIX/var/lib/factoryguard/.uninstall-backup-root")" = "0" ] || {
+[ "$(sed -n '4p' "$ROOT_PREFIX/etc/factoryguard/.uninstall-backup-root")" = "0" ] || {
     echo "postinst did not record a package-created service user" >&2
     exit 1
 }
-[ "$(sed -n '5p' "$ROOT_PREFIX/var/lib/factoryguard/.uninstall-backup-root")" = "0" ] || {
+[ "$(sed -n '5p' "$ROOT_PREFIX/etc/factoryguard/.uninstall-backup-root")" = "0" ] || {
     echo "postinst did not record a package-created service group" >&2
+    exit 1
+}
+[ "$(stat -c '%a:%U' "$ROOT_PREFIX/etc/factoryguard/.uninstall-backup-root")" = "600:$(id -un)" ] || {
+    echo "uninstall backup marker must be root-owned and mode 0600" >&2
     exit 1
 }
 # Simulate the account created by systemd-sysusers after postinst recorded the
@@ -164,11 +168,11 @@ printf '%s\n' 'preserved-data' > "$PRESERVED_ROOT/var/lib/factoryguard/factorygu
 touch "$USER_STATE" "$GROUP_STATE"
 export FG_DEB_ROOT_PREFIX="$PRESERVED_ROOT"
 "$POSTINST" configure
-[ "$(sed -n '4p' "$PRESERVED_ROOT/var/lib/factoryguard/.uninstall-backup-root")" = "1" ] || {
+[ "$(sed -n '4p' "$PRESERVED_ROOT/etc/factoryguard/.uninstall-backup-root")" = "1" ] || {
     echo "postinst did not preserve pre-existing user provenance" >&2
     exit 1
 }
-[ "$(sed -n '5p' "$PRESERVED_ROOT/var/lib/factoryguard/.uninstall-backup-root")" = "1" ] || {
+[ "$(sed -n '5p' "$PRESERVED_ROOT/etc/factoryguard/.uninstall-backup-root")" = "1" ] || {
     echo "postinst did not preserve pre-existing group provenance" >&2
     exit 1
 }
