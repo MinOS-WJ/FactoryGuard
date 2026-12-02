@@ -81,16 +81,19 @@ bool callSupervisor(QLocalSocket& socket, const QString& method, QJsonObject* re
                              {"traceId", requestId}}}};
     const QByteArray payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
     if (socket.write(framed(payload)) < 0 || !socket.waitForBytesWritten(3000)) {
-        *error = QStringLiteral("cannot write supervisor request");
+        *error = QStringLiteral("cannot write %1 request").arg(method);
         return false;
     }
 
     QDeadlineTimer deadline(5000);
     QByteArray header;
-    if (!readExact(socket, 8, deadline, &header, error)) return false;
+    if (!readExact(socket, 8, deadline, &header, error)) {
+        *error = QStringLiteral("%1: %2").arg(method, *error);
+        return false;
+    }
     if (static_cast<quint8>(header[0]) != 0x01 || static_cast<quint8>(header[1]) != 0
         || static_cast<quint8>(header[2]) != 0 || static_cast<quint8>(header[3]) != 0) {
-        *error = QStringLiteral("invalid supervisor IPC frame header");
+        *error = QStringLiteral("%1: invalid supervisor IPC frame header").arg(method);
         return false;
     }
     const quint32 length = static_cast<quint8>(header[4])
@@ -98,25 +101,28 @@ bool callSupervisor(QLocalSocket& socket, const QString& method, QJsonObject* re
         | (static_cast<quint32>(static_cast<quint8>(header[6])) << 16)
         | (static_cast<quint32>(static_cast<quint8>(header[7])) << 24);
     if (length == 0 || length > static_cast<quint32>(factoryguard::supervisor::kMaxJsonFrameBytes)) {
-        *error = QStringLiteral("invalid supervisor IPC frame size");
+        *error = QStringLiteral("%1: invalid supervisor IPC frame size").arg(method);
         return false;
     }
     QByteArray responsePayload;
-    if (!readExact(socket, length, deadline, &responsePayload, error)) return false;
+    if (!readExact(socket, length, deadline, &responsePayload, error)) {
+        *error = QStringLiteral("%1: %2").arg(method, *error);
+        return false;
+    }
     const QJsonDocument response = QJsonDocument::fromJson(responsePayload);
     if (!response.isObject()) {
-        *error = QStringLiteral("supervisor returned invalid JSON");
+        *error = QStringLiteral("%1: supervisor returned invalid JSON").arg(method);
         return false;
     }
     const QJsonObject object = response.object();
     const QJsonValue responseError = object.value(QStringLiteral("error"));
     if (responseError.isObject()) {
         *error = responseError.toObject().value(QStringLiteral("message")).toString(
-            QStringLiteral("supervisor returned an error"));
+            QStringLiteral("%1: supervisor returned an error").arg(method));
         return false;
     }
     if (!object.value(QStringLiteral("result")).isObject()) {
-        *error = QStringLiteral("supervisor response has no result object");
+        *error = QStringLiteral("%1: supervisor response has no result object").arg(method);
         return false;
     }
     *result = object.value(QStringLiteral("result")).toObject();
@@ -196,6 +202,10 @@ int shutdownRunningSupervisor(const QString& runDirectory) {
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+    // A control client may close after sending a request but before the
+    // response is written. Make that race return EPIPE from write(2) instead
+    // of terminating the supervisor. Install after Qt initializes its sockets.
+    std::signal(SIGPIPE, SIG_IGN);
     QCoreApplication::setApplicationName(QString::fromLatin1(factoryguard::supervisor::kModuleName));
     QCoreApplication::setApplicationVersion(QString::fromLatin1(factoryguard::supervisor::kVersion));
 

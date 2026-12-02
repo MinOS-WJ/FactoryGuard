@@ -25,6 +25,7 @@
 #include <csignal>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <sys/socket.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -934,7 +935,7 @@ void SupervisorService::acceptConnections() {
             socket->deleteLater();
             continue;
         }
-        auto* buffer = new QByteArray;
+        auto buffer = std::make_shared<QByteArray>();
         connect(socket, &QLocalSocket::readyRead, this, [this, socket, buffer] {
             buffer->append(socket->readAll());
             while (true) {
@@ -962,7 +963,9 @@ void SupervisorService::acceptConnections() {
             }
         });
         connect(socket, &QLocalSocket::disconnected, socket, [socket, buffer] {
-            delete buffer;
+            // Keep the shared buffer alive if disconnect is emitted while the
+            // readyRead handler is still processing a frame.
+            Q_UNUSED(buffer);
             socket->deleteLater();
         });
     }
@@ -997,11 +1000,14 @@ void SupervisorService::handleFrame(QLocalSocket* socket, const QByteArray& payl
             shutdown = method == "supervisor.shutdown" && error.isEmpty();
         }
     }
-    const bool responseSent = sendResponse(socket, id, result, error);
+    bool responseSent = sendResponse(socket, id, result, error);
     if (shutdown) {
         // The shutdown response must reach the control client before the event
         // loop stops. A plain flush() only queues the bytes in the socket and
         // racing QCoreApplication::quit() can close the connection first.
+        if (responseSent && socket->bytesToWrite() > 0) {
+            responseSent = socket->waitForBytesWritten(1000);
+        }
         if (!responseSent) {
             QFile file(QDir(runtimeDirectory_).filePath("supervisor-errors.log"));
             if (file.open(QIODevice::Append)) {
@@ -1022,9 +1028,10 @@ bool SupervisorService::sendResponse(QLocalSocket* socket, const QJsonValue& id,
                                {"result", error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
                                {"error", error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error)}};
     const QByteArray payload = frame(QJsonDocument(response).toJson(QJsonDocument::Compact));
+    if (socket->state() != QLocalSocket::ConnectedState) return false;
     if (socket->write(payload) != payload.size()) return false;
     socket->flush();
-    return socket->bytesToWrite() == 0 || socket->waitForBytesWritten(1000);
+    return socket->bytesToWrite() == 0;
 }
 
 QJsonObject SupervisorService::dispatch(const QString& method, const QJsonObject& params,

@@ -145,6 +145,7 @@ private slots:
     void readyGateFailureRollsBack();
     void sigkillRestartsCleanly();
     void shutdownResponsePrecedesExit();
+    void brokenControlClientDoesNotTerminateSupervisor();
     void supervisorDeathTerminatesModules();
 };
 
@@ -406,6 +407,71 @@ void SupervisorSelftest::shutdownResponsePrecedesExit() {
     QCOMPARE(response.value("id").toString(), QStringLiteral("shutdown-1"));
     QVERIFY(response.value("error").isNull());
     QCOMPARE(response.value("result").toObject().value("stopping").toBool(), true);
+
+    QVERIFY2(supervisor.waitForFinished(15000), "supervisor did not exit after shutdown response");
+    QCOMPARE(supervisor.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(supervisor.exitCode(), 0);
+}
+
+void SupervisorSelftest::brokenControlClientDoesNotTerminateSupervisor() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, completeFormalModules(record)));
+    const QString runDir = QDir(temp.path()).filePath("run");
+    QVERIFY(QDir().mkpath(runDir));
+    QFile::setPermissions(runDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                     | QFileDevice::ExeOwner);
+
+    const QString supervisorExecutable = QDir(QCoreApplication::applicationDirPath())
+                                             .filePath(QStringLiteral("factoryguard-supervisor"));
+    QVERIFY2(QFileInfo(supervisorExecutable).isExecutable(), qPrintable(supervisorExecutable));
+    QProcess supervisor;
+    supervisor.setProgram(supervisorExecutable);
+    supervisor.setArguments({QStringLiteral("--manifest"), manifestPath,
+                             QStringLiteral("--run-dir"), runDir});
+    supervisor.setProcessChannelMode(QProcess::ForwardedChannels);
+    supervisor.start();
+    QVERIFY2(supervisor.waitForStarted(5000), qPrintable(supervisor.errorString()));
+
+    const QString socketPath = QDir(runDir).filePath(QStringLiteral("factoryguard-supervisor.sock"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(socketPath), 10000);
+
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        QLocalSocket socket;
+        socket.connectToServer(socketPath);
+        QVERIFY2(socket.waitForConnected(3000), qPrintable(socket.errorString()));
+        const QByteArray request = frameRequest(
+            QStringLiteral("status-%1").arg(attempt), QStringLiteral("supervisor.status"));
+        QCOMPARE(socket.write(request), request.size());
+        QVERIFY(socket.waitForBytesWritten(3000));
+        socket.abort();
+        QTest::qWait(20);
+        QVERIFY2(supervisor.state() == QProcess::Running,
+                 qPrintable(QStringLiteral("supervisor exited after broken control client %1: %2")
+                                .arg(attempt)
+                                .arg(supervisor.errorString())));
+    }
+
+    QLocalSocket healthySocket;
+    healthySocket.connectToServer(socketPath);
+    QVERIFY2(healthySocket.waitForConnected(3000), qPrintable(healthySocket.errorString()));
+    const QByteArray statusRequest =
+        frameRequest(QStringLiteral("healthy-status"), QStringLiteral("supervisor.status"));
+    QCOMPARE(healthySocket.write(statusRequest), statusRequest.size());
+    QVERIFY(healthySocket.waitForBytesWritten(3000));
+    QJsonObject response;
+    QVERIFY2(readResponse(healthySocket, &response), "supervisor did not recover after broken clients");
+    QCOMPARE(response.value("id").toString(), QStringLiteral("healthy-status"));
+    QVERIFY(response.value("error").isNull());
+
+    const QByteArray shutdownRequest =
+        frameRequest(QStringLiteral("shutdown-after-broken-clients"), QStringLiteral("supervisor.shutdown"));
+    QCOMPARE(healthySocket.write(shutdownRequest), shutdownRequest.size());
+    QVERIFY(healthySocket.waitForBytesWritten(3000));
+    QVERIFY2(readResponse(healthySocket, &response), "timed out waiting for supervisor.shutdown response");
+    QVERIFY(response.value("error").isNull());
 
     QVERIFY2(supervisor.waitForFinished(15000), "supervisor did not exit after shutdown response");
     QCOMPARE(supervisor.exitStatus(), QProcess::NormalExit);
