@@ -4,7 +4,7 @@
 - 版本号：3054001
 - 源码日期：2026-10-16
 - 来源：https://www.sqlite.org/download.html
-- 来源包：`vendor/downloads/sqlite-amalgamation-3540100.zip`
+- 来源包：`sqlite-amalgamation-3540100.zip`（仅作为本地下载缓存，不提交版本库）
 - 来源包 SHA-256：`0A9C8E34352DAD46006AA82836D5383BFF9DC6BC9CE5A60553C05AA30E6AD1F9`
 - 许可证：SQLite public domain，详见 `LICENSE.txt`
 

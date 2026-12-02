@@ -23,6 +23,9 @@ web/node_modules/
 web/dist/
 web/.vite/
 web/.env.local
+web/playwright-report/
+web/test-results/
+web/blob-report/
 
 # Local portable development runtimes and caches, never committed
 /.tools/
@@ -56,8 +59,8 @@ config/*.local.json
 config/launcher.json
 
 # Vendored/downloaded binaries
-vendor/downloads/*
-!vendor/downloads/README.md
+# 本地第三方下载缓存，只用于开发，不提交版本库。
+vendor/downloads/
 simulators/media/*
 !simulators/media/README.md
 

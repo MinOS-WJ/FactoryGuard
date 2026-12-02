@@ -31,6 +31,7 @@ export FACTORYGUARD_PYTHON_HOME="$_FG_PYTHON_HOME"
 export PATH="$_FG_ROOT/.venv/bin:$_FG_NODE_HOME/bin:$PATH"
 export npm_config_cache="$_FG_ROOT/.tools/cache/npm"
 export PIP_CACHE_DIR="$_FG_ROOT/.tools/cache/pip"
+export PLAYWRIGHT_BROWSERS_PATH="$_FG_ROOT/.tools/playwright-browsers"
 export PYTHONNOUSERSITE=1
 hash -r 2>/dev/null || true
 

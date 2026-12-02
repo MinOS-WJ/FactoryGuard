@@ -9,6 +9,7 @@ TOOLS="$ROOT/.tools"
 FORCE=0
 NODE_HOME="$TOOLS/node-v${FG_NODE_VERSION}-linux-x64"
 PYTHON_HOME="$TOOLS/python-${FG_PYTHON_VERSION}+${FG_PYTHON_RELEASE}"
+PLAYWRIGHT_BROWSERS_PATH="$TOOLS/playwright-browsers"
 NODE_URL="https://nodejs.org/dist/v${FG_NODE_VERSION}/node-v${FG_NODE_VERSION}-linux-x64.tar.xz"
 PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${FG_PYTHON_RELEASE}/cpython-${FG_PYTHON_VERSION}%2B${FG_PYTHON_RELEASE}-x86_64-unknown-linux-gnu-install_only.tar.gz"
 
@@ -112,6 +113,7 @@ export PATH="$NODE_HOME/bin:$PATH"
 export npm_config_cache="$TOOLS/cache/npm"
 export PIP_CACHE_DIR="$TOOLS/cache/pip"
 export PYTHONNOUSERSITE=1
+export PLAYWRIGHT_BROWSERS_PATH
 
 if [[ ! -x "$ROOT/.venv/bin/python" ]] || ! grep -Fqx "home = $PYTHON_HOME/bin" "$ROOT/.venv/pyvenv.cfg" 2>/dev/null; then
   rm -rf -- "$ROOT/.venv"
@@ -127,9 +129,16 @@ echo "installing locked npm dependencies"
   npm ci --no-audit --no-fund
 )
 
+echo "installing Playwright Chromium into the project-local browser cache"
+(
+  cd "$ROOT/web"
+  ./node_modules/.bin/playwright install chromium
+)
+
 echo
 echo "project toolchain ready"
 echo "  node:   $(node --version)"
 echo "  npm:    $(npm --version)"
 echo "  python: $("$ROOT/.venv/bin/python" --version 2>&1)"
+echo "  browser: $PLAYWRIGHT_BROWSERS_PATH"
 echo "activate with: source scripts/activate_toolchain.sh"
