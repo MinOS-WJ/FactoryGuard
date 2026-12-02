@@ -164,7 +164,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已完成真实 smoke。
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - 两小时稳定性测试；30 分钟四路采样已完成，不能替代两小时结论。
-- Ubuntu 22.04/24.04 独立回归。
+- Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 的首次 CI 实际运行；Ubuntu 24.04、Debian 12 已有七模块从零构建与 12/12 CTest，完整质量门禁和实机部署仍只在 Ubuntu 26.04.1 验收。Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
 - 真实目标机 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动和故障恢复；安装与 `3.0.0-4 → 3.0.0-5` 升级已完成，HTTPS 终止和自动升级仍待完成。
 
 ## 5. 验证分层

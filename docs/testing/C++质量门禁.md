@@ -10,6 +10,7 @@
 | Valgrind Memcheck | Valgrind | 非法读写、未初始化值、definite/indirect leak | `scripts/test_cpp_valgrind.sh` |
 | C++ 静态分析 | clang-tidy | Clang analyzer、悬垂句柄、未检查 optional、use-after-move 等高信号缺陷 | `scripts/test_cpp_tidy.sh` |
 | 全量编排 | `verify_quality.sh` | 依次运行上述三项和 Playwright | `scripts/verify_quality.sh --all` |
+| Linux 原生构建兼容性 | 发行版 GCC/Clang + CMake/Ninja | 七个独立工程从零 Release 构建、12/12 CTest，以及发行版/编译器/Qt/libav 版本记录 | `scripts/test_cpp_linux_matrix.sh` |
 
 这些门禁使用七个模块各自的独立 CMake 工程和现有 CTest，不新增产品进程，不改变 supervisor 与模块之间的 IPC 边界。
 
@@ -19,6 +20,7 @@
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
+./scripts/install_linux_build_deps.sh
 ./scripts/check_linux_build_deps.sh
 ```
 
@@ -28,7 +30,7 @@ cd /home/fgdev/workspace/FactoryGuard
 sudo apt install -y clang-tidy valgrind
 ```
 
-完整质量门禁已验证环境为 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Ubuntu LLVM 21.1.8、Valgrind 3.26.0。另在 Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）和 Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）的隔离环境中完成七模块从零 Release 构建与 12/12 CTest；尚未在这些发行版重复 sanitizer、Valgrind 和 clang-tidy。Ubuntu 22.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立执行。
+完整质量门禁已验证环境为 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Ubuntu LLVM 21.1.8、Valgrind 3.26.0。另在 Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）和 Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）的隔离环境中完成七模块从零 Release 构建与 12/12 CTest；尚未在这些发行版重复 sanitizer、Valgrind 和 clang-tidy。Fedora、Arch、openSUSE 和 AlmaLinux 的 CI 构建矩阵已经提供，但首次实际运行前统一记为 `NOT RUN`。
 
 ## 3. 执行命令
 
@@ -36,6 +38,7 @@ sudo apt install -y clang-tidy valgrind
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
+FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh
 FG_JOBS=4 ./scripts/test_cpp_sanitizers.sh
 FG_JOBS=4 ./scripts/test_cpp_valgrind.sh
 FG_JOBS=4 ./scripts/test_cpp_tidy.sh
@@ -108,9 +111,21 @@ Debian 12 + GCC 12.2 + Qt 6.4.2 + libav 5.1.9
   -> 12/12 CTest passed
 ```
 
+### 5.2 Linux 发行版兼容构建矩阵
+
+2026-12-03 新增 `scripts/test_cpp_linux_matrix.sh`，不依赖 Node.js、Python、Vue 或已有构建目录，在全新目录中依次配置、构建并测试七个独立 CMake 工程，同时校验 CTest 总数。Ubuntu 26.04.1 最终复跑结果：
+
+```text
+Ubuntu 26.04.1 + GCC 15.2.0 + CMake 4.2.3 + Qt 6.10.2 + libav 62.3.100
+  -> 7/7 modules built
+  -> 12/12 CTest passed
+```
+
+Ubuntu 24.04 与 Debian 12 也已完成同口径的七模块从零构建和 12/12 CTest。`install_linux_build_deps.sh` 和 `.github/workflows/linux-build-matrix.yml` 已覆盖 Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10；除已实测发行版外，CI 矩阵尚未首次运行，不得写成通过。Ubuntu 22.04 和 RHEL 9 及更早版本没有满足要求的 Qt 6.4+ HttpServer 系统包，不在默认开箱构建支持范围内。
+
 ## 6. 尚未覆盖
 
 - 这些门禁验证的是当前 CTest、夹具和合成媒体路径，不等同于真实摄像头、真实企业 Provider、真实 SMTP/短信网关或长时间生产负载验收。
 - 尚未增加 ThreadSanitizer 系统性数据竞争门禁；Qt 事件循环、第三方 libav 和真实设备并发路径需要单独设计后再启用。
 - 尚未执行模糊测试、故障注入矩阵、整机磁盘满/WAL 写满、模块服务端半关闭和 supervisor 自身故障测试。
-- Ubuntu 24.04 和 Debian 12 已完成兼容构建与 CTest，但尚未在这两个发行版重复 sanitizer、Valgrind 和 clang-tidy；Ubuntu 22.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立回归。
+- Ubuntu 24.04 和 Debian 12 已完成兼容构建与 CTest，但尚未在这两个发行版重复 sanitizer、Valgrind 和 clang-tidy；Fedora、Arch、openSUSE 和 AlmaLinux 仅有 CI 配置，状态为 `NOT RUN`。Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。

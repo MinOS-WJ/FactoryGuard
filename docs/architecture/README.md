@@ -1,7 +1,7 @@
 # FactoryGuard 智守 3.0 架构文档索引
 
 > 文档版本：V1.0
-> 修订日期：2026-12-02
+> 修订日期：2026-12-03
 > 适用基线：Ubuntu 26.04.1 LTS x64、C++20、Vue 3
 > 当前状态：纯 C++ 七进程短时视频主链和 30 分钟四路稳定性已验证；DeepSeek 官方基础路径已验证；两小时、真实摄像头和完整产品门禁仍未通过
 
@@ -66,11 +66,11 @@ factoryguard-supervisor
 
 详细决策见 ADR；实现状态见状态文档，不在本索引重复维护。
 
-## 4. Ubuntu 构建与部署测试包
+## 4. Linux 源码构建与 Ubuntu 部署测试包
 
-当前只支持 Ubuntu x86_64。唯一完整实机基线是 Ubuntu 26.04.1；Ubuntu 22.04/24.04 尚未独立回归。
+产品运行时当前只支持 Linux x86_64。完整实机与 `.deb` 基线是 Ubuntu 26.04.1；C++ 源码使用发行版原生编译器，Ubuntu 24.04 和 Debian 12 已完成七模块从零构建与 12/12 CTest。Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 已有 CI 构建矩阵，但首次实际运行前状态为 `NOT RUN`。Ubuntu 22.04 和 RHEL 9 及更早版本缺少满足要求的 Qt 6.4+ HttpServer 系统包，不在默认开箱构建支持范围内。
 
-源码构建统一输出到 `cpp/<module>/build/`，七个工程均独立配置、构建和测试。用户部署测试包由 `scripts/package_linux.sh` 组装到：
+兼容构建可通过 `scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由 `scripts/test_cpp_linux_matrix.sh` 在全新目录配置、构建和测试七个独立工程。日常构建仍可输出到 `cpp/<module>/build/`。用户部署测试包由 `scripts/package_linux.sh` 组装到：
 
 ```text
 testbuild-linux/FactoryGuard-<version>-<commit>-<timestamp>-linux-x86_64/
@@ -81,6 +81,8 @@ testbuild-linux/FactoryGuard-<version>-linux-x86_64.tar.gz
 该产物是**二进制部署测试包**，不是正式安装包。它包含七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本、构建信息和动态依赖清单；不包含 Python 产品运行时、SQLite 数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。包内二进制动态依赖目标机的 Qt 6、OpenSSL 和 libav，因此目标 ABI 必须与 Ubuntu 26.04.x x86_64 兼容。
 
 ```bash
+./scripts/install_linux_build_deps.sh
+FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh
 ./scripts/package_linux.sh --skip-build --smoke
 ./testbuild-linux/current/preflight.sh
 ./testbuild-linux/current/smoke-test.sh

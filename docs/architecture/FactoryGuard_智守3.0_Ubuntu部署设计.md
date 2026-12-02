@@ -1,12 +1,12 @@
 # FactoryGuard 智守 3.0 Ubuntu 部署设计
 
-> 文档版本：V3.0
-> 修订日期：2026-12-02
+> 文档版本：V3.1
+> 修订日期：2026-12-03
 > 文档职责：工具链、构建、启动停止、二进制测试包、`.deb` 安装包原型和部署边界
 > 当前实现状态：见 [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)
 > 架构决策：见 [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)
 
-目标平台为 Ubuntu 26.04.1 LTS x86_64。Ubuntu 22.04/24.04 只是后续兼容目标，尚未独立回归。C++ 源码构建使用发行版原生 GCC/Clang、CMake 和系统开发库，不绑定 Ubuntu 专属编译路径；Fedora/RHEL、Arch、openSUSE 等发行版的可用性必须在对应构建环境验证后记录。本轮同时提供**二进制部署测试包**和**可由 `dpkg` 安装的 `.deb` 原型**；后者用于冻结安装布局和 systemd 生命周期，不宣称已完成生产发布验收。
+`.deb` 与完整实机目标平台为 Ubuntu 26.04.1 LTS x86_64。C++ 源码构建使用发行版原生 GCC/Clang、CMake 和系统开发库，不绑定 Ubuntu 专属编译路径；Ubuntu 24.04 和 Debian 12 已完成七模块从零构建与 12/12 CTest，Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 已提供 CI 构建矩阵但尚未首次实际运行。Ubuntu 22.04 和 RHEL 9 及更早版本缺少要求的 Qt 6.4+ HttpServer 系统包，不在默认开箱构建支持范围内。本轮同时提供**二进制部署测试包**和**可由 `dpkg` 安装的 `.deb` 原型**；后者用于冻结安装布局和 systemd 生命周期，不宣称已完成生产发布验收。
 
 ## 1. 部署目标与边界
 
@@ -21,6 +21,7 @@
 
 本轮不包含：
 
+- 在 Ubuntu 26.04.x x86_64 之外验证 `.deb` 运行库兼容性；当前 `.deb` 不跨发行版便携。
 - 真实目标机上的 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动和失败恢复验收；安装与覆盖升级已完成。
 - HTTPS 证书自动签发和反向代理配置。
 - Qt、OpenSSL、libav 动态库捆绑或跨发行版 AppImage。
@@ -326,6 +327,7 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 - `.deb` 安装包原型构建、解包布局、可配置监听 preflight、包内七进程 smoke、systemd unit 静态校验、维护脚本临时目录回归和最终包 SHA-256 校验；最终原型由 clean worktree `0c26b3c` 构建，SHA-256 为 `1c421eb5924852f53767013ae8f11af5dccea7533ebc928cd08c7c94367f8e51`。
 - 当前 `3.0.0-5` 最终重打包由 clean worktree `d7d159e` 构建，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`；包内 smoke、维护脚本回归、覆盖重装、systemd enabled/active、七进程 READY、health 和 bootstrap 状态均已复核。
 - supervisor 控制端发送后立即断连的 `SIGPIPE` + 连接缓冲 use-after-free 回归；32 个断连连接 × CTest 重复 10 轮通过。
+- `install_linux_build_deps.sh`、`test_cpp_linux_matrix.sh` 和 CI 构建矩阵入口；Ubuntu 26.04.1 最终脚本复跑完成 7/7 模块构建和 12/12 CTest，Ubuntu 24.04、Debian 12 已完成同口径七模块从零构建记录；Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 为 `NOT RUN`。
 
 未执行或未完成：
 
@@ -335,7 +337,7 @@ smoke 使用临时数据/运行目录和随机本地端口，不污染正式 `da
 - 真实摄像头 HLS AAC/非 AAC 编码矩阵、浏览器端音频播放和长时音画同步。
 - 慢客户端背压、数据/媒体模块特定崩溃、模块服务端半关闭、二进制传输中断恢复、整机磁盘满/WAL 写满和 supervisor 自身故障；通用子模块连续两次 SIGKILL 后独立重启、控制客户端发送后立即断连、fg-core 对端响应帧中途断开、备份目标不可创建/在线备份失败及 HTTP 503 传播已有 CTest 证据。
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
-- Ubuntu 22.04/24.04 独立回归。
+- Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 的首次 CI 实际运行；Ubuntu 24.04 与 Debian 12 已完成源码构建和 CTest，但未重复完整质量门禁与实机部署；Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
 - `.deb` 回滚、加固版 purge、重启后的开机自启和故障恢复；安装与 `3.0.0-4 → 3.0.0-5` 升级已完成，HTTPS 终止和自动升级仍未完成。
 
 验收事实、已知问题和未执行项必须同时参考 [`../testing/验收报告.md`](../testing/验收报告.md) 和 [`../testing/已知问题.md`](../testing/已知问题.md)。

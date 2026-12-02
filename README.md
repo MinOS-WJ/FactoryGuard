@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。当前实机运行基线为 Ubuntu 26.04.1 LTS；七个 C++ 模块已在 Ubuntu 24.04 和 Debian 12 的独立环境中完成从零构建与 CTest。Ubuntu 22.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立回归。
+FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。当前实机运行基线为 Ubuntu 26.04.1 LTS；七个 C++ 模块已在 Ubuntu 24.04 和 Debian 12 的独立环境中完成从零构建与 CTest。仓库提供 Ubuntu、Debian、Fedora、Arch、openSUSE 和 AlmaLinux 的 CI 构建矩阵；除已实测发行版外，CI 结果在首次运行前不记为验收事实。
 
 ## 当前状态
 
@@ -57,34 +57,29 @@ docs/                   架构、审核、测试和迁移文档
 
 C++ 产品构建使用宿主发行版的原生工具链，不携带独立 GCC/Clang：
 
+- 编译基线：CMake 3.22+、C++20、Qt 6.4+、OpenSSL 3、系统 libav/FFmpeg；使用发行版原生 GCC 或 Clang 和系统开发库。
 - Ubuntu 26.04.1 基线使用 GCC/G++ 15.2.0、CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1。
-- 2026-12-03 兼容构建记录：Ubuntu 24.04 使用 GCC 13.2、CMake 3.28、Qt 6.4.2、libav 6.1；Debian 12 使用 GCC 12.2、CMake 3.25、Qt 6.4.2、libav 5.1.9。两套环境均完成七个模块从零 Release 构建和 12/12 CTest。该结果证明源码和 API 兼容性，不等同于完整 sanitizer/Valgrind/clang-tidy 门禁、`.deb` 跨发行版部署或真实媒体/设备验收。
-- Qt 6 Core/Network/HttpServer/WebSockets 通过 `find_package(Qt6)` 查找。
-- OpenSSL 3 通过 `find_package(OpenSSL)` 查找。
-- libav/FFmpeg 通过 `pkg-config` 查找 `libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
+- Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）和 Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）已完成七模块从零 Release 构建和 12/12 CTest。该结果证明源码/API 兼容性，不等同于完整 sanitizer、Valgrind、clang-tidy、`.deb` 跨发行版部署或真实媒体/设备验收。
+- Qt 6 Core/Network/HttpServer/WebSockets 通过 `find_package(Qt6)` 查找；OpenSSL 通过 `find_package(OpenSSL)` 查找；libav 通过 `pkg-config` 查找 `libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
 - SQLite 使用仓库内固定 amalgamation，只由 `fg-data` 编译和打开。
-- CMake 最低版本为 3.22，源码使用 C++20；Debian/Ubuntu、Fedora/RHEL、Arch、openSUSE 等发行版应使用其官方 GCC 或 Clang 开发包。
+- CMake 不依赖发行版专属路径。`.github/workflows/linux-build-matrix.yml` 覆盖 Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10。
+- Ubuntu 22.04 和 RHEL 9 及更早版本未提供满足要求的 Qt 6.4+ HttpServer 系统开发包；需要额外部署 Qt 6.4+，否则不在开箱构建支持范围内。
 - Qt 6.4 没有升级前 WebSocket 校验 API。该版本下 `/ws/events` 在 HTTP upgrade 完成后立即校验路径、Origin/Host、会话 Cookie 和 `auth.validate`；失败连接直接关闭，不发送 hello，也不进入业务事件处理。新版 Qt 使用升级前校验并可在握手阶段拒绝。
-- CMake 不依赖发行版专属路径；不同发行版只需提供上述系统开发库。当前自动验证基线仍是 Ubuntu 26.04.1，其他发行版结论必须有对应构建记录后才能写入验收事实。
 
-构建前检查原生依赖：
+安装并检查原生依赖：
 
 ```bash
+./scripts/install_linux_build_deps.sh
 ./scripts/check_linux_build_deps.sh
 ```
 
-Ubuntu 安装示例：
+在全新目录构建七个 C++ 工程并运行 CTest：
 
 ```bash
-sudo apt update
-sudo apt install -y \
-  build-essential cmake ninja-build pkg-config git \
-  qt6-base-dev qt6-httpserver-dev qt6-websockets-dev \
-  libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
-  libssl-dev curl ffmpeg xvfb patchelf binutils
+FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh
 ```
 
-Fedora/RHEL、Arch 和 openSUSE 使用对应发行版的 GCC/Clang、CMake、Ninja、Qt 6 HttpServer/WebSockets、FFmpeg 和 OpenSSL 开发包。`check_linux_build_deps.sh` 会按实际 `pkg-config` 模块报告缺项，不绑定包管理器。
+`test_cpp_linux_matrix.sh` 不依赖 Node.js、Python、Vue 或已有构建目录，会打印发行版、编译器、CMake、Qt 和 libav 版本；默认成功或失败后都清理临时构建目录，`--keep-build` 可保留现场。CI 的完整发行版矩阵见 `.github/workflows/linux-build-matrix.yml`。
 
 Node.js 和 Python 不进入产品运行时，但开发环境固定到仓库内：
 
@@ -183,7 +178,7 @@ sudo systemctl status factoryguard.service
 sudo factoryguardctl preflight
 ```
 
-当前 `3.0.0-5` 包已在 Ubuntu 26.04.1 主机完成真实 `dpkg -i` 安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级：systemd enabled/active，七个产品进程全部 READY，监听 `127.0.0.1:9995`，`/health` 返回 HTTP 200，`/api/bootstrap/status` 返回 `initialized=false`、`keyRequired=true`；可配置监听、包内七进程 smoke、systemd unit 静态校验和维护脚本临时目录回归均已通过。维护脚本会把数据备份到安装用户家目录，只有备份成功后才会清理安装内容。此前 `3.0.0-2 → 3.0.0-3` 的真实安装证据仍保留在验收报告中。真实重启、回滚、加固版 purge 和 Ubuntu 22.04/24.04 回归仍未完成。当前 UDS 来源白名单与密钥域分离两个 P0 仍未关闭，因此该包只是可审查的安装包原型，不是生产安全发布包。完整设计见 `docs/architecture/FactoryGuard_智守3.0_Debian打包设计.md`，操作说明见 `packaging/deb/README.md`。
+当前 `3.0.0-5` 包已在 Ubuntu 26.04.1 主机完成真实 `dpkg -i` 安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级：systemd enabled/active，七个产品进程全部 READY，监听 `127.0.0.1:9995`，`/health` 返回 HTTP 200，`/api/bootstrap/status` 返回 `initialized=false`、`keyRequired=true`；可配置监听、包内七进程 smoke、systemd unit 静态校验和维护脚本临时目录回归均已通过。维护脚本会把数据备份到安装用户家目录，只有备份成功后才会清理安装内容。此前 `3.0.0-2 → 3.0.0-3` 的真实安装证据仍保留在验收报告中。真实重启、回滚和加固版 purge 仍未完成；Ubuntu 24.04 已完成源码构建回归，Ubuntu 22.04 因缺少 Qt 6.4+ HttpServer 系统包不在默认支持范围。当前 UDS 来源白名单与密钥域分离两个 P0 仍未关闭，因此该包只是可审查的安装包原型，不是生产安全发布包。完整设计见 `docs/architecture/FactoryGuard_智守3.0_Debian打包设计.md`，操作说明见 `packaging/deb/README.md`。
 
 ## Python 测试工具与前端
 

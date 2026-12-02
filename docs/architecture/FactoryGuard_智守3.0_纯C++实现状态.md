@@ -165,6 +165,7 @@ WS   /ws/events
 - `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件 `d2d35040-d6e2-49bd-b55b-ac570969c194`、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `15c7c14b-5725-42c2-b908-737ce25974cf`、integrity/backup `20261202045203335`、权限/场所边界和正常停止回收。
 - `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
 - `FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke` 在 clean worktree `d7d159e` 上复用已通过的七模块和 Vue 构建产物，重新完成维护脚本回归、包内七进程 smoke、停止回收和 SHA-256 校验；最终包为 `factoryguard_3.0.0-5_amd64.deb`，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`。同一主机此前已完成 `3.0.0-4 → 3.0.0-5` 覆盖升级，最终包又执行了 `3.0.0-5` 覆盖重装；systemd 为 enabled/active，七进程 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，`/api/bootstrap/status` 显示 `initialized=false`、`keyRequired=true`。历史 `3.0.0-3` 安装与升级证据保留在验收报告。
+- `scripts/test_cpp_linux_matrix.sh` 在 Ubuntu 26.04.1 上从全新目录完成 7/7 模块 Release 构建和 12/12 CTest；Ubuntu 24.04、Debian 12 已有同口径构建记录。`install_linux_build_deps.sh` 与 CI 配置覆盖 Ubuntu、Debian、Fedora、Arch、openSUSE 和 AlmaLinux；后四种发行版尚未首次实际运行，状态为 `NOT RUN`。
 
 仍未验证或未完成：
 
@@ -172,7 +173,7 @@ WS   /ws/events
 - 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
 - 通用 supervisor fixture 已覆盖子模块连续两次 SIGKILL 后独立重启；备份目标不可创建/在线备份失败语义已有 CTest，但整机磁盘满、SQLite WAL 写满、媒体盘写满、真实 `fg-data`/`fg-media` 特定崩溃语义、模块服务端半关闭、二进制传输中断恢复、慢客户端背压和 supervisor 自身故障仍未验证；fg-core 客户端对响应帧中途断开已有 CTest。
 - 两小时稳定性测试；当前仅完成 30 分钟四路稳定性观察。
-- Ubuntu 22.04/24.04、Fedora/RHEL、Arch 和 openSUSE 的 C++ 构建与质量门禁独立回归；当前只实测 Ubuntu 26.04.1。
+- Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 的首次 CI 实际运行；Ubuntu 24.04、Debian 12 已完成七模块从零构建与 CTest，但完整质量门禁和实机部署仍只在 Ubuntu 26.04.1 验收；Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
 - ThreadSanitizer、模糊测试和真实设备并发路径数据竞争检查尚未建立。
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
 - 真实目标机 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动、停止失败恢复、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；真实安装和 `3.0.0-4 → 3.0.0-5` 升级已完成。

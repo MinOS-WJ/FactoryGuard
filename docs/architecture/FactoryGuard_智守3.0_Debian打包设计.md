@@ -249,7 +249,7 @@ dpkg-deb --contents testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
 - 监听地址改为 `0.0.0.0` 或指定网卡地址后的防火墙和浏览器访问；
 - 新加固版安装包的真实家目录备份、`SHA256SUMS` 校验、特殊文件失败保护和用户删除；临时文件树回归已执行，加固前版本已真实 purge 一次，加固版真实 purge 仍需执行；
 - 真实摄像头、慢客户端、模块崩溃、supervisor 自身故障；
-- 两小时稳定性和 Ubuntu 22.04/24.04 回归。
+- 两小时稳定性；Ubuntu 24.04、Debian 12 已完成七模块从零构建与 CTest，但 `.deb` 仍只验收 Ubuntu 26.04.x x86_64，Fedora、Arch、openSUSE 和 AlmaLinux 的 CI 构建状态为 `NOT RUN`，Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
 
 ## 9. 与现有边界的关系
 
