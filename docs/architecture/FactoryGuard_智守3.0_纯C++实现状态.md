@@ -45,6 +45,7 @@ factoryguard-supervisor
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
 | Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收；最终包源提交 `8ed7063`，直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过。该产物不是正式安装包 |
+| Linux `.deb` 安装包原型 | 已验证（包原型） | `scripts/package_deb.sh` 组装七个 C++ ELF、Vue 构建、systemd unit、系统用户声明、`factoryguardctl` 和 conffile；clean worktree `4853837` 的包内 smoke 已验证七进程启动、health、bootstrap 和停止回收，依赖由 `dpkg-shlibdeps` 计算。真实目标机安装、开机自启、升级/回滚/卸载和数据保留未验收 |
 
 状态含义：
 
