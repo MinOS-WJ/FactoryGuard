@@ -96,6 +96,7 @@ private slots:
     void dependencyReadyOrderAndCleanup();
     void readyGateFailureRollsBack();
     void sigkillRestartsCleanly();
+    void supervisorDeathTerminatesModules();
 };
 
 void SupervisorSelftest::formalManifestRequiresFixedModules() {
@@ -309,6 +310,56 @@ void SupervisorSelftest::sigkillRestartsCleanly() {
     QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-fg-core.pid")));
     QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-data")));
     QVERIFY(!QFileInfo::exists(service.moduleSocketPath("fg-core")));
+}
+
+void SupervisorSelftest::supervisorDeathTerminatesModules() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, completeFormalModules(record)));
+    const QString runDir = QDir(temp.path()).filePath("run");
+    QVERIFY(QDir().mkpath(runDir));
+    QFile::setPermissions(runDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                     | QFileDevice::ExeOwner);
+
+    const QString supervisorExecutable = QDir(QCoreApplication::applicationDirPath())
+                                             .filePath(QStringLiteral("factoryguard-supervisor"));
+    QVERIFY2(QFileInfo(supervisorExecutable).isExecutable(), qPrintable(supervisorExecutable));
+    QProcess supervisor;
+    supervisor.setProgram(supervisorExecutable);
+    supervisor.setArguments({QStringLiteral("--manifest"), manifestPath,
+                             QStringLiteral("--run-dir"), runDir,
+                             QStringLiteral("--autostart")});
+    supervisor.setProcessChannelMode(QProcess::ForwardedChannels);
+    supervisor.start();
+    QVERIFY2(supervisor.waitForStarted(5000), qPrintable(supervisor.errorString()));
+
+    QMap<QString, qint64> modulePids;
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+        modulePids.clear();
+        for (const QString& name : QStringList{"fg-data", "fg-ops", "fg-device",
+                                               "fg-media", "fg-egress", "fg-core"}) {
+            QFile pidFile(QDir(runDir).filePath("pids/factoryguard-" + name + ".pid"));
+            if (!pidFile.open(QIODevice::ReadOnly)) return false;
+            bool ok = false;
+            const qint64 pid = QString::fromUtf8(pidFile.readAll()).trimmed().toLongLong(&ok);
+            if (!ok || pid <= 1) return false;
+            modulePids.insert(name, pid);
+        }
+        return modulePids.size() == 6;
+    })(), 10000);
+    QCOMPARE(modulePids.size(), 6);
+
+    QCOMPARE(::kill(static_cast<pid_t>(supervisor.processId()), SIGKILL), 0);
+    QVERIFY(supervisor.waitForFinished(5000));
+    const QStringList names{"fg-data", "fg-ops", "fg-device", "fg-media", "fg-egress", "fg-core"};
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+        for (const QString& name : names) {
+            if (pidExists(modulePids.value(name))) return false;
+        }
+        return true;
+    })(), 8000);
 }
 
 QTEST_GUILESS_MAIN(SupervisorSelftest)

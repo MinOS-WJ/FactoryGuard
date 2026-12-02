@@ -26,6 +26,7 @@
 #include <cstring>
 #include <functional>
 #include <sys/socket.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -704,7 +705,10 @@ bool SupervisorService::startProcess(const QString& name, QString* errorMessage)
     process->setProcessChannelMode(QProcess::SeparateChannels);
     process->setStandardOutputFile(logFilePath(name, false), QIODevice::Append);
     process->setStandardErrorFile(logFilePath(name, true), QIODevice::Append);
-    process->setChildProcessModifier([] {
+    const pid_t supervisorPid = ::getpid();
+    process->setChildProcessModifier([supervisorPid] {
+        if (::prctl(PR_SET_PDEATHSIG, SIGTERM) != 0) ::_exit(126);
+        if (::getppid() != supervisorPid) ::_exit(126);
         if (::setsid() < 0) ::_exit(126);
     });
 

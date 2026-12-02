@@ -24,4 +24,5 @@ target_link_libraries(factoryguard-supervisor-selftest PRIVATE factoryguard_supe
 add_executable(factoryguard-supervisor-test-module tests/module_fixture.cpp)
 target_link_libraries(factoryguard-supervisor-test-module PRIVATE Qt6::Core Qt6::Network)
 add_dependencies(factoryguard-supervisor-selftest factoryguard-supervisor-test-module)
+add_dependencies(factoryguard-supervisor-selftest factoryguard-supervisor)
 add_test(NAME factoryguard-supervisor-selftest COMMAND factoryguard-supervisor-selftest)
