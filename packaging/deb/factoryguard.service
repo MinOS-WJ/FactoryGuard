@@ -1,0 +1,51 @@
+[Unit]
+Description=FactoryGuard 智守 3.0 industrial safety runtime
+Documentation=file:///usr/share/doc/factoryguard/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=factoryguard
+Group=factoryguard
+WorkingDirectory=/var/lib/factoryguard
+EnvironmentFile=/etc/factoryguard/factoryguard.env
+StateDirectory=factoryguard
+StateDirectoryMode=0700
+RuntimeDirectory=factoryguard
+RuntimeDirectoryMode=0700
+LogsDirectory=factoryguard
+LogsDirectoryMode=0750
+UMask=0077
+ExecStart=/usr/lib/factoryguard/scripts/start_linux.sh --foreground
+ExecStop=/usr/lib/factoryguard/scripts/stop_linux.sh
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+KillMode=mixed
+LimitNOFILE=65536
+
+# Conservative hardening. These limits must be revisited when adding device
+# access, TLS termination, or additional external integrations.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/factoryguard /run/factoryguard /var/log/factoryguard
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

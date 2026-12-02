@@ -1,6 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+FOREGROUND=0
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/start_linux.sh [options]
+
+Options:
+  --foreground   Prepare the runtime manifest and exec the supervisor in the
+                 foreground. Used by the systemd service; the caller owns the
+                 process lifecycle.
+  -h, --help     Show this help.
+EOF
+}
+
+while (( $# > 0 )); do
+  case "$1" in
+    --foreground) FOREGROUND=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
 umask 077
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -136,6 +159,12 @@ cat > "$manifest" <<JSON
 }
 JSON
 chmod 600 "$manifest"
+
+if (( FOREGROUND == 1 )); then
+  # systemd tracks the supervisor as the service main process. Do not fork,
+  # write a daemon log, or return after startup.
+  exec "$SUPERVISOR" --manifest "$manifest" --run-dir "$RUN_DIR" --autostart
+fi
 
 setsid "$SUPERVISOR" --manifest "$manifest" --run-dir "$RUN_DIR" --autostart \
   >>"$RUN_DIR/supervisor.out.log" 2>&1 &

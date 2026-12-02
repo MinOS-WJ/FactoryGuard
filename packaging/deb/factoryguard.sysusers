@@ -1,0 +1,2 @@
+g factoryguard - -
+u factoryguard factoryguard "FactoryGuard service" /var/lib/factoryguard /usr/sbin/nologin
