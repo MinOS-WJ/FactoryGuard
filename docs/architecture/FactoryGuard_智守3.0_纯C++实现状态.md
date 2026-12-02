@@ -1,7 +1,7 @@
 # FactoryGuard 智守 3.0 纯 C++ 实现状态
 
-> 文档状态：Ubuntu 短时全流程、30 分钟稳定性与二进制部署测试包基线
-> 快照日期：2026-12-02
+> 文档状态：Ubuntu 短时全流程、30 分钟稳定性、自动化质量门禁与二进制部署测试包基线
+> 快照日期：2026-12-03
 > 代码基线：`91710e8 feat(agent): enable provider settings and situation workspace`；当前 `.deb 3.0.0-3` 由该 clean worktree 构建。更早的二进制测试包基线为 `8ed7063 fix(supervisor): survive disconnected control clients`。远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
@@ -152,14 +152,15 @@ WS   /ws/events
 
 已经记录过的 Ubuntu 验证包括：
 
-- 七个 C++ 工程独立 CMake 配置、构建和 12 项 CTest，全部通过。
+- 七个 C++ 工程独立 CMake 配置、构建和 12 项 CTest，全部通过；sanitizer 门禁还要求 `-Wall -Wextra -Wpedantic -Werror`。
 - `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket、Agent、integrity/backup 成功与 HTTP 503 `UNAVAILABLE` 故障传播夹具。
 - fg-data root 初始化、登录、权限、Agent 持久化、双数据库在线备份成功、备份目标不可创建时的明确失败、残留文件清理和失败审计 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
 - DeepSeek 官方 `chat_completions` 基础路径真实外部 smoke：Provider 配置持久化、固定快照 LLM 报告、validator、36 项运行时秘密泄漏检查和清理通过；该结果不覆盖其他企业 Provider、代理、限流和现场网络。
 - supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - fg-core `v2PeerCloseMidFrameIsRetryable` CTest：UDS 对端在响应帧中途断开时，客户端返回可重试 `UNAVAILABLE`，不把截断帧当成成功响应。
-- Python 工具 Ruff、mypy 9 个源文件、pytest 14 项、`stability_test.py --help`、`provider_smoke.py --help` 和 Vue 生产构建。
+- ASan/UBSan/LSan 与 Valgrind Memcheck 均完成七工程、12/12 CTest；clang-tidy 高信号规则零发现；Playwright Chromium 驱动真实七进程完成初始化、权限、导航、登出/登录和 reload 旅程。
+- 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；Python 工具 Ruff、mypy 9 个源文件、pytest 14 项、`stability_test.py --help`、`provider_smoke.py --help` 和 Vue 生产构建。
 - `simulators/stability_test.py --hours 0.5 --interval 30` 的 30 分钟四路稳定性采样：60 个采样点，健康/HLS 失败采样均为 0，证据 READY、完整性和备份通过，临时资源回收完成；不替代两小时测试。
 - `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件 `d2d35040-d6e2-49bd-b55b-ac570969c194`、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `15c7c14b-5725-42c2-b908-737ce25974cf`、integrity/backup `20261202045203335`、权限/场所边界和正常停止回收。
 - `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
@@ -171,7 +172,8 @@ WS   /ws/events
 - 真实摄像头、ONVIF/GB/T 28181 厂商兼容矩阵。
 - 通用 supervisor fixture 已覆盖子模块连续两次 SIGKILL 后独立重启；备份目标不可创建/在线备份失败语义已有 CTest，但整机磁盘满、SQLite WAL 写满、媒体盘写满、真实 `fg-data`/`fg-media` 特定崩溃语义、模块服务端半关闭、二进制传输中断恢复、慢客户端背压和 supervisor 自身故障仍未验证；fg-core 客户端对响应帧中途断开已有 CTest。
 - 两小时稳定性测试；当前仅完成 30 分钟四路稳定性观察。
-- Ubuntu 22.04/24.04 独立回归。
+- Ubuntu 22.04/24.04、Fedora/RHEL、Arch 和 openSUSE 的 C++ 构建与质量门禁独立回归；当前只实测 Ubuntu 26.04.1。
+- ThreadSanitizer、模糊测试和真实设备并发路径数据竞争检查尚未建立。
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
 - 真实目标机 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动、停止失败恢复、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；真实安装和 `3.0.0-2 → 3.0.0-3` 升级已完成。
 
@@ -185,7 +187,7 @@ WS   /ws/events
 4. fg-core 不直接连接 SQLite、媒体目录、摄像头或外部应用网络。
 5. Agent 只有固定快照、固定提示词、固定 JSON、validator 和规则降级。
 6. supervisor 使用 UDS shutdown → wait → SIGTERM → wait → SIGKILL → PID 复核 → 文件清理。
-7. 短时全流程、停止回收、C++ CTest、Python 工具检查、Vue 生产构建均有可复现输出。
+7. 短时全流程、停止回收、C++ 编译警告门禁、CTest、sanitizer/Valgrind、clang-tidy、Python 工具检查、Vue 生产构建和 Playwright 均有可复现输出。
 8. 两小时稳定性、真实摄像头兼容性和未回归发行版明确列为未验证。
 
 ### 6.1 二进制部署测试包门禁

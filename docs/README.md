@@ -34,6 +34,8 @@
 
 - `testing/验收报告.md`：当前 Ubuntu 工作区实际执行结果、未执行项和已知风险。
 - `testing/已知问题.md`：当前 P1 风险和未完成能力。
+- `testing/C++质量门禁.md`：ASan/UBSan/LSan、Valgrind Memcheck 和 clang-tidy 的规则、命令与实测边界。
+- `testing/前端E2E测试.md`：Playwright Chromium、隔离七进程运行时和浏览器覆盖范围。
 - `reviews/00_审核流程.md`：两名审核人共同覆盖四个审核域的主责与交叉复核规则。
 - `reviews/01_架构与Python审核.md`
 - `reviews/02_数据与运维审核.md`

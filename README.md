@@ -200,6 +200,30 @@ source scripts/activate_toolchain.sh
 .venv/bin/python -m pytest -q simulators/tests
 ```
 
+## 自动化质量门禁
+
+C++ 服务端使用宿主编译器并启用警告即错误、ASan/UBSan/LSan、Valgrind Memcheck 和 clang-tidy；前端使用 Playwright Chromium 驱动真实七进程运行时。Node.js、Python、Playwright、Valgrind 和 clang-tidy 只属于开发/测试环境，不进入产品包。
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+./scripts/check_linux_build_deps.sh
+./scripts/setup_toolchain.sh
+source scripts/activate_toolchain.sh
+
+FG_JOBS=4 ./scripts/test_cpp_sanitizers.sh
+FG_JOBS=4 ./scripts/test_cpp_valgrind.sh
+FG_JOBS=4 ./scripts/test_cpp_tidy.sh
+./scripts/test_web_e2e.sh
+```
+
+一键运行全部质量门禁：
+
+```bash
+./scripts/verify_quality.sh --all
+```
+
+2026-12-03 已在 Ubuntu 26.04.1 x86_64 实际通过：七模块编译警告即错误与 sanitizer 12/12 CTest、Valgrind Memcheck 12/12 CTest、clang-tidy 全部启用规则零发现、Playwright 真实七进程浏览器测试 1/1。Valgrind 下关闭 Qt 内嵌 PCRE2 JIT 以避开其 JIT 代码与 Memcheck 的兼容性假阳性，不使用 suppression。详细命令、修复记录和边界见 `docs/testing/C++质量门禁.md` 与 `docs/testing/前端E2E测试.md`。
+
 ## 纯 C++ 运行与短时全流程
 
 正式入口只允许启动 `factoryguard-supervisor`；supervisor manifest 拉起六个直接子模块（`fg-data → fg-ops → fg-device → fg-media → fg-egress → fg-core`），总计七个产品进程，停止顺序相反。启动/停止脚本以仓库 `scripts/start_linux.sh`、`scripts/stop_linux.sh` 和验收报告为准。
@@ -226,9 +250,10 @@ bash -n scripts/verify_linux.sh
 .venv/bin/python -m ruff check simulators
 .venv/bin/python -m mypy simulators
 .venv/bin/python -m pytest -q simulators/tests
+./scripts/verify_quality.sh --all
 ```
 
-验收事实、已知缺陷和未执行项见 `docs/testing/验收报告.md` 与 `docs/testing/已知问题.md`。
+验收事实、已知缺陷和未执行项见 `docs/testing/验收报告.md`、`docs/testing/已知问题.md`、`docs/testing/C++质量门禁.md` 和 `docs/testing/前端E2E测试.md`。
 
 ## 许可
 

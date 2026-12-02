@@ -1,0 +1,100 @@
+# FactoryGuard C++ 质量门禁
+
+本文件记录 C++ 服务端的自动测试、编译警告、静态分析和内存检查门禁。产品运行时仍然是纯 C++ 七进程；Node.js、Python、Playwright、GCC/Clang、Valgrind 和 clang-tidy 不属于产品部署依赖。
+
+## 1. 门禁组成
+
+| 门禁 | 工具 | 主要覆盖 | 入口 |
+| --- | --- | --- | --- |
+| 编译警告 + AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | GCC/Clang | 警告即错误；越界、use-after-free、double-free、未定义行为、直接/间接泄漏 | `scripts/test_cpp_sanitizers.sh` |
+| Valgrind Memcheck | Valgrind | 非法读写、未初始化值、definite/indirect leak | `scripts/test_cpp_valgrind.sh` |
+| C++ 静态分析 | clang-tidy | Clang analyzer、悬垂句柄、未检查 optional、use-after-move 等高信号缺陷 | `scripts/test_cpp_tidy.sh` |
+| 全量编排 | `verify_quality.sh` | 依次运行上述三项和 Playwright | `scripts/verify_quality.sh --all` |
+
+这些门禁使用七个模块各自的独立 CMake 工程和现有 CTest，不新增产品进程，不改变 supervisor 与模块之间的 IPC 边界。
+
+## 2. 前置条件
+
+使用宿主发行版原生 GCC/Clang 和系统开发库：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+./scripts/check_linux_build_deps.sh
+```
+
+质量门禁额外需要：
+
+```bash
+sudo apt install -y clang-tidy valgrind
+```
+
+当前已验证环境为 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Ubuntu LLVM 21.1.8、Valgrind 3.26.0。Ubuntu 22.04/24.04、Fedora/RHEL、Arch 和 openSUSE 尚未独立执行这些门禁。
+
+## 3. 执行命令
+
+单独运行：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+FG_JOBS=4 ./scripts/test_cpp_sanitizers.sh
+FG_JOBS=4 ./scripts/test_cpp_valgrind.sh
+FG_JOBS=4 ./scripts/test_cpp_tidy.sh
+```
+
+运行全部质量门禁：
+
+```bash
+./scripts/verify_quality.sh --all
+```
+
+也可以只运行指定门禁：
+
+```bash
+./scripts/verify_quality.sh --sanitizers
+./scripts/verify_quality.sh --valgrind
+./scripts/verify_quality.sh --tidy
+```
+
+构建目录默认位于 `testbuild-linux/quality/`，该目录已被 `.gitignore` 排除。`FG_QUALITY_BUILD_ROOT` 可以覆盖构建根目录，`FG_JOBS` 控制并行度。
+
+## 4. 通过标准
+
+- 七个模块都能在 `-Wall -Wextra -Wpedantic -Werror` 下完成 Debug 配置和构建。
+- 七个模块的 CTest 全部通过；当前合计 12 项。
+- ASan/UBSan/LSan 不产生项目代码缺陷报告。
+- Valgrind 不产生 definite/indirect leak、非法读写或未初始化值缺陷；允许的 `still reachable` 只记录，不作为泄漏通过依据。
+- clang-tidy 使用仓库根目录 `.clang-tidy` 的高信号规则集，发现项作为错误处理。
+- 不使用 suppression 文件掩盖项目代码问题。
+
+编译警告门禁关闭 `-Wmisleading-indentation`，因为 `fg-data` 与部分测试夹具中有意使用紧凑的单行条件/循环和 SQL 构造；其余 `-Wall -Wextra -Wpedantic` 警告均作为错误处理。
+
+Valgrind 运行时显式设置 `QT_ENABLE_REGEXP_JIT=0`。Qt 内嵌 PCRE2 的 JIT 代码不被 Valgrind 识别，关闭 JIT 后仍执行同一正则匹配逻辑，只是改走解释执行路径；这是 Valgrind 兼容设置，不是缺陷 suppression。
+
+## 5. 2026-12-03 实测结果
+
+在 Ubuntu 26.04.1 x86_64 工作区执行：
+
+```text
+./scripts/test_cpp_sanitizers.sh
+  -> 7 modules built with warnings-as-errors
+  -> 12/12 CTest passed
+  -> ASan/UBSan/LSan passed
+
+./scripts/test_cpp_valgrind.sh
+  -> 7 modules built
+  -> 12/12 memcheck tests passed
+  -> 0 definite/indirect leaks
+
+./scripts/test_cpp_tidy.sh
+  -> all module sources passed
+  -> no enabled clang-tidy findings
+```
+
+本轮同时清理了 supervisor 未使用函数和测试聚合初始化警告。修复了 `fg-core` 的测试生命周期问题：`QTcpServer` 现在由 `QHttpServer` 接管所有权，WebSocket 测试在退出前等待 `disconnected` 信号并处理事件循环。修复后 `fg-core-selftest` 40 项、全部 12 项 CTest、Valgrind 和 clang-tidy 均通过，且没有引入 suppression。
+
+## 6. 尚未覆盖
+
+- 这些门禁验证的是当前 CTest、夹具和合成媒体路径，不等同于真实摄像头、真实企业 Provider、真实 SMTP/短信网关或长时间生产负载验收。
+- 尚未增加 ThreadSanitizer 系统性数据竞争门禁；Qt 事件循环、第三方 libav 和真实设备并发路径需要单独设计后再启用。
+- 尚未执行模糊测试、故障注入矩阵、整机磁盘满/WAL 写满、模块服务端半关闭和 supervisor 自身故障测试。
+- 尚未在 Ubuntu 22.04/24.04 或其他主流发行版重复部分析与内存检查。
