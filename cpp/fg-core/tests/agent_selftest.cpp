@@ -245,6 +245,8 @@ void AgentSelftest::promptIsFixedAndEmbedsSnapshot() {
     QVERIFY(prompt.contains(QStringLiteral("\"schemaVersion\":\"agent-report/v1\"")));
     QVERIFY(prompt.contains(QStringLiteral("SNAPSHOT_BEGIN\n")));
     QVERIFY(prompt.contains(QStringLiteral("SNAPSHOT_END")));
+    QVERIFY(prompt.contains(QStringLiteral("^[A-Za-z0-9:_-]{1,80}$")));
+    QVERIFY(prompt.contains(QStringLiteral("^[A-Z][A-Z0-9_]{2,63}$")));
     QVERIFY(prompt.contains(builtSnapshot.snapshot.value(QStringLiteral("snapshotId")).toString()));
     QVERIFY(!prompt.contains(QStringLiteral("\"tools\":")));
     QVERIFY(!prompt.contains(QStringLiteral("\"tool_choice\":")));
@@ -332,6 +334,24 @@ void AgentSelftest::validatorRejectsUnsafeOrUngroundedOutput() {
     findings.replace(0, first);
     badCitation.insert(QStringLiteral("findings"), findings);
     QCOMPARE(validateAgentReport(badCitation, builtSnapshot.snapshot).valid, false);
+
+    QJsonObject lowercaseType = builtReport.report;
+    findings = lowercaseType.value(QStringLiteral("findings")).toArray();
+    first = findings.first().toObject();
+    first.insert(QStringLiteral("type"), QStringLiteral("device_health"));
+    findings.replace(0, first);
+    lowercaseType.insert(QStringLiteral("findings"), findings);
+    const auto lowercaseValidation = validateAgentReport(lowercaseType, builtSnapshot.snapshot);
+    QCOMPARE(lowercaseValidation.valid, false);
+    QCOMPARE(lowercaseValidation.message, QStringLiteral("invalid finding type"));
+
+    QJsonObject invalidFindingId = builtReport.report;
+    findings = invalidFindingId.value(QStringLiteral("findings")).toArray();
+    first = findings.first().toObject();
+    first.insert(QStringLiteral("findingId"), QString(81, QLatin1Char('a')));
+    findings.replace(0, first);
+    invalidFindingId.insert(QStringLiteral("findings"), findings);
+    QCOMPARE(validateAgentReport(invalidFindingId, builtSnapshot.snapshot).valid, false);
 
     QJsonObject unsafe = builtReport.report;
     unsafe.insert(QStringLiteral("summary"),

@@ -148,6 +148,8 @@ PromptRenderer 只允许拼接：
 字段约束：
 
 - `riskLevel`：`low`、`medium`、`high`、`critical`。
+- `findings[].findingId`：匹配 `^[A-Za-z0-9:_-]{1,80}$`，同一报告内唯一。
+- `findings[].type`：匹配 `^[A-Z][A-Z0-9_]{2,63}$`，使用大写机器标记而非自然语言。
 - `findings[].severity`：`low`、`medium`、`high`、`critical`。
 - `summary` 1,000 字以内；单条 finding detail 和 recommendation 各 500 字以内。
 - 最多 20 条 findings、20 条 recommendations、50 条 citations。

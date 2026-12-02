@@ -22,6 +22,8 @@ constexpr qsizetype kMaxSummaryLength = 1000;
 constexpr qsizetype kMaxTextLength = 500;
 constexpr qsizetype kMaxTitleLength = 200;
 constexpr qsizetype kMaxFactIdLength = 256;
+constexpr qsizetype kMaxFindingIdLength = 80;
+constexpr qsizetype kMaxFindingTypeLength = 64;
 
 bool isRiskLevel(const QString& value) {
     return value == QStringLiteral("low") || value == QStringLiteral("medium")
@@ -332,13 +334,14 @@ QString buildAgentPrompt(const QJsonObject& snapshot) {
         return {};
     }
     static const QString schema = QStringLiteral(
-        R"({"schemaVersion":"agent-report/v1","reportType":"situation","snapshotId":"exact snapshotId","riskLevel":"low|medium|high|critical","summary":"text","findings":[{"findingId":"unique text","severity":"low|medium|high|critical","type":"text","title":"text","detail":"text","factIds":["snapshot factId"]}],"recommendations":[{"text":"text","factIds":["snapshot factId"]}],"citations":[{"factId":"snapshot factId","label":"text"}],"generatedBy":"llm"})");
+        R"({"schemaVersion":"agent-report/v1","reportType":"situation","snapshotId":"exact snapshotId","riskLevel":"low|medium|high|critical","summary":"text","findings":[{"findingId":"finding-token","severity":"low|medium|high|critical","type":"UPPER_TOKEN","title":"text","detail":"text","factIds":["snapshot factId"]}],"recommendations":[{"text":"text","factIds":["snapshot factId"]}],"citations":[{"factId":"snapshot factId","label":"text"}],"generatedBy":"llm"})");
     const QByteArray snapshotJson = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
     return QStringLiteral(
         "You are the fixed FactoryGuard situation report renderer. Return exactly one JSON object and no markdown or commentary. "
         "Use only facts in SNAPSHOT_JSON. Never invent facts, URLs, paths, credentials, actions, or completed handling. "
         "Do not call tools and do not request more data. If coverage is incomplete, state that those sources are not covered instead of treating them as normal. "
         "All factIds and citations must exactly match SNAPSHOT_JSON. generatedBy must be llm. "
+        "findingId must match ^[A-Za-z0-9:_-]{1,80}$; finding type must match ^[A-Z][A-Z0-9_]{2,63}$ and use uppercase machine tokens. "
         "Keep summary within 1000 characters, each finding detail and recommendation within 500 characters, "
         "with at most 20 findings, 20 recommendations and 50 citations. Chinese output is preferred.\n"
         "OUTPUT_SCHEMA\n%1\nSNAPSHOT_BEGIN\n%2\nSNAPSHOT_END")
@@ -419,17 +422,28 @@ AgentReportValidation validateAgentReport(const QJsonObject& report,
         if (!value.isObject()) return invalid("BAD_REPORT", "finding must be an object");
         const QJsonObject item = value.toObject();
         if (!hasExactKeys(item, findingKeys)) return invalid("BAD_REPORT", "unknown finding field");
+        static const QRegularExpression findingIdPattern(
+            QStringLiteral("^[A-Za-z0-9:_-]{1,80}$"));
+        static const QRegularExpression findingTypePattern(
+            QStringLiteral("^[A-Z][A-Z0-9_]{2,63}$"));
         const QString findingId = item.value(QStringLiteral("findingId")).toString();
-        if (findingId.isEmpty() || findingId.size() > 128 || findingIds.contains(findingId)) {
+        if (findingId.size() > kMaxFindingIdLength || !findingIdPattern.match(findingId).hasMatch()
+            || findingIds.contains(findingId)) {
             return invalid("BAD_REPORT", "invalid findingId");
         }
         findingIds.insert(findingId);
         if (!isRiskLevel(item.value(QStringLiteral("severity")).toString())) {
             return invalid("BAD_REPORT", "invalid finding severity");
         }
-        if (!validateText(item.value(QStringLiteral("type")).toString(), 100, true, &reason)
-            || !validateText(item.value(QStringLiteral("title")).toString(), kMaxTitleLength,
-                             true, &reason)
+        const QString findingType = item.value(QStringLiteral("type")).toString();
+        if (!validateText(findingType, kMaxFindingTypeLength, true, &reason)) {
+            return invalid("UNSAFE_REPORT", reason);
+        }
+        if (!findingTypePattern.match(findingType).hasMatch()) {
+            return invalid("BAD_REPORT", "invalid finding type");
+        }
+        if (!validateText(item.value(QStringLiteral("title")).toString(), kMaxTitleLength,
+                          true, &reason)
             || !validateText(item.value(QStringLiteral("detail")).toString(), kMaxTextLength,
                              true, &reason)) {
             return invalid("UNSAFE_REPORT", reason);
