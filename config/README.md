@@ -8,7 +8,7 @@
 - `FG_OPERATOR_PASSWORD`：本地测试 operator 账号口令。
 - `FG_SIMULATOR_TOKEN`：外部事件模拟器写入 fg-core 本地测试入口的共享令牌。
 - `FG_WEBHOOK_SECRET`：Webhook HMAC 的开发环境回退值；正式密钥由 `fg-data` 使用 AES-256-GCM 和 0600 主密钥文件保存。
-- `FG_LLM_ALLOWED_HOSTS`：LLM 域名允许列表，逗号分隔。
+- `FG_EGRESS_ALLOWED_ORIGINS`：`fg-egress` 的出站 origin 允许列表，逗号分隔；只允许协议、主机和端口；省略默认端口时可归一化为 443/80 等，例如 `https://api.deepseek.com:443`。
 - `FG_COOKIE_SECURE`：生产 HTTPS 部署必须设为 `true`。
 - `FG_BIN_DIR`：可选二进制目录覆盖；包内默认自动使用包根 `bin/`。
 - `FG_WEB_ROOT`：可选 Vue 生产构建目录覆盖；包内默认自动使用包根 `web/dist/`。
