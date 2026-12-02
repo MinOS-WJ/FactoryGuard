@@ -86,7 +86,7 @@ testbuild-linux/FactoryGuard-<version>-linux-x86_64.tar.gz
 ./testbuild-linux/current/smoke-test.sh
 ```
 
-已有由 `scripts/package_deb.sh` 组装的 `.deb` 安装包原型和 systemd unit；支持通过 conffile 配置监听地址，维护脚本临时目录回归已覆盖安装用户家目录备份、备份失败保留数据、成功备份后清理安装内容和 root 管理的卸载标记。真实目标机 `dpkg` 安装、开机自启、升级/回滚、卸载保留数据、HTTPS 终止、自动升级和跨发行版可移植包仍属于后续工作。
+已有由 `scripts/package_deb.sh` 组装的 `.deb` 安装包原型和 systemd unit；当前 `3.0.0-5` 已在 Ubuntu 26.04.1 主机完成 `dpkg -i` 安装和覆盖升级，systemd enabled/active、七进程 READY、health 与 bootstrap 状态正常。监听地址可通过 conffile 配置，维护脚本临时目录回归已覆盖安装用户家目录备份、备份失败保留数据、成功备份后清理安装内容和 root 管理的卸载标记。真实重启、开机自启、回滚、加固版 purge、HTTPS 终止、自动升级和跨发行版可移植包仍属于后续工作。
 
 ## 5. 状态标记与维护规则
 

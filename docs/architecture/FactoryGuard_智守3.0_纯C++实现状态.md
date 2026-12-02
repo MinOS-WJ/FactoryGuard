@@ -2,7 +2,7 @@
 
 > 文档状态：Ubuntu 短时全流程、30 分钟稳定性、自动化质量门禁与二进制部署测试包基线
 > 快照日期：2026-12-03
-> 代码基线：`91710e8 feat(agent): enable provider settings and situation workspace`；当前 `.deb 3.0.0-3` 由该 clean worktree 构建。更早的二进制测试包基线为 `8ed7063 fix(supervisor): survive disconnected control clients`。远程状态不能替代本轮 Ubuntu 工作区验证。
+> 代码基线：`08fcc19 docs(testing): record Linux compatibility matrix`；当前 `.deb 3.0.0-5` 由该 clean worktree 构建。产品功能历史基线为 `91710e8 feat(agent): enable provider settings and situation workspace`，更早的二进制测试包基线为 `8ed7063 fix(supervisor): survive disconnected control clients`。远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：Ubuntu 26.04.1 LTS x64、GCC/G++ 15.2、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -45,7 +45,7 @@ factoryguard-supervisor
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
 | Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收；最终包源提交 `8ed7063`，直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过。该产物不是正式安装包 |
-| Linux `.deb` 安装包原型 | 已验证（真实安装与升级） | `scripts/package_deb.sh` 组装七个 C++ ELF、Vue 构建、systemd unit、系统用户声明、`factoryguardctl` 和 conffile；clean worktree `91710e8` 构建的 `3.0.0-3` 已完成包内 smoke。Ubuntu 26.04.1 主机已真实安装 `3.0.0-2` 并覆盖升级到 `3.0.0-3`，systemd active/enabled，七进程 READY，health 与 bootstrap 状态正常。监听地址可由 conffile 配置，绑定通配地址时强制要求 `FG_PUBLIC_ORIGIN`；维护脚本回归覆盖安装用户家目录备份、失败保留与重试、成功备份后清理数据及安装内容、重复卸载、账号来源保护和 `/etc/factoryguard/.uninstall-backup-root` 权限。真实重启、回滚、加固版 purge、systemd 停止失败和跨发行版运行未验收 |
+| Linux `.deb` 安装包原型 | 已验证（真实安装与升级） | `scripts/package_deb.sh` 组装七个 C++ ELF、Vue 构建、systemd unit、系统用户声明、`factoryguardctl` 和 conffile；clean worktree `08fcc19` 构建的 `3.0.0-5` 已完成包内 smoke。Ubuntu 26.04.1 主机已真实安装并覆盖升级到 `3.0.0-5`，systemd enabled/active，七进程 READY，`127.0.0.1:9995` 的 health 与 bootstrap 状态正常。监听地址可由 conffile 配置，绑定通配地址时强制要求 `FG_PUBLIC_ORIGIN`；维护脚本回归覆盖安装用户家目录备份、失败保留与重试、成功备份后清理数据及安装内容、重复卸载、账号来源保护和 `/etc/factoryguard/.uninstall-backup-root` 权限。真实重启、回滚、加固版 purge、systemd 停止失败和跨发行版运行未验收 |
 
 状态含义：
 
@@ -164,7 +164,7 @@ WS   /ws/events
 - `simulators/stability_test.py --hours 0.5 --interval 30` 的 30 分钟四路稳定性采样：60 个采样点，健康/HLS 失败采样均为 0，证据 READY、完整性和备份通过，临时资源回收完成；不替代两小时测试。
 - `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件 `d2d35040-d6e2-49bd-b55b-ac570969c194`、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `15c7c14b-5725-42c2-b908-737ce25974cf`、integrity/backup `20261202045203335`、权限/场所边界和正常停止回收。
 - `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
-- `./scripts/package_deb.sh --revision 3 --smoke` 在 clean worktree `91710e8` 上通过七工程 CTest、Vue 构建、维护脚本回归和包内七进程 smoke；`factoryguard_3.0.0-3_amd64.deb` SHA-256 为 `3fb53da295dad2516a9bad1caa09c9847d7f13eaf1558e7513d293c7b921a92e`。随后以 `sudo dpkg -i` 从 `3.0.0-2` 覆盖升级，systemd 为 active/enabled，七进程 READY，`/health` 正常，`/api/bootstrap/status` 显示 `initialized=false`。
+- `FG_DEB_REVISION=5 ./scripts/package_deb.sh --smoke` 在 clean worktree `08fcc19` 上通过七工程构建、12/12 CTest、Vue 生产构建、维护脚本回归、包内七进程 smoke 和 SHA-256 校验。随后以 `sudo dpkg -i` 从 `3.0.0-4` 覆盖升级到 `3.0.0-5`，systemd 为 enabled/active，七进程 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，`/api/bootstrap/status` 显示 `initialized=false`、`keyRequired=true`。历史 `3.0.0-3` 安装与升级证据保留在验收报告。
 
 仍未验证或未完成：
 
@@ -175,7 +175,7 @@ WS   /ws/events
 - Ubuntu 22.04/24.04、Fedora/RHEL、Arch 和 openSUSE 的 C++ 构建与质量门禁独立回归；当前只实测 Ubuntu 26.04.1。
 - ThreadSanitizer、模糊测试和真实设备并发路径数据竞争检查尚未建立。
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
-- 真实目标机 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动、停止失败恢复、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；真实安装和 `3.0.0-2 → 3.0.0-3` 升级已完成。
+- 真实目标机 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动、停止失败恢复、动态运行库捆绑和 Ubuntu 22.04/24.04 可移植性；真实安装和 `3.0.0-4 → 3.0.0-5` 升级已完成。
 
 ## 6. 完成门禁
 

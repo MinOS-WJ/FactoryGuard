@@ -24,7 +24,7 @@
 
 ```text
 Package: factoryguard
-Version: 3.0.0-3
+Version: 3.0.0-5
 Architecture: amd64
 Section: admin
 Priority: optional
@@ -33,13 +33,13 @@ Priority: optional
 构建脚本允许通过环境变量覆盖版本和修订号：
 
 ```bash
-FG_PACKAGE_VERSION=3.0.0 FG_DEB_REVISION=1 ./scripts/package_deb.sh
+FG_PACKAGE_VERSION=3.0.0 FG_DEB_REVISION=5 ./scripts/package_deb.sh
 ```
 
 正式发布时应使用 Debian 可排序版本，例如：
 
 ```text
-3.0.0-3           正式候选版本
+3.0.0-5           当前验收修订
 3.0.0~rc1-1       正式版本之前的候选版
 3.0.0+git20261202.<commit>-1  仅用于可追溯的测试构建
 ```
@@ -235,16 +235,16 @@ bash -n scripts/start_linux.sh
 bash -n scripts/stop_linux.sh
 shellcheck scripts/package_deb.sh  # 若主机已安装
 systemd-analyze verify packaging/deb/factoryguard.service
-./scripts/package_deb.sh --skip-build --smoke
-dpkg-deb --info testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb
-dpkg-deb --contents testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb
+FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke
+dpkg-deb --info testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
+dpkg-deb --contents testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
 ```
 
 包内 smoke 只证明安装布局下七个 C++ 进程可以短时启动、访问 health/bootstrap 并停止回收。以下仍必须单独验收：
 
 - 真实 systemd 主机上的 enable/active 已验证；重启和失败恢复仍需执行；
 - 首次安装的用户创建、tmpfiles/状态目录权限和 conffile 升级；
-- 真实 `dpkg` 安装与 `3.0.0-2 → 3.0.0-3` 覆盖升级已验证；回滚和加固版 purge 仍需执行；
+- 真实 `dpkg` 安装与 `3.0.0-4 → 3.0.0-5` 覆盖升级已验证；回滚和加固版 purge 仍需执行；
 - 监听地址改为 `0.0.0.0` 或指定网卡地址后的防火墙和浏览器访问；
 - 新加固版安装包的真实家目录备份、`SHA256SUMS` 校验、特殊文件失败保护和用户删除；临时文件树回归已执行，加固前版本已真实 purge 一次，加固版真实 purge 仍需执行；
 - 真实摄像头、慢客户端、模块崩溃、supervisor 自身故障；

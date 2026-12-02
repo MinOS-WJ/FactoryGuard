@@ -164,26 +164,26 @@ testbuild-linux/FactoryGuard-*-linux-x86_64.tar.gz.sha256
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-./scripts/package_deb.sh
-./scripts/package_deb.sh --skip-build --smoke
+FG_DEB_REVISION=5 ./scripts/package_deb.sh
+FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke
 ```
 
-默认输出：
+本轮验收输出：
 
 ```text
-testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb
-testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb.sha256
+testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
+testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb.sha256
 ```
 
 安装包把七个 C++ ELF、Vue 生产资源、启停脚本、`factoryguardctl`、systemd unit 和无敏感信息的 conffile 安装到 FHS 目录；数据库、密钥、日志、媒体和证据只在首次运行时生成，不进入 `.deb`。运行库依赖由 `dpkg-shlibdeps` 从实际 ELF 计算，Qt/OpenSSL/libav 继续使用 Ubuntu 系统包，不捆绑 Windows DLL 或自定义 FFmpeg。
 
 ```bash
-sudo dpkg -i testbuild-linux/deb/factoryguard_3.0.0-3_amd64.deb
+sudo dpkg -i testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
 sudo systemctl status factoryguard.service
 sudo factoryguardctl preflight
 ```
 
-当前包已在 Ubuntu 26.04.1 主机完成真实 `dpkg -i` 安装和 `3.0.0-2 → 3.0.0-3` 升级：systemd active/enabled，七个产品进程全部 READY，健康接口和首次初始化入口可访问；可配置监听、包内七进程 smoke、systemd unit 静态校验和维护脚本临时目录回归均已通过。维护脚本会把数据备份到安装用户家目录，备份成功后才清理安装内容。真实重启、回滚、加固版 purge 和 Ubuntu 22.04/24.04 回归仍未完成。当前 UDS 来源白名单与密钥域分离两个 P0 仍未关闭，因此该包只是可审查的安装包原型，不是生产安全发布包。完整设计见 `docs/architecture/FactoryGuard_智守3.0_Debian打包设计.md`，操作说明见 `packaging/deb/README.md`。
+当前 `3.0.0-5` 包已在 Ubuntu 26.04.1 主机完成真实 `dpkg -i` 安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级：systemd enabled/active，七个产品进程全部 READY，监听 `127.0.0.1:9995`，`/health` 返回 HTTP 200，`/api/bootstrap/status` 返回 `initialized=false`、`keyRequired=true`；可配置监听、包内七进程 smoke、systemd unit 静态校验和维护脚本临时目录回归均已通过。维护脚本会把数据备份到安装用户家目录，只有备份成功后才会清理安装内容。此前 `3.0.0-2 → 3.0.0-3` 的真实安装证据仍保留在验收报告中。真实重启、回滚、加固版 purge 和 Ubuntu 22.04/24.04 回归仍未完成。当前 UDS 来源白名单与密钥域分离两个 P0 仍未关闭，因此该包只是可审查的安装包原型，不是生产安全发布包。完整设计见 `docs/architecture/FactoryGuard_智守3.0_Debian打包设计.md`，操作说明见 `packaging/deb/README.md`。
 
 ## Python 测试工具与前端
 
