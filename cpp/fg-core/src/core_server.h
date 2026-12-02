@@ -14,6 +14,7 @@
 #include <QTcpServer>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
 class QHttpServerRequest;
@@ -36,6 +37,7 @@ public:
     void setSimulatorToken(const QString& token);
     void setOutboxEnabled(bool enabled);
     void enableM1TestFixtures(bool enabled);
+    void setHlsClockForTesting(std::function<QDateTime()> clock);
     bool listen(const QHostAddress& address, quint16 port, QString* errorMessage);
     quint16 port() const;
 
@@ -112,6 +114,7 @@ private:
     IpcReply callOps(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callEgress(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callSupervisor(const QString& method, const QJsonObject& params = {}) const;
+    QDateTime hlsNow() const;
     void pruneHlsSessions();
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;
     void requireCsrf(const QHttpServerRequest& request) const;
@@ -155,6 +158,7 @@ private:
     QSet<QWebSocket*> webSocketClients_;
     QHash<QWebSocket*, WebSocketAdmission> webSocketAdmissions_;
     QQueue<WebSocketAdmission> pendingWebSocketAdmissions_;
+    std::function<QDateTime()> hlsClock_;
     QString simulatorToken_;
     bool cookieSecure_ = false;
     bool m1TestFixtures_ = false;

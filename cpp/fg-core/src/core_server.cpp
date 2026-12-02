@@ -463,6 +463,10 @@ void CoreServer::enableM1TestFixtures(bool enabled) {
     if (enabled) registerM1TestFixtures();
 }
 
+void CoreServer::setHlsClockForTesting(std::function<QDateTime()> clock) {
+    hlsClock_ = std::move(clock);
+}
+
 bool CoreServer::listen(const QHostAddress& address, quint16 port, QString* errorMessage) {
     if (!tcpServer_.listen(address, port)) {
         if (errorMessage) *errorMessage = tcpServer_.errorString();
@@ -1040,11 +1044,15 @@ IpcReply CoreServer::callSupervisor(const QString& method, const QJsonObject& pa
 }
 
 void CoreServer::pruneHlsSessions() {
-    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const QDateTime now = hlsNow();
     for (auto it = hlsSessions_.begin(); it != hlsSessions_.end();) {
         if (!it->expiresAt.isValid() || it->expiresAt <= now) it = hlsSessions_.erase(it);
         else ++it;
     }
+}
+
+QDateTime CoreServer::hlsNow() const {
+    return hlsClock_ ? hlsClock_() : QDateTime::currentDateTimeUtc();
 }
 
 QJsonObject CoreServer::requireSession(const QHttpServerRequest& request,
@@ -1714,7 +1722,7 @@ QHttpServerResponse CoreServer::createHlsSession(const QHttpServerRequest& reque
         const QString proxySessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         hlsSessions_.insert(proxySessionId,
                             HlsProxySession{requesterId, channelId, mediaSessionId,
-                                            QDateTime::currentDateTimeUtc().addSecs(kHlsSessionLifetimeSeconds)});
+                                            hlsNow().addSecs(kHlsSessionLifetimeSeconds)});
         return jsonResponse(QJsonObject{
             {"sessionId", proxySessionId},
             {"playlistUrl", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId)},
@@ -1732,10 +1740,10 @@ QHttpServerResponse CoreServer::hlsPlaylist(const QHttpServerRequest& request,
     try {
         const QJsonObject context = requireSession(request);
         pruneHlsSessions();
-        const auto session = hlsSessions_.constFind(sessionId);
+        auto session = hlsSessions_.find(sessionId);
         const QString requesterId = context.value(QStringLiteral("user")).toObject()
                                         .value(QStringLiteral("id")).toString();
-        if (session == hlsSessions_.constEnd() || session->userId != requesterId) {
+        if (session == hlsSessions_.end() || session->userId != requesterId) {
             throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
                               "HLS session not found"};
         }
@@ -1743,6 +1751,7 @@ QHttpServerResponse CoreServer::hlsPlaylist(const QHttpServerRequest& request,
             QStringLiteral("media.hls_segment"),
             QJsonObject{{"sessionId", session->mediaSessionId},
                         {"name", QStringLiteral("index.m3u8")}});
+        session->expiresAt = hlsNow().addSecs(kHlsSessionLifetimeSeconds);
         QHttpServerResponse response(QByteArray("application/vnd.apple.mpegurl"), reply.binary);
         QHttpHeaders headers;
         headers.append(QHttpHeaders::WellKnownHeader::ContentType,
@@ -1767,16 +1776,17 @@ QHttpServerResponse CoreServer::hlsSegment(const QHttpServerRequest& request,
         }
         const QJsonObject context = requireSession(request);
         pruneHlsSessions();
-        const auto session = hlsSessions_.constFind(sessionId);
+        auto session = hlsSessions_.find(sessionId);
         const QString requesterId = context.value(QStringLiteral("user")).toObject()
                                         .value(QStringLiteral("id")).toString();
-        if (session == hlsSessions_.constEnd() || session->userId != requesterId) {
+        if (session == hlsSessions_.end() || session->userId != requesterId) {
             throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
                               "HLS session not found"};
         }
         const IpcReply reply = callMedia(
             QStringLiteral("media.hls_segment"),
             QJsonObject{{"sessionId", session->mediaSessionId}, {"name", segment}});
+        session->expiresAt = hlsNow().addSecs(kHlsSessionLifetimeSeconds);
         QHttpServerResponse response(QByteArray("video/mp2t"), reply.binary);
         QHttpHeaders headers;
         headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp2t");

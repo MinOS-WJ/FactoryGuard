@@ -3024,6 +3024,10 @@ void CoreSelftest::hlsProxyFlow() {
         validateA,
         validateA,
         validateA,
+        validateA,
+        validateA,
+        validateA,
+        validateA,
         {QStringLiteral("auth.validate"), contextB, {}, {}},
     });
     dataServer.start();
@@ -3050,6 +3054,15 @@ void CoreSelftest::hlsProxyFlow() {
         {QStringLiteral("media.hls_segment"),
          QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
                      {"name", QStringLiteral("seg_00000.ts")}}, {}, segment},
+        {QStringLiteral("media.hls_segment"),
+         QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
+                     {"name", QStringLiteral("index.m3u8")}}, {}, playlist},
+        {QStringLiteral("media.hls_segment"),
+         QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
+                     {"name", QStringLiteral("seg_00000.ts")}}, {}, segment},
+        {QStringLiteral("media.hls_segment"),
+         QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
+                     {"name", QStringLiteral("index.m3u8")}}, {}, playlist},
     });
     mediaServer.start();
     QVERIFY(mediaServer.waitUntilReady());
@@ -3057,6 +3070,8 @@ void CoreSelftest::hlsProxyFlow() {
     CoreServer hlsServer;
     hlsServer.setStaticRoot(tempDir_.path());
     hlsServer.setIpcDirectory(tempDir_.path());
+    QDateTime hlsTestNow = QDateTime::currentDateTimeUtc();
+    hlsServer.setHlsClockForTesting([&hlsTestNow] { return hlsTestNow; });
     QString error;
     QVERIFY2(hlsServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
     const quint16 hlsPort = hlsServer.port();
@@ -3101,6 +3116,30 @@ void CoreSelftest::hlsProxyFlow() {
     QCOMPARE(fetchedSegment.headers.value(QHttpHeaders::WellKnownHeader::ContentType).toByteArray(),
              QByteArray("video/mp2t"));
 
+    hlsTestNow = hlsTestNow.addSecs(14 * 60);
+    const HttpResult renewedByPlaylist = request(
+        "GET", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(renewedByPlaylist.status, 200);
+
+    hlsTestNow = hlsTestNow.addSecs(14 * 60);
+    const HttpResult renewedBySegment = request(
+        "GET", QStringLiteral("/api/hls/%1/seg_00000.ts").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(renewedBySegment.status, 200);
+
+    hlsTestNow = hlsTestNow.addSecs(14 * 60);
+    const HttpResult renewedAgain = request(
+        "GET", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(renewedAgain.status, 200);
+
+    hlsTestNow = hlsTestNow.addSecs(16 * 60);
+    const HttpResult expired = request(
+        "GET", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(expired.status, 404);
+
     const HttpResult invalidSegment = request(
         "GET", QStringLiteral("/api/hls/%1/bad.txt").arg(proxySessionId),
         sessionHeaders, {}, hlsPort);
@@ -3125,6 +3164,9 @@ void CoreSelftest::hlsProxyFlow() {
     QCOMPARE(deviceServer.methods, QStringList({QStringLiteral("device.media_ticket")}));
     QCOMPARE(mediaServer.methods,
              QStringList({QStringLiteral("media.hls_open"),
+                          QStringLiteral("media.hls_segment"),
+                          QStringLiteral("media.hls_segment"),
+                          QStringLiteral("media.hls_segment"),
                           QStringLiteral("media.hls_segment"),
                           QStringLiteral("media.hls_segment")}));
     QCOMPARE(mediaServer.requests.at(1).value(QStringLiteral("params")).toObject()
