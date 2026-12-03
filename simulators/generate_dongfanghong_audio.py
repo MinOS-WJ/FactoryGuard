@@ -17,40 +17,53 @@ DEGREE_SEMITONES = {
     6: 9,
 }
 
-# F-major 2/4 opening as (scale degree, beats). The first note is a one-beat
-# pickup; the complete phrase spans 21 beats. This is a synthesizer rendering,
-# not a copy of the original satellite recording.
-MELODY_EVENTS: tuple[tuple[int, float], ...] = (
-    (5, 1.0),
-    (6, 1.0),
-    (2, 2.0),
-    (1, 1.0),
-    (6, 1.0),
-    (2, 2.0),
-    (5, 1.0),
-    (6, 1.0),
-    (1, 1.0),
-    (6, 1.0),
-    (5, 1.0),
-    (1, 1.0),
-    (6, 1.0),
-    (2, 2.0),
-    (5, 1.0),
-    (2, 1.0),
-    (1, 2.0),
+# The historical engineering loop contains the first eight 2/4 measures from
+# the supplied printed score. Events are (scale degree, octave offset, beats).
+# The score uses low 6 and high 1 in addition to the four base scale degrees.
+# This is a parameterized synthesizer rendering, not a copy of the original
+# satellite recording.
+MELODY_EVENTS: tuple[tuple[int, int, float], ...] = (
+    (5, 0, 1.0),
+    (5, 0, 0.5),
+    (6, 0, 0.5),
+    (2, 0, 2.0),
+    (1, 0, 1.0),
+    (1, 0, 0.5),
+    (6, -1, 0.5),
+    (2, 0, 2.0),
+    (5, 0, 1.0),
+    (5, 0, 1.0),
+    (6, 0, 0.5),
+    (1, 1, 0.5),
+    (6, 0, 0.5),
+    (5, 0, 0.5),
+    (1, 0, 1.0),
+    (1, 0, 0.5),
+    (6, -1, 0.5),
+    (2, 0, 2.0),
 )
 
-BEATS_PER_MINUTE = 84.0
-BEAT_SECONDS = 60.0 / BEATS_PER_MINUTE
-PHRASE_GAP_BEATS = 0.5
-VIBRATO_HZ = 5.2
+# The engineering account says one pass lasts about 20 seconds and the complete
+# eight-measure opening is transmitted twice in about 40 seconds. Sixteen beats
+# at 48 BPM make the first pass exactly 20 seconds.
+MELODY_BEATS = sum(beats for _, _, beats in MELODY_EVENTS)
+ENGINEERING_PHRASE_SECONDS = 20.0
+MELODY_PLAYBACK_CYCLES = 2
+MELODY_SECONDS = ENGINEERING_PHRASE_SECONDS * MELODY_PLAYBACK_CYCLES
+TELEMETRY_START_SECONDS = MELODY_SECONDS
+BEATS_PER_MINUTE = MELODY_BEATS * 60.0 / ENGINEERING_PHRASE_SECONDS
+BEAT_SECONDS = ENGINEERING_PHRASE_SECONDS / MELODY_BEATS
+VIBRATO_HZ = 3.7
 VIBRATO_DEPTH = 0.0042
 OUTPUT_PEAK = 0.63
 
-# Six phase-independent oscillators create a bright, metallic additive timbre.
-# The strong second partial and mild circuit saturation reproduce the thickened
-# "aluminium plate" character without sampling an existing performance.
-OSCILLATOR_PROFILE: tuple[tuple[float, float], ...] = (
+# The flight hardware used six independent musical oscillators for the available
+# notes. This software model creates each note from six harmonic partials to
+# suggest the struck aluminium-plate timbre; the partial count is not a claim
+# about the spacecraft's oscillator topology.
+HISTORICAL_TUNE_OSCILLATORS = 6
+SCORE_PITCHES: tuple[tuple[int, int], ...] = ((1, 0), (2, 0), (5, 0), (6, 0), (6, -1), (1, 1))
+TONE_PARTIALS: tuple[tuple[float, float], ...] = (
     (1.0, 0.56),
     (2.0, 0.245),
     (3.0, 0.090),
@@ -58,15 +71,19 @@ OSCILLATOR_PROFILE: tuple[tuple[float, float], ...] = (
     (5.0, 0.030),
     (6.0, 0.025),
 )
-OSCILLATOR_PHASES: tuple[float, ...] = (0.00, 0.13, 0.31, 0.47, 0.62, 0.79)
+TONE_PARTIAL_PHASES: tuple[float, ...] = (0.00, 0.13, 0.31, 0.47, 0.62, 0.79)
 
 
-def degree_frequency(degree: int) -> float:
+def note_frequency(degree: int, octave: int = 0) -> float:
     try:
         semitones = DEGREE_SEMITONES[degree]
     except KeyError as exc:
         raise ValueError(f"unsupported scale degree: {degree}") from exc
-    return DO_FREQUENCY_HZ * (2.0 ** (semitones / 12.0))
+    return DO_FREQUENCY_HZ * (2.0 ** ((semitones + 12 * octave) / 12.0))
+
+
+def degree_frequency(degree: int) -> float:
+    return note_frequency(degree)
 
 
 def _note_envelope(t: float, duration: float) -> float:
@@ -91,24 +108,25 @@ def _add_note(
     start: float,
     duration: float,
     degree: int,
+    octave: int,
 ) -> None:
     start_index = max(0, int(start * sample_rate))
     count = min(int(duration * sample_rate), len(left) - start_index)
     if count <= 0:
         return
 
-    fundamental = degree_frequency(degree)
-    phases = list(OSCILLATOR_PHASES)
+    fundamental = note_frequency(degree, octave)
+    phases = list(TONE_PARTIAL_PHASES)
     for offset in range(count):
         t = offset / sample_rate
         envelope = _note_envelope(t, duration)
         vibrato = 1.0 + VIBRATO_DEPTH * math.sin(2.0 * math.pi * VIBRATO_HZ * t)
         left_value = 0.0
         right_value = 0.0
-        for oscillator, (ratio, gain) in enumerate(OSCILLATOR_PROFILE):
-            phases[oscillator] = (phases[oscillator] + fundamental * ratio * vibrato / sample_rate) % 1.0
-            partial = math.sin(2.0 * math.pi * phases[oscillator])
-            pan = ((oscillator / (len(OSCILLATOR_PROFILE) - 1)) - 0.5) * 0.30
+        for partial_index, (ratio, gain) in enumerate(TONE_PARTIALS):
+            phases[partial_index] = (phases[partial_index] + fundamental * ratio * vibrato / sample_rate) % 1.0
+            partial = math.sin(2.0 * math.pi * phases[partial_index])
+            pan = ((partial_index / (len(TONE_PARTIALS) - 1)) - 0.5) * 0.30
             left_value += partial * gain * (1.0 - pan)
             right_value += partial * gain * (1.0 + pan)
 
@@ -125,6 +143,37 @@ def _add_note(
         ) * 0.012
         left[start_index + offset] += (left_value * 0.31 + click) * envelope
         right[start_index + offset] += (right_value * 0.31 + click * 0.88) * envelope
+
+
+def _add_telemetry(left: array[float], right: array[float], sample_rate: int, start: float) -> None:
+    """Add a deterministic data-like pulse train after the musical loop."""
+
+    start_index = max(0, int(start * sample_rate))
+    if start_index >= len(left):
+        return
+
+    noise = random.Random(0xDF1A)
+    slot_seconds = 0.022
+    slot_samples = max(1, round(slot_seconds * sample_rate))
+    tones_hz = (1_350.0, 1_720.0, 2_180.0, 2_760.0)
+    sample_index = start_index
+    while sample_index < len(left):
+        tone_hz = tones_hz[noise.randrange(len(tones_hz))]
+        slot_count = min(slot_samples, len(left) - sample_index)
+        phase = noise.random()
+        include_click = noise.random() < 0.18
+        for offset in range(slot_count):
+            t = offset / sample_rate
+            edge = min(1.0, offset / max(1.0, 0.0015 * sample_rate))
+            edge *= min(1.0, (slot_count - offset - 1) / max(1.0, 0.0015 * sample_rate))
+            pulse = math.sin(2.0 * math.pi * (phase + tone_hz * t))
+            pulse += 0.28 * math.sin(2.0 * math.pi * (phase * 0.7 + tone_hz * 2.4 * t))
+            if include_click:
+                pulse += 0.16 * math.sin(2.0 * math.pi * 3_900.0 * t)
+            value = pulse * edge * 0.17
+            left[sample_index + offset] += value
+            right[sample_index + offset] += value * 0.93
+        sample_index += slot_count
 
 
 def _add_receiver_texture(left: array[float], right: array[float]) -> None:
@@ -157,12 +206,11 @@ def synthesize(
     left = array("f", [0.0]) * sample_count
     right = array("f", [0.0]) * sample_count
 
-    phrase_beats = sum(beats for _, beats in MELODY_EVENTS)
-    cycle_seconds = (phrase_beats + PHRASE_GAP_BEATS) * BEAT_SECONDS
-    phrase_index = 0
-    while phrase_index * cycle_seconds < duration:
-        note_start = phrase_index * cycle_seconds
-        for degree, beats in MELODY_EVENTS:
+    for phrase_index in range(MELODY_PLAYBACK_CYCLES):
+        note_start = phrase_index * ENGINEERING_PHRASE_SECONDS
+        if note_start >= duration:
+            break
+        for degree, octave, beats in MELODY_EVENTS:
             if note_start >= duration:
                 break
             _add_note(
@@ -172,9 +220,12 @@ def synthesize(
                 note_start,
                 beats * BEAT_SECONDS,
                 degree,
+                octave,
             )
             note_start += beats * BEAT_SECONDS
-        phrase_index += 1
+
+    if duration > TELEMETRY_START_SECONDS:
+        _add_telemetry(left, right, sample_rate, TELEMETRY_START_SECONDS)
 
     _add_receiver_texture(left, right)
 
@@ -227,7 +278,7 @@ def main() -> int:
         description="Generate the F-major Dongfanghong six-oscillator test soundtrack"
     )
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--duration", type=float, default=20.0)
+    parser.add_argument("--duration", type=float, default=48.0)
     parser.add_argument("--sample-rate", type=int, default=48000)
     parser.add_argument("--mono", action="store_true")
     args = parser.parse_args()

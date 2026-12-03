@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${ROOT}/videos-for-test"
-DURATION=20
+DURATION=48
 
 usage() {
     cat <<'EOF'
@@ -89,6 +89,7 @@ rm -f -- \
     "${OUTPUT_DIR}/synthetic-uhd-chart-h264-aac-1080p25.mp4" \
     "${OUTPUT_DIR}/synthetic-uhd-chart-h264-g711alaw-720p25.mkv" \
     "${OUTPUT_DIR}/synthetic-uhd8k-chart-h265-noaudio-1440p25.mp4"
+rm -f -- "${OUTPUT_DIR}/previews/dongfanghong-uhd-chart-12s.mp4"
 
 chart_scene() {
     local width="$1"
@@ -113,7 +114,7 @@ trap 'rm -rf -- "${WORK_DIR}"' EXIT
 AUDIO_STEREO="${WORK_DIR}/dongfanghong-electronic-stereo.wav"
 AUDIO_MONO="${WORK_DIR}/dongfanghong-electronic-mono.wav"
 
-echo "[audio] F-major six-oscillator Dongfanghong arrangement"
+echo "[audio] F-major Dongfanghong engineering loop: two 20-second passes, then telemetry"
 "${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
     --output "${AUDIO_STEREO}" --duration "${DURATION}" --sample-rate 48000
 "${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
@@ -167,6 +168,16 @@ for video in "${OUTPUT_DIR}"/synthetic-*.{mp4,mkv}; do
     ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,r_frame_rate \
         -of default=noprint_wrappers=1 "${video}" >/dev/null
 done
+
+mkdir -p "${OUTPUT_DIR}/previews"
+ffmpeg -hide_banner -loglevel error -y \
+    -i "${OUTPUT_DIR}/synthetic-uhd-chart-h264-aac-1080p30.mp4" \
+    -vf "scale=960:540:flags=lanczos" \
+    -c:v libx264 -preset veryfast -crf 28 -c:a aac -b:a 96k \
+    -movflags +faststart "${OUTPUT_DIR}/previews/dongfanghong-engineering-preview.mp4"
+ffmpeg -hide_banner -loglevel error -y \
+    -ss 1 -i "${OUTPUT_DIR}/previews/dongfanghong-engineering-preview.mp4" \
+    -frames:v 1 "${OUTPUT_DIR}/previews/uhd-chart-frame.png"
 
 (
     cd "${OUTPUT_DIR}"

@@ -5,24 +5,47 @@ import math
 import pytest
 
 from simulators.generate_dongfanghong_audio import (
+    BEAT_SECONDS,
+    BEATS_PER_MINUTE,
     DEGREE_SEMITONES,
     DO_FREQUENCY_HZ,
+    ENGINEERING_PHRASE_SECONDS,
+    HISTORICAL_TUNE_OSCILLATORS,
+    MELODY_BEATS,
     MELODY_EVENTS,
-    OSCILLATOR_PROFILE,
+    MELODY_PLAYBACK_CYCLES,
+    MELODY_SECONDS,
+    SCORE_PITCHES,
+    TELEMETRY_START_SECONDS,
+    TONE_PARTIALS,
+    VIBRATO_HZ,
     degree_frequency,
+    note_frequency,
     synthesize,
 )
 
 
 def test_melody_uses_only_the_four_historical_scale_degrees() -> None:
-    assert {degree for degree, _ in MELODY_EVENTS} == {1, 2, 5, 6}
+    assert {degree for degree, _, _ in MELODY_EVENTS} == {1, 2, 5, 6}
+    assert set(SCORE_PITCHES) == {(1, 0), (2, 0), (5, 0), (6, 0), (6, -1), (1, 1)}
     assert set(DEGREE_SEMITONES) == {1, 2, 5, 6}
 
 
 def test_melody_spans_the_supplied_opening_phrase() -> None:
-    assert sum(beats for _, beats in MELODY_EVENTS) == pytest.approx(21.0)
-    assert MELODY_EVENTS[0] == (5, 1.0)
-    assert MELODY_EVENTS[-1] == (1, 2.0)
+    assert MELODY_BEATS == pytest.approx(16.0)
+    assert sum(beats for _, _, beats in MELODY_EVENTS) == MELODY_BEATS
+    assert MELODY_EVENTS[:3] == ((5, 0, 1.0), (5, 0, 0.5), (6, 0, 0.5))
+    assert MELODY_EVENTS[-1] == (2, 0, 2.0)
+    assert HISTORICAL_TUNE_OSCILLATORS == 6
+    assert 3.5 <= VIBRATO_HZ <= 3.9
+
+
+def test_engineering_loop_is_two_twenty_second_passes_then_telemetry() -> None:
+    assert MELODY_PLAYBACK_CYCLES == 2
+    assert MELODY_BEATS * BEAT_SECONDS == pytest.approx(ENGINEERING_PHRASE_SECONDS)
+    assert BEATS_PER_MINUTE == pytest.approx(48.0)
+    assert MELODY_SECONDS == pytest.approx(40.0)
+    assert TELEMETRY_START_SECONDS == MELODY_SECONDS
 
 
 def test_reference_do_frequency_and_f_major_intervals() -> None:
@@ -31,6 +54,8 @@ def test_reference_do_frequency_and_f_major_intervals() -> None:
     assert degree_frequency(2) == pytest.approx(784.009434, abs=0.000002)
     assert degree_frequency(5) == pytest.approx(1046.527039, abs=0.000002)
     assert degree_frequency(6) == pytest.approx(1174.686884, abs=0.000002)
+    assert note_frequency(6, -1) == pytest.approx(587.343442, abs=0.000002)
+    assert note_frequency(1, 1) == pytest.approx(1396.946, abs=0.001)
 
 
 def _goertzel_power(samples: list[float], sample_rate: int, frequency: float) -> float:
@@ -44,23 +69,31 @@ def _goertzel_power(samples: list[float], sample_rate: int, frequency: float) ->
 
 
 def test_rendered_notes_follow_the_supplied_jianpu() -> None:
-    left, _ = synthesize(4.0, 8000)
-    checks = ((0.12, 5), (0.82, 6), (1.58, 2), (2.98, 1))
-    for start, expected_degree in checks:
-        first = round(start * 8000)
+    left, _ = synthesize(21.0, 8000)
+    check_indexes = {0, 2, 3, 4, 6, 11}
+    rendered_pitches: set[tuple[int, int]] = set()
+    note_start = 0.0
+    for index, (degree, octave, beats) in enumerate(MELODY_EVENTS):
+        if index not in check_indexes:
+            note_start += beats * BEAT_SECONDS
+            continue
+        first = round((note_start + beats * BEAT_SECONDS * 0.5) * 8000)
         window = list(left[first : first + round(0.25 * 8000)])
         powers = {
-            degree: _goertzel_power(window, 8000, degree_frequency(degree))
-            for degree in (1, 2, 5, 6)
+            pitch: _goertzel_power(window, 8000, note_frequency(*pitch)) for pitch in SCORE_PITCHES
         }
-        assert max(powers, key=powers.get) == expected_degree
+        detected = max(powers, key=lambda pitch: powers[pitch])
+        assert detected == (degree, octave)
+        rendered_pitches.add(detected)
+        note_start += beats * BEAT_SECONDS
+    assert rendered_pitches == set(SCORE_PITCHES)
 
 
-def test_timbre_uses_six_oscillators_with_prominent_second_harmonic() -> None:
-    assert len(OSCILLATOR_PROFILE) == 6
-    assert OSCILLATOR_PROFILE[0][0] == 1.0
-    assert OSCILLATOR_PROFILE[1][0] == 2.0
-    assert OSCILLATOR_PROFILE[1][1] > OSCILLATOR_PROFILE[2][1]
+def test_timbre_uses_six_partials_with_prominent_second_harmonic() -> None:
+    assert len(TONE_PARTIALS) == 6
+    assert TONE_PARTIALS[0][0] == 1.0
+    assert TONE_PARTIALS[1][0] == 2.0
+    assert TONE_PARTIALS[1][1] > TONE_PARTIALS[2][1]
 
 
 def test_synthesizer_returns_finite_stereo_audio() -> None:
