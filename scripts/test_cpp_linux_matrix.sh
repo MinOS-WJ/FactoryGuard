@@ -7,19 +7,21 @@ CMAKE="${CMAKE:-cmake}"
 CTEST="${CTEST:-ctest}"
 CXX="${CXX:-c++}"
 BUILD_ROOT="${FG_MATRIX_BUILD_ROOT:-$ROOT/testbuild-linux/linux-matrix}"
-EXPECTED_CTEST_COUNT="${FG_EXPECTED_CTEST_COUNT:-12}"
+EXPECTED_CTEST_COUNT="${FG_EXPECTED_CTEST_COUNT:-13}"
 JOBS="${FG_JOBS:-}"
 CTEST_TIMEOUT="${FG_CTEST_TIMEOUT:-180}"
 KEEP_BUILD=0
+BUILD_ONLY=0
 
 usage() {
   cat <<'HERE'
-Usage: scripts/test_cpp_linux_matrix.sh [--keep-build]
+Usage: scripts/test_cpp_linux_matrix.sh [--build-only] [--keep-build]
 
-Build all seven independent C++ projects from scratch, run their CTest suites,
-and print the detected distribution, compiler, CMake, Qt and FFmpeg versions.
-This gate intentionally does not use Node.js, Python, a pre-existing module
-build directory or the integration runtime, so it can run in a minimal Linux
+Build all seven independent C++ projects from scratch and print the detected
+distribution, compiler, CMake, Qt and FFmpeg versions. By default the script
+also runs CTest; --build-only performs the compile gate without tests. This
+gate intentionally does not use Node.js, Python, a pre-existing module build
+directory or the integration runtime, so it can run in a minimal Linux
 container or chroot.
 
 Environment:
@@ -28,10 +30,11 @@ Environment:
   CTEST                     CTest command (default: ctest)
   FG_JOBS                   parallel build jobs; defaults to CMake's choice
   FG_MATRIX_BUILD_ROOT      build root (default: testbuild-linux/linux-matrix)
-  FG_EXPECTED_CTEST_COUNT   required CTest count (default: 12)
+  FG_EXPECTED_CTEST_COUNT   required CTest count (default: 13)
   FG_CTEST_TIMEOUT          per-test timeout in seconds (default: 180)
 
 Options:
+  --build-only              compile all modules and skip CTest
   --keep-build              retain the build root after a successful run
   -h, --help                show this help
 HERE
@@ -39,6 +42,7 @@ HERE
 
 while (( $# > 0 )); do
   case "$1" in
+    --build-only) BUILD_ONLY=1 ;;
     --keep-build) KEEP_BUILD=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -55,7 +59,11 @@ if [[ -z "$BUILD_ROOT" || "$BUILD_ROOT" == "/" || "$BUILD_ROOT" == "$ROOT" ]]; t
   exit 2
 fi
 
-for command in "$CMAKE" "$CTEST" "$CXX" ninja pkg-config; do
+required_commands=("$CMAKE" "$CXX" ninja pkg-config)
+if (( BUILD_ONLY == 0 )); then
+  required_commands+=("$CTEST")
+fi
+for command in "${required_commands[@]}"; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "missing required command: $command" >&2
     exit 2
@@ -113,13 +121,15 @@ for module in "${MODULES[@]}"; do
   else
     "$CMAKE" --build "$build_dir" --parallel
   fi
-  "$CTEST" --test-dir "$build_dir" --output-on-failure --timeout "$CTEST_TIMEOUT"
+  if (( BUILD_ONLY == 0 )); then
+    "$CTEST" --test-dir "$build_dir" --output-on-failure --timeout "$CTEST_TIMEOUT"
 
-  module_test_count="$("$CTEST" --test-dir "$build_dir" -N | sed -n 's/^  Test #[0-9][0-9]*: .*/1/p' | wc -l)"
-  test_total=$((test_total + module_test_count))
+    module_test_count="$("$CTEST" --test-dir "$build_dir" -N | sed -n 's/^  Test #[0-9][0-9]*: .*/1/p' | wc -l)"
+    test_total=$((test_total + module_test_count))
+  fi
 done
 
-if (( test_total != EXPECTED_CTEST_COUNT )); then
+if (( BUILD_ONLY == 0 && test_total != EXPECTED_CTEST_COUNT )); then
   echo "expected $EXPECTED_CTEST_COUNT CTest cases, found $test_total" >&2
   exit 1
 fi
@@ -129,4 +139,8 @@ echo "FactoryGuard C++ Linux compatibility build passed"
 echo "distro=$DISTRO_ID-$DISTRO_VERSION"
 echo "compiler=$CXX_VERSION"
 echo "modules=${#MODULES[@]}/${#MODULES[@]}"
-echo "ctest=$test_total/$EXPECTED_CTEST_COUNT"
+if (( BUILD_ONLY == 1 )); then
+  echo "ctest=skipped"
+else
+  echo "ctest=$test_total/$EXPECTED_CTEST_COUNT"
+fi

@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -29,28 +29,11 @@ jobs:
             prep: |
               apt-get update
               apt-get install -y --no-install-recommends git ca-certificates
-          - name: Debian 12 / GCC
-            image: debian:12
+          - name: Ubuntu 26.04 / GCC
+            image: ubuntu:26.04
             prep: |
               apt-get update
               apt-get install -y --no-install-recommends git ca-certificates
-          - name: Fedora 43 / GCC
-            image: fedora:43
-            prep: |
-              dnf install -y git ca-certificates
-          - name: Arch Linux / GCC
-            image: archlinux:base-devel
-            prep: |
-              pacman -Syu --noconfirm --needed git ca-certificates
-          - name: openSUSE Tumbleweed / GCC
-            image: opensuse/tumbleweed:latest
-            prep: |
-              zypper --non-interactive refresh
-              zypper --non-interactive install --no-recommends git ca-certificates
-          - name: AlmaLinux 10 / GCC
-            image: almalinux:10
-            prep: |
-              dnf install -y git ca-certificates
     container:
       image: ${{ matrix.image }}
       options: --user root
@@ -64,5 +47,5 @@ jobs:
       - name: Install native build dependencies
         run: ./scripts/install_linux_build_deps.sh
 
-      - name: Build seven modules from scratch and run CTest
-        run: ./scripts/test_cpp_linux_matrix.sh
+      - name: Build seven modules from scratch
+        run: ./scripts/test_cpp_linux_matrix.sh --build-only

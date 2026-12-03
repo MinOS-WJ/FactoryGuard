@@ -8,12 +8,16 @@ usage() {
   cat <<'HERE'
 Usage: scripts/install_linux_build_deps.sh [--dry-run]
 
-Install the native C++ build dependencies on a supported Linux distribution.
+Install the native C++ build dependencies on Ubuntu 24.04 LTS or newer.
 The script uses only the distribution package manager and does not install or
 bundle Qt, OpenSSL, FFmpeg or a compiler into the FactoryGuard product.
 
-Supported families:
-  Debian/Ubuntu, Fedora, RHEL 10-compatible with EPEL, Arch, openSUSE.
+Supported releases:
+  Ubuntu 24.04 LTS (minimum source compatibility)
+  Ubuntu 26.04 LTS (recommended release baseline)
+
+Other distributions and Ubuntu 22.04 or earlier are not supported by this
+release build script.
 
 Environment:
   CXX   compiler checked after installation (default: c++)
@@ -65,68 +69,24 @@ run_root() {
   run "${PRIV[@]}" "$@"
 }
 
-case "$ID" in
-  ubuntu|debian)
-    if [[ "$ID" == ubuntu && "$MAJOR" == 22 ]]; then
-      echo "Ubuntu 22.04 does not provide the required Qt 6.4+ HttpServer development package." >&2
-      echo "Use Ubuntu 24.04+ or provision Qt 6.4+ separately before running the build matrix." >&2
-      exit 2
-    fi
-    packages=(
-      g++ cmake ninja-build pkg-config ca-certificates git
-      qt6-base-dev qt6-websockets-dev qt6-httpserver-dev
-      libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
-      libssl-dev openssl
-    )
-    run_root apt-get update
-    run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
-    ;;
-  fedora)
-    packages=(
-      gcc-c++ cmake ninja-build pkgconf-pkg-config ca-certificates git
-      qt6-qtbase-devel qt6-qtwebsockets-devel qt6-qthttpserver-devel
-      ffmpeg-free-devel openssl-devel openssl
-    )
-    run_root dnf install -y --setopt=install_weak_deps=False "${packages[@]}"
-    ;;
-  rhel|centos|rocky|almalinux)
-    if (( MAJOR < 10 )); then
-      echo "RHEL 9 and older do not provide the required Qt 6.4+ HttpServer packages in the supported baseline." >&2
-      echo "Use RHEL 10-compatible EPEL 10 or provision Qt 6.4+ separately." >&2
-      exit 2
-    fi
-    run_root dnf install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${MAJOR}.noarch.rpm"
-    packages=(
-      gcc-c++ cmake ninja-build pkgconf-pkg-config ca-certificates git
-      qt6-qtbase-devel qt6-qtwebsockets-devel qt6-qthttpserver-devel
-      ffmpeg-free-devel openssl-devel openssl
-    )
-    run_root dnf install -y --setopt=install_weak_deps=False "${packages[@]}"
-    ;;
-  arch)
-    packages=(
-      base-devel cmake ninja pkgconf ca-certificates git
-      qt6-base qt6-websockets qt6-httpserver ffmpeg openssl
-    )
-    run_root pacman -Syu --noconfirm --needed "${packages[@]}"
-    ;;
-  opensuse*|sles)
-    packages=(
-      gcc-c++ cmake ninja pkgconf-pkg-config ca-certificates git
-      qt6-base-devel qt6-websockets-devel qt6-httpserver-devel
-      ffmpeg-9-libavformat-devel ffmpeg-9-libavcodec-devel ffmpeg-9-libavutil-devel
-      ffmpeg-9-libswscale-devel ffmpeg-9-libswresample-devel
-      libopenssl-devel openssl
-    )
-    run_root zypper --non-interactive refresh
-    run_root zypper --non-interactive install --no-recommends "${packages[@]}"
-    ;;
-  *)
-    echo "unsupported Linux distribution: ID=$ID VERSION_ID=$VERSION_ID" >&2
-    echo "Use the distribution package manager to install the dependencies listed by scripts/check_linux_build_deps.sh." >&2
-    exit 2
-    ;;
-esac
+if [[ "$ID" != "ubuntu" ]]; then
+  echo "unsupported Linux distribution: ${PRETTY_NAME:-$ID $VERSION_ID}" >&2
+  echo "FactoryGuard release builds require Ubuntu 24.04 LTS or newer." >&2
+  exit 2
+fi
+if [[ ! "$MAJOR" =~ ^[0-9]+$ ]] || (( MAJOR < 24 )); then
+  echo "Ubuntu 24.04 LTS or newer is required; found ${PRETTY_NAME:-Ubuntu $VERSION_ID}." >&2
+  exit 2
+fi
+
+packages=(
+  g++ cmake ninja-build pkg-config ca-certificates git dpkg-dev
+  qt6-base-dev qt6-websockets-dev qt6-httpserver-dev
+  libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+  libssl-dev openssl
+)
+run_root apt-get update
+run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
 
 if (( DRY_RUN == 0 )); then
   CXX="${CXX:-c++}" "$ROOT/scripts/check_linux_build_deps.sh"
