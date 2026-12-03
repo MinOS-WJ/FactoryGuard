@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 可信模块身份与秘密边界
 
-> 文档版本：V1.0
-> 修订日期：2026-11-30
-> 状态：v2 安全边界基线，代码按本文增量落地
+> 文档版本：V1.1
+> 修订日期：2026-12-03
+> 状态：P0-1/P0-2 对应代码与自动测试已落地，待最终交付验收和人工复审
 > 文档职责：UDS 来源身份、用户授权双门禁、Agent 写入范围和秘密边界
 > 架构导航：`README.md`
 > 关联：`ADR-001-pure-cpp-backend.md`、`contracts/ipc-v2-draft.md`
@@ -27,7 +27,7 @@
 所有 UDS 服务端在 accept 后执行：
 
 1. 使用 `SO_PEERCRED` 读取对端 `pid`、`uid`、`gid`。
-2. 校验 UID/GID 与当前服务所属专用服务账号一致；首版同 UID 部署允许相同 UID。
+2. 校验 UID/GID 与当前服务进程所属专用服务账号一致。
 3. 读取 `/proc/<pid>/exe`，解析真实可执行文件的 basename。
 4. 只把 basename 与显式 allow-list 中的模块名匹配。
 5. 将推导出的模块名保存为本次连接的唯一内部来源。
@@ -39,13 +39,15 @@
 | `factoryguard-data.sock` | `fg-core` | 全部业务读写、固定 Agent 持久化、运维指标写入和查询 |
 | `factoryguard-data.sock` | `factoryguard-supervisor` | 仅 `ping`、`version.get`、`doctor.get`、`system.health`、`shutdown` |
 | 其他业务 socket | `fg-core` | 本模块公开业务方法；另有明确的 supervisor shutdown 例外时单独记录 |
-| supervisor socket | 受信任的管理入口 | 生命周期查询和固定模块启停，不接受任意路径、PID、信号或命令 |
+| `factoryguard-supervisor.sock` | `factoryguard-supervisor` | 全部生命周期查询和固定模块启停，不接受任意路径、PID、信号或命令 |
+| `factoryguard-supervisor.sock` | `fg-core` | 仅 `supervisor.status`、`supervisor.process.list`、`supervisor.process.restart`、`supervisor.logs.tail` |
 
 规则：
 
 - 不接受 JSON 自报的调用来源作为授权依据。
 - 未知可执行文件、无法读取 `/proc/<pid>/exe`、PID 已消失或 basename 不在 allow-list 时，服务端返回 `FORBIDDEN` 并关闭连接。
 - `SO_PEERCRED` 的 `pid` 只用于解析本次连接的来源；日志只记录模块名和连接结果，不打印完整可执行文件路径。
+- supervisor 自身可调用全部管理方法；`fg-core` 只能调用状态、进程列表、固定模块重启和日志尾部查询，不能调用 `supervisor.shutdown`、`start` 或 `stop`。
 - 同一 UID 不是强沙箱。生产部署必须为 supervisor、core 和各业务模块使用独立系统账号，并通过目录 owner/group/mode 或 ACL 逐 socket 授权。
 
 ## 3. fg-core 是唯一业务调用者
@@ -83,10 +85,14 @@ Agent 不是独立网络服务，不拥有 tool-call、自主查询、历史会�
 
 ## 5. 秘密的单次内部使用
 
-密钥密文只保存在 `fg-data`：
+密钥密文只保存在 `fg-data`，并使用两个相互独立的本地 32 字节密钥域：
 
 - Provider、Webhook、SMTP 和短信密钥使用 AES-256-GCM 加密。
-- 主密钥文件权限必须为 `0600`，不得由 `fg-core` 或前端读取。
+- 秘密主密钥由 `FG_SECRET_KEY_FILE` 指定，默认 `data/.factoryguard.key`，信封前缀为 `FGA1`。
+- 媒体和证据票据密钥由 `FG_TICKET_KEY_FILE` 指定，默认 `data/.factoryguard-ticket.key`，信封前缀为 `FGT1`。
+- `fg-device` 与 `fg-media` 只读取票据密钥；Provider、Webhook、SMTP 和短信秘密只使用秘密主密钥。
+- 两把密钥必须为 32 字节普通文件、当前服务账号所有、精确 `0600`、拒绝符号链接，且内容不得相同。
+- 任何密钥均不得由 `fg-core`、浏览器或其他非授权模块直接读取。
 - 明文秘密不出现在 HTTP 响应、WebSocket 消息、IPC 事件、日志、错误详情或前端构建产物中。
 - `fg-core` 只能在一次受控出站流程中，向 `fg-egress` 传递当次请求所必需的最小秘密；不得缓存、持久化或回显。
 - `fg-egress` 只接受 allow-list 目标和固定模板请求，不提供任意 URL 代理。
@@ -113,6 +119,9 @@ Agent 不是独立网络服务，不拥有 tool-call、自主查询、历史会�
 - 非 allow-list 可执行文件连接 data 时被拒绝。
 - `meta.caller`、`meta.callerPid` 或 `params.requesterUserId` 伪造不能提升为 root。
 - `fg-data` 的 supervisor 来源只能调用生命周期方法。
+- supervisor 来源可调用全部管理方法；`fg-core` 来源不能调用 `supervisor.shutdown`、`start` 或 `stop`。
+- 秘密主密钥和票据密钥缺失、权限错误、为符号链接或内容相同时，服务必须拒绝启动。
+- 使用 `FGA1` 信封无法由票据密钥解开，使用 `FGT1` 信封无法由秘密主密钥解开。
 - Agent requester、run owner、site scope 和 report snapshot 不一致时被拒绝。
 - 非 root 无 `ops.server.view` 时不能查询运维指标；敏感字段被裁剪。
 - 浏览器路由不存在 secret 明文读取路径。

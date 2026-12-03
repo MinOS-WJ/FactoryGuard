@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.0
 
-FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。当前实机运行基线为 Ubuntu 26.04.1 LTS；七个 C++ 模块已在 Ubuntu 26.04.1、Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 的隔离环境中完成从零构建与 12/12 CTest。跨发行版结果只证明编译/API 兼容性，不替代实机运行和跨发行版安装包验收。
+FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。正式推荐与实机运行基线为 **Ubuntu 26.04 LTS x86_64**；Ubuntu 24.04 LTS 仅作为最低源码兼容构建基线。Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在本阶段发布支持范围内。详细边界见 [`Linux 平台支持基线`](docs/architecture/FactoryGuard_智守3.0_Linux平台支持基线.md)。
 
 ## 当前状态
 
@@ -59,11 +59,11 @@ C++ 产品构建使用宿主发行版的原生工具链，不携带独立 GCC/Cl
 
 - 编译基线：CMake 3.22+、C++20、Qt 6.4+、OpenSSL 3、系统 libav/FFmpeg；使用发行版原生 GCC 或 Clang 和系统开发库。
 - Ubuntu 26.04.1 基线使用 GCC/G++ 15.2.0、CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1。
-- Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）、Debian 12（GCC 12.2、Qt 6.4.2、libav 5.1.9）、Fedora 43（GCC 15.3.1、Qt 6.10.3、libav 61.7.103）、Arch Linux（GCC 16.2.1、CMake 4.5.1、Qt 6.12.1、libav 63.16.100）、openSUSE Tumbleweed（GCC 16.2.1、CMake 4.5.1、Qt 6.12.1、libav 63.16.100）和 AlmaLinux 10.3（GCC 14.4.1、CMake 3.31.8、Qt 6.10.1、libav 61.7.103）均已完成七模块从零 Release 构建和 12/12 CTest。该结果证明源码/API 兼容性，不等同于完整 sanitizer、Valgrind、clang-tidy、`.deb` 跨发行版部署或真实媒体/设备验收。
+- Ubuntu 24.04（GCC 13.2、Qt 6.4.2、libav 6.1）保留为最低源码兼容构建基线；正式发布、安装包和现场推荐只使用 Ubuntu 26.04 LTS。
 - Qt 6 Core/Network/HttpServer/WebSockets 通过 `find_package(Qt6)` 查找；OpenSSL 通过 `find_package(OpenSSL)` 查找；libav 通过 `pkg-config` 查找 `libavformat`、`libavcodec`、`libavutil`、`libswscale`、`libswresample`。
 - SQLite 使用仓库内固定 amalgamation，只由 `fg-data` 编译和打开。
-- CMake 不依赖发行版专属路径。`.github/workflows/linux-build-matrix.yml` 覆盖 Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10；这六个矩阵项已于 2026-12-03 在对应官方容器中实际执行通过。依赖安装脚本同时校验 `git` 与 `openssl` CLI，Fedora/AlmaLinux 安装时关闭弱依赖。
-- Ubuntu 22.04 和 RHEL 9 及更早版本未提供满足要求的 Qt 6.4+ HttpServer 系统开发包；需要额外部署 Qt 6.4+，否则不在开箱构建支持范围内。
+- `.github/workflows/linux-build-matrix.yml` 只保留 Ubuntu 24.04 和 Ubuntu 26.04 两个构建项。依赖安装脚本同时校验 `git` 与 `openssl` CLI，并为 Ubuntu `.deb` 打包安装 `dpkg-dev`。
+- Ubuntu 22.04 和更早版本不在支持范围内。
 - Qt 6.4 没有升级前 WebSocket 校验 API。该版本下 `/ws/events` 在 HTTP upgrade 完成后立即校验路径、Origin/Host、会话 Cookie 和 `auth.validate`；失败连接直接关闭，不发送 hello，也不进入业务事件处理。新版 Qt 使用升级前校验并可在握手阶段拒绝。
 
 安装并检查原生依赖：
@@ -73,13 +73,13 @@ C++ 产品构建使用宿主发行版的原生工具链，不携带独立 GCC/Cl
 ./scripts/check_linux_build_deps.sh
 ```
 
-在全新目录构建七个 C++ 工程并运行 CTest：
+在全新目录编译七个 C++ 工程（本阶段不运行 CTest）：
 
 ```bash
-FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh
+FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --build-only
 ```
 
-`test_cpp_linux_matrix.sh` 不依赖 Node.js、Python、Vue 或已有构建目录，会打印发行版、编译器、CMake、Qt 和 libav 版本；默认成功或失败后都清理临时构建目录，`--keep-build` 可保留现场。CI 的完整发行版矩阵见 `.github/workflows/linux-build-matrix.yml`。
+`test_cpp_linux_matrix.sh` 不依赖 Node.js、Python、Vue 或已有构建目录，会打印发行版、编译器、CMake、Qt 和 libav 版本；默认成功或失败后都清理临时构建目录，`--keep-build` 可保留现场。`--build-only` 只编译；需要另行运行 CTest 时去掉该参数。本阶段发布门禁只要求 Ubuntu 24.04/26.04 编译通过，完整测试、安装和卸载验收需在目标版本重新执行。
 
 Node.js 和 Python 不进入产品运行时，但开发环境固定到仓库内：
 
@@ -108,9 +108,10 @@ cd /home/fgdev/workspace/FactoryGuard
 for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
   cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build "cpp/$m/build"
-  ctest --test-dir "cpp/$m/build" --output-on-failure
 done
 ```
+
+需要测试时再单独执行 `ctest --test-dir "cpp/<module>/build" --output-on-failure`。
 
 `fg-media` 的 libav 发现方式：
 
@@ -121,64 +122,67 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
 
 FFmpeg CLI 只用于模拟器、测试素材生成和人工排障，不是产品媒体主路径。
 
-## Linux 二进制部署测试包
+## Ubuntu 26.04 预编译 tar.gz
 
-使用当前源码构建产物和 Vue 生产构建组装单一目录测试包：
+正式交付方式收敛为 **Ubuntu 26.04 LTS x86_64 预编译 tar.gz**。tar.gz
+在目标系统上不需要编译器、Node.js 或 Python，只依赖锁定的 Ubuntu 26.04
+系统运行库。构建和打包必须在 Ubuntu 26.04 原生环境执行：
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-./scripts/package_linux.sh
-```
-
-复用已有构建：
-
-```bash
-./scripts/package_linux.sh --skip-build
+./scripts/package_linux.sh --allow-dirty
 ```
 
 输出：
 
 ```text
-testbuild-linux/current/                                 最新包目录
-testbuild-linux/FactoryGuard-*-linux-x86_64.tar.gz       分发归档
-testbuild-linux/FactoryGuard-*-linux-x86_64.tar.gz.sha256
+testbuild-linux/tarball/ubuntu-26.04/current/
+testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-包内包含七个 C++ ELF、`web/dist`、启停/预检/smoke 脚本、`BUILD-INFO.txt`、`DEPENDENCIES.txt` 和校验清单；不包含 Python 运行时、数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。它是 Ubuntu 26.04.x x86_64 部署测试包，不是正式安装包；Qt、OpenSSL 和 libav 由目标机系统提供。
+安装：
 
 ```bash
-./testbuild-linux/current/preflight.sh
-./testbuild-linux/current/smoke-test.sh
+sha256sum -c FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+tar -xzf FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+cd FactoryGuard-3.0.0-ubuntu-26.04-x86_64
+sudo ./install.sh --install-runtime-deps
 ```
 
-完整说明见 `docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md` 和 `packaging/linux/README.md`。
-
-## Ubuntu `.deb` 安装包原型
-
-仓库同时提供由当前 C++/Vue 构建产物直接组装的 Debian 安装包原型：
+默认监听 `127.0.0.1:9995`；监听地址、端口和浏览器 origin 可由安装参数设置：
 
 ```bash
-cd /home/fgdev/workspace/FactoryGuard
-FG_DEB_REVISION=5 ./scripts/package_deb.sh
-FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke
+sudo ./install.sh   --install-runtime-deps   --host 0.0.0.0   --port 9995   --public-origin http://192.168.1.20:9995
 ```
 
-本轮验收输出：
+安装布局：
 
 ```text
-testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
-testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb.sha256
+/opt/factoryguard/                         七个 ELF、Web、脚本和卸载器
+/etc/factoryguard/factoryguard.env         非敏感运行配置
+/var/lib/factoryguard/                     数据、密钥、媒体和证据
+/var/log/factoryguard/                     日志
+/etc/systemd/system/factoryguard.service   systemd unit
+/usr/local/bin/factoryguardctl             运维入口
 ```
 
-安装包把七个 C++ ELF、Vue 生产资源、启停脚本、`factoryguardctl`、systemd unit 和无敏感信息的 conffile 安装到 FHS 目录；数据库、密钥、日志、媒体和证据只在首次运行时生成，不进入 `.deb`。运行库依赖由 `dpkg-shlibdeps` 从实际 ELF 计算，Qt/OpenSSL/libav 继续使用 Ubuntu 系统包，不捆绑 Windows DLL 或自定义 FFmpeg。
+卸载：
 
 ```bash
-sudo dpkg -i testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
-sudo systemctl status factoryguard.service
-sudo factoryguardctl preflight
+sudo factoryguard-uninstall
 ```
 
-当前 `3.0.0-5` 包已在 Ubuntu 26.04.1 主机完成真实 `dpkg -i` 安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级：systemd enabled/active，七个产品进程全部 READY，监听 `127.0.0.1:9995`，`/health` 返回 HTTP 200，`/api/bootstrap/status` 返回 `initialized=false`、`keyRequired=true`；可配置监听、包内七进程 smoke、systemd unit 静态校验和维护脚本临时目录回归均已通过。维护脚本会把数据备份到安装用户家目录，只有备份成功后才会清理安装内容。此前 `3.0.0-2 → 3.0.0-3` 的真实安装证据仍保留在验收报告中。真实重启、回滚和加固版 purge 仍未完成；Ubuntu 24.04 已完成源码构建回归，Ubuntu 22.04 因缺少 Qt 6.4+ HttpServer 系统包不在默认支持范围。当前 UDS 来源白名单与密钥域分离两个 P0 仍未关闭，因此该包只是可审查的安装包原型，不是生产安全发布包。完整设计见 `docs/architecture/FactoryGuard_智守3.0_Debian打包设计.md`，操作说明见 `packaging/deb/README.md`。
+卸载前会停止服务并把数据、日志和配置备份到
+`/home/<安装用户>/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/`。
+只有备份复制、元数据/文件摘要校验、`fsync` 和原子改名全部成功后才会清理
+原安装；失败时保留数据并可重试。备份目录为 `0700`，可能包含数据库、主密钥、
+bootstrap token、媒体和证据，不得上传或共享。
+
+详细说明见 [`packaging/linux/README.md`](packaging/linux/README.md) 和
+[`Ubuntu 部署设计`](docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md)。
+
+`.deb` 打包脚本仍保留为内部测试和迁移参考，不再作为本阶段正式交付方式。
 
 ## Python 测试工具与前端
 
@@ -219,7 +223,7 @@ FG_JOBS=4 ./scripts/test_cpp_tidy.sh
 ./scripts/verify_quality.sh --all
 ```
 
-2026-12-03 已在 Ubuntu 26.04.1 x86_64 实际通过：七模块编译警告即错误与 sanitizer 12/12 CTest、Valgrind Memcheck 12/12 CTest、clang-tidy 全部启用规则零发现、Playwright 真实七进程浏览器测试 1/1。Valgrind 下关闭 Qt 内嵌 PCRE2 JIT 以避开其 JIT 代码与 Memcheck 的兼容性假阳性，不使用 suppression。详细命令、修复记录和边界见 `docs/testing/C++质量门禁.md` 与 `docs/testing/前端E2E测试.md`。
+2026-12-03 当前工作树已在 Ubuntu 26.04.1 x86_64 通过七模块 Release 构建和 13/13 CTest；此前的 sanitizer 12/12 CTest、Valgrind Memcheck 12/12 CTest、clang-tidy 全部启用规则零发现和 Playwright 真实七进程浏览器测试 1/1 记录形成于双密钥测试增补前，尚未全部复跑，不能替代当前 13 项门禁。Valgrind 下关闭 Qt 内嵌 PCRE2 JIT 以避开其 JIT 代码与 Memcheck 的兼容性假阳性，不使用 suppression。详细命令、修复记录和边界见 `docs/testing/C++质量门禁.md` 与 `docs/testing/前端E2E测试.md`。
 
 ## 纯 C++ 运行与短时全流程
 

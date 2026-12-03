@@ -17,10 +17,11 @@
 6. [`FactoryGuard_智守3.0_LLM应用质量与评测设计.md`](FactoryGuard_智守3.0_LLM应用质量与评测设计.md)：LLM 应用任务、上下文、输出校验、质量评测和版本回归。
 7. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、用户权限和秘密边界。
 8. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：业务对象、状态机、事务和数据流。
-9. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：编译、运行、二进制测试包和部署边界。
-10. [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)：Ubuntu `.deb` 安装布局、systemd 生命周期和打包验证。
-11. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
-12. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：后续里程碑、门禁和停止条件。
+9. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：Ubuntu 26.04 预编译 tar.gz、systemd、备份卸载和部署边界。
+10. [`FactoryGuard_智守3.0_Linux平台支持基线.md`](FactoryGuard_智守3.0_Linux平台支持基线.md)：正式目标、最低源码基线、二进制 ABI 和构建矩阵边界。
+11. [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)：历史 `.deb` 原型和迁移参考，不是当前正式交付方式。
+12. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
+13. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：后续里程碑、门禁和停止条件。
 
 ## 2. 文档唯一职责
 
@@ -35,8 +36,9 @@
 | `FactoryGuard_智守3.0_LLM应用质量与评测设计.md` | LLM 应用任务、上下文、结构化输出、质量指标、评测集和版本回归 | 当前实现状态、推理引擎调优、模型训练 |
 | `FactoryGuard_智守3.0_可信模块身份与秘密边界.md` | IPC 身份推导、授权双门禁、Agent 写入范围、秘密保存 | 通用业务流程、构建命令 |
 | `FactoryGuard_智守3.0_数据流与业务设计.md` | 业务对象、状态、事务、数据责任和端到端业务流 | 当前验收结论、发布状态 |
-| `FactoryGuard_智守3.0_Ubuntu部署设计.md` | 工具链、构建、启动停止、二进制测试包和部署约束 | 业务状态机、历史迁移过程 |
-| `FactoryGuard_智守3.0_Debian打包设计.md` | Debian 包布局、systemd 生命周期、安装/升级边界和打包验收 | 业务状态机、逐路由实现状态 |
+| `FactoryGuard_智守3.0_Ubuntu部署设计.md` | 工具链、预编译 tar.gz、systemd、备份卸载和部署约束 | 业务状态机、历史迁移过程 |
+| `FactoryGuard_智守3.0_Linux平台支持基线.md` | 发布目标、最低源码兼容基线、host-native 包规则和矩阵范围 | 逐路由状态、安装步骤 |
+| `FactoryGuard_智守3.0_Debian打包设计.md` | 历史 Debian 包布局和迁移参考 | 当前正式交付、业务状态机、逐路由实现状态 |
 | `FactoryGuard_智守3.0开发目标与实施计划.md` | 后续里程碑、执行顺序、验收门禁和退出条件 | 与状态文档重复的逐项完成表 |
 
 ## 3. 当前架构基线
@@ -66,29 +68,29 @@ factoryguard-supervisor
 
 详细决策见 ADR；实现状态见状态文档，不在本索引重复维护。
 
-## 4. Linux 源码构建与 Ubuntu 部署测试包
+## 4. Linux 源码构建与 Ubuntu 26.04 预编译 tar.gz
 
-产品运行时当前只支持 Linux x86_64。完整实机与 `.deb` 基线是 Ubuntu 26.04.1；C++ 源码使用发行版原生编译器，Ubuntu 24.04 和 Debian 12 已完成七模块从零构建与 12/12 CTest。Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 已有 CI 构建矩阵，但首次实际运行前状态为 `NOT RUN`。Ubuntu 22.04 和 RHEL 9 及更早版本缺少满足要求的 Qt 6.4+ HttpServer 系统包，不在默认开箱构建支持范围内。
+产品运行时当前只支持 **Ubuntu 26.04 LTS x86_64**。Ubuntu 24.04 LTS 只作为最低源码兼容构建基线，正式预编译 tar.gz 和现场部署不再推荐；Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在本阶段发布范围内。详细规则见 [`Linux 平台支持基线`](FactoryGuard_智守3.0_Linux平台支持基线.md)。
 
-兼容构建可通过 `scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由 `scripts/test_cpp_linux_matrix.sh` 在全新目录配置、构建和测试七个独立工程。日常构建仍可输出到 `cpp/<module>/build/`。用户部署测试包由 `scripts/package_linux.sh` 组装到：
+兼容构建可通过 `scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由 `scripts/test_cpp_linux_matrix.sh --build-only` 在全新目录配置并编译七个独立工程。本轮不把 CTest 作为编译通过的同义词；需要测试时必须另跑目标版本测试门禁。日常构建仍可输出到 `cpp/<module>/build/`。正式预编译 tar.gz 由 `scripts/package_linux.sh` 组装到：
 
 ```text
-testbuild-linux/FactoryGuard-<version>-<commit>-<timestamp>-linux-x86_64/
-testbuild-linux/current -> 最新的完整包目录
-testbuild-linux/FactoryGuard-<version>-linux-x86_64.tar.gz
+testbuild-linux/tarball/ubuntu-26.04/current/
+testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64/
+testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
 ```
 
-该产物是**二进制部署测试包**，不是正式安装包。它包含七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本、构建信息和动态依赖清单；不包含 Python 产品运行时、SQLite 数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。包内二进制动态依赖目标机的 Qt 6、OpenSSL 和 libav，因此目标 ABI 必须与 Ubuntu 26.04.x x86_64 兼容。
+该产物是**可安装的预编译 tar.gz**。它包含七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本、安装/卸载器、systemd unit、构建信息和动态依赖清单；不包含 Python 产品运行时、SQLite 数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。包内二进制动态依赖目标机的 Qt 6、OpenSSL 和 libav，因此目标 ABI 必须与 Ubuntu 26.04.x x86_64 兼容。
 
 ```bash
 ./scripts/install_linux_build_deps.sh
-FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh
+FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --build-only
 ./scripts/package_linux.sh --skip-build --smoke
-./testbuild-linux/current/preflight.sh
-./testbuild-linux/current/smoke-test.sh
+./testbuild-linux/tarball/ubuntu-26.04/current/scripts/preflight_linux.sh
+./testbuild-linux/tarball/ubuntu-26.04/current/scripts/smoke_test_linux.sh
 ```
 
-已有由 `scripts/package_deb.sh` 组装的 `.deb` 安装包原型和 systemd unit；当前 `3.0.0-5` 已在 Ubuntu 26.04.1 主机完成 `dpkg -i` 安装和覆盖升级，systemd enabled/active、七进程 READY、health 与 bootstrap 状态正常。监听地址可通过 conffile 配置，维护脚本临时目录回归已覆盖安装用户家目录备份、备份失败保留数据、成功备份后清理安装内容和 root 管理的卸载标记。真实重启、开机自启、回滚、加固版 purge、HTTPS 终止、自动升级和跨发行版可移植包仍属于后续工作。
+正式交付脚本为 `packaging/linux/install.sh` 和 `packaging/linux/uninstall.sh`。安装器支持设置监听地址、端口和浏览器 origin，写入并启用 `factoryguard.service`；卸载器先把数据、日志和配置备份到安装用户 home，备份校验成功后才清理安装内容。`.deb` 脚本只保留为内部测试和历史迁移参考，不再作为正式交付方式。
 
 ## 5. 状态标记与维护规则
 

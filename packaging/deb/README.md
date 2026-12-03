@@ -7,23 +7,40 @@
 在仓库根目录执行：
 
 ```bash
-FG_DEB_REVISION=5 ./scripts/package_deb.sh
-FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke
+FG_DEB_REVISION=6 ./scripts/package_deb.sh
+FG_DEB_REVISION=6 ./scripts/package_deb.sh --skip-build --smoke
 ```
 
-本轮验收输出：
+当前修订按目标 Ubuntu 版本隔离输出：
 
 ```text
-testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
-testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb.sha256
+testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb.sha256
+testbuild-linux/deb/ubuntu-24.04/factoryguard_3.0.0-6_amd64.deb
+testbuild-linux/deb/ubuntu-24.04/factoryguard_3.0.0-6_amd64.deb.sha256
 ```
+
+正式推荐和部署只使用 Ubuntu 26.04 LTS x86_64 原生构建产物；Ubuntu 24.04 LTS 仅作最低源码兼容验证。不同 Ubuntu LTS 的包不得混装。
+
+当前已组装 `3.0.0-6` Ubuntu 26.04 开发包：
+
+```text
+path=testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+sha256=15c57eedb735e8c935e0a06f3bc8fa022f7766f6d7dfabd1d3ca8c5e98460908
+bytes=2087956
+installed-size=6432 KB
+commit=9ed1ea91bfd5
+worktree=dirty
+```
+
+该包已通过 `dpkg-deb --info`、`dpkg-deb --contents`、7 个产品 ELF、BUILD-INFO 和 SHA-256 检查；尚未运行包内 smoke，也未安装、升级或卸载。
 
 `--smoke` 会把 deb 解包到临时目录，执行 preflight、七进程启动、`/health`、`/api/bootstrap/status` 和停止回收。它不会修改系统数据目录。
 
 ## 安装
 
 ```bash
-sudo dpkg -i factoryguard_3.0.0-5_amd64.deb
+sudo dpkg -i testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
 sudo systemctl status factoryguard.service
 sudo journalctl -u factoryguard.service --since "10 min ago"
 ```
@@ -149,9 +166,9 @@ less RESTORE.txt
 
 ## 边界
 
-- 目标平台当前为 Ubuntu 26.04.x x86_64；没有完成 Ubuntu 22.04/24.04 回归。
-- 包内二进制动态链接系统 Qt 6、OpenSSL 和 libav；没有捆绑运行库。
-- 当前 `3.0.0-5` 已在 Ubuntu 26.04.1 主机完成真实安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级；systemd enabled/active，七个产品进程全部 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，bootstrap 状态接口正常。此前 `3.0.0-2 → 3.0.0-3` 的安装证据保留在仓库验收报告中。
+- 正式推荐 Ubuntu 26.04 LTS x86_64；Ubuntu 24.04 LTS 仅作为最低源码兼容构建基线。Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在当前发布范围内。
+- 包内二进制动态链接系统 Qt 6、OpenSSL 和 libav；没有捆绑运行库，`.deb` 必须在目标 Ubuntu 版本原生构建。
+- 历史 `3.0.0-5` 已在 Ubuntu 26.04.1 主机完成真实安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级；systemd enabled/active，七个产品进程全部 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，bootstrap 状态接口正常。当前 `3.0.0-6` 尚未执行安装、升级或真实 purge 验收，历史结果不能替代新修订包。
 - 更早的加固前版本已完成一次真实 `dpkg -i`、首次初始化、服务启动和 `sudo apt purge factoryguard`；卸载后包、unit、端口、运行目录、配置、安装文件及包创建账号均已复核清理，家目录备份保留且数据库完整性检查通过。加固版维护脚本的临时目录回归已覆盖摘要、特殊文件失败保护和清理顺序，但尚需执行一次真实 purge 验收。
-- 真实重启、回滚和跨版本数据库恢复仍待目标机验收。
-- 当前 AI 复审的 P0-1 UDS 来源白名单和 P0-2 密钥域分离问题仍未关闭；本安装包不改变这些安全门的结论。
+- 当前 `3.0.0-6` 的真实重启、安装、升级、回滚和跨版本数据库恢复仍待目标机验收。
+- P0-1 UDS 来源白名单和 P0-2 密钥域分离对应代码与自动测试已落地，但仍待人工复审和当前 tar.gz 交付验收；本目录只保留历史 `.deb` 参考，不是当前正式交付路径。

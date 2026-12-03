@@ -1,7 +1,7 @@
 # FactoryGuard 智守 3.0 开发目标与实施计划
 
-> 文档版本：V5.0
-> 修订日期：2026-12-02
+> 文档版本：V5.1
+> 修订日期：2026-12-03
 > 文档职责：目标、里程碑、执行顺序和验收门禁
 > 当前状态：不在此文重复，统一见 [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)
 > 架构决策：见 [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)
@@ -150,7 +150,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 门禁：
 
 - 包内没有 Python 运行时、数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。
-- 目标 Ubuntu 26.04.x x86_64 动态依赖预检通过。
+- 正式推荐 Ubuntu 26.04 LTS x86_64 的动态依赖预检通过；Ubuntu 24.04 LTS 只作最低源码兼容构建。
 - 包内 smoke 完成启动、`/health`、bootstrap status 和停止回收。
 - 明确标注这是部署测试包，不是正式安装包。
 
@@ -164,8 +164,8 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已完成真实 smoke。
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - 两小时稳定性测试；30 分钟四路采样已完成，不能替代两小时结论。
-- Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10 的首次 CI 实际运行；Ubuntu 24.04、Debian 12 已有七模块从零构建与 12/12 CTest，完整质量门禁和实机部署仍只在 Ubuntu 26.04.1 验收。Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
-- 真实目标机 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动和故障恢复；安装与 `3.0.0-4 → 3.0.0-5` 升级已完成，HTTPS 终止和自动升级仍待完成。
+- Ubuntu 24.04/26.04 的本轮实际编译门禁；正式发布矩阵不包含其他 Linux 发行版、Ubuntu 22.04 及更早版本、RHEL 系列和非 x86_64 架构。历史 Fedora 43、Arch Linux、openSUSE Tumbleweed、AlmaLinux 10.3 和 Debian 12 结果只作兼容性证据。
+- `3.0.0-6` 的真实安装、升级、回滚、加固版 purge、重启后的 systemd 自启动和故障恢复；历史 `3.0.0-5` 安装与升级只作参考，HTTPS 终止和自动升级仍待完成。
 
 ## 5. 验证分层
 
@@ -174,7 +174,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 | 单元/契约 | 协议、解析、权限、错误码 | 各模块 `ctest` |
 | 静态检查 | Python 测试工具质量 | `ruff`、`mypy` |
 | 前端构建 | Vue 可生产构建 | `npm run build` |
-| 模块构建 | 七工程独立配置和测试 | `scripts/verify_linux.sh` |
+| 模块构建 | Ubuntu 24.04/26.04 七工程独立编译；测试另行执行 | `scripts/test_cpp_linux_matrix.sh --build-only` |
 | 短时全流程 | 模拟源、事件、证据、权限、Agent、回收 | `simulators/full_flow_smoke.py` |
 | 二进制包 | 无源码构建依赖的启动/停止自检 | `scripts/package_linux.sh --smoke` |
 
@@ -186,7 +186,7 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 - 真实摄像头厂商兼容矩阵。
 - 复杂前端改版。
 - 高级 Agent、自主查询、tool-call 或多智能体开发。
-- 真实目标机 `.deb` 回滚、加固版 purge、自动升级和跨发行版便携包；真实安装、覆盖升级、systemd unit 和可配置监听已完成。
+- `3.0.0-6` 的真实安装、升级、回滚、加固版 purge、自动升级和跨发行版便携包；历史 `3.0.0-5` 安装、覆盖升级、systemd unit 和可配置监听只作参考。
 - 将 Python 重新引入产品网络路径。
 
 ## 7. 风险和停止条件

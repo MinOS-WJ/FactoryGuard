@@ -1,9 +1,9 @@
 # FactoryGuard 智守 3.0 Debian 安装包设计
 
 > 文档版本：V0.1
-> 修订日期：2026-12-02
+> 修订日期：2026-12-03
 > 文档职责：Ubuntu `.deb` 安装包布局、systemd 生命周期、构建验证和升级边界
-> 当前状态：本地可构建、可解包 smoke 验证的安装包原型；不等同于生产发布包
+> 当前状态：历史内部迁移参考；当前正式交付为 Ubuntu 26.04 预编译 tar.gz
 
 ## 1. 决策与边界
 
@@ -16,7 +16,7 @@
 
 后续正式发布可以迁移到 `debhelper-compat (= 13)`、`dpkg-buildpackage`、`lintian` 和隔离构建，但迁移前必须先冻结包布局、服务用户、配置文件升级语义和回滚策略。
 
-**本包不是生产安全验收的替代品。** 当前 AI 复审记录的 P0-1（业务 UDS 来源白名单）和 P0-2（票据密钥与秘密主密钥分离）仍未关闭。`.deb` 只解决安装和生命周期问题，不会自动修复这两个阻断项。
+**本包不是当前正式交付物。** P0-1（业务 UDS 来源白名单）和 P0-2（票据密钥与秘密主密钥分离）对应代码与自动测试已落地，但仍待人工复审和当前 tar.gz 交付验收；历史 `.deb` 不能替代这些结论。
 
 ## 2. 包标识
 
@@ -24,7 +24,7 @@
 
 ```text
 Package: factoryguard
-Version: 3.0.0-5
+Version: 3.0.0-6
 Architecture: amd64
 Section: admin
 Priority: optional
@@ -33,13 +33,13 @@ Priority: optional
 构建脚本允许通过环境变量覆盖版本和修订号：
 
 ```bash
-FG_PACKAGE_VERSION=3.0.0 FG_DEB_REVISION=5 ./scripts/package_deb.sh
+FG_PACKAGE_VERSION=3.0.0 FG_DEB_REVISION=6 ./scripts/package_deb.sh
 ```
 
 正式发布时应使用 Debian 可排序版本，例如：
 
 ```text
-3.0.0-5           当前验收修订
+3.0.0-6           当前开发修订
 3.0.0~rc1-1       正式版本之前的候选版
 3.0.0+git20261202.<commit>-1  仅用于可追溯的测试构建
 ```
@@ -191,6 +191,7 @@ FG_UNINSTALL_BACKUP_ROOT=/home/<用户>/factoryguard-backups
 ├── data/
 │   ├── factoryguard.db
 │   ├── .factoryguard.key
+│   ├── .factoryguard-ticket.key
 │   ├── media/
 │   └── ...
 └── logs/
@@ -210,20 +211,33 @@ FG_UNINSTALL_BACKUP_ROOT=/home/<用户>/factoryguard-backups
 默认行为：
 
 1. 独立构建 `factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-egress`、`fg-ops`；
-2. 运行每个工程的 CTest；
-3. 构建 Vue；
-4. 使用 `dpkg-shlibdeps` 从实际 ELF 计算运行库依赖；
-5. 组装 Debian 文件树、维护脚本、systemd unit 和 conffile；
-6. 生成 `factoryguard_<version>_amd64.deb`；
-7. `--smoke` 时解包到临时目录，运行 preflight、七进程启动、health、bootstrap status 和停止回收。
+2. 构建 Vue；
+3. 使用 `dpkg-shlibdeps` 从实际 ELF 计算运行库依赖；
+4. 组装 Debian 文件树、维护脚本、systemd unit 和 conffile；
+5. 生成 `factoryguard_<version>_amd64.deb`；
+6. `--smoke` 时解包到临时目录，运行 preflight、七进程启动、health、bootstrap status 和停止回收。
 
-输出目录默认：
+默认构建不运行 CTest。本阶段发布门禁只要求 Ubuntu 24.04/26.04 原生编译通过；完整自动测试必须另行执行。
+
+输出目录按目标 Ubuntu 版本隔离：
 
 ```text
-testbuild-linux/deb/
+testbuild-linux/deb/ubuntu-26.04/
+testbuild-linux/deb/ubuntu-24.04/
 ```
 
 构建产物进入已忽略的 `testbuild-linux/`，不得提交到 Git。
+
+2026-12-03 已在 Ubuntu 26.04.1 宿主完成一次 `3.0.0-6` 包组装和静态结构检查：
+
+```text
+testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+SHA-256 15c57eedb735e8c935e0a06f3bc8fa022f7766f6d7dfabd1d3ca8c5e98460908
+commit 9ed1ea91bfd5
+worktree dirty
+```
+
+该次验证未运行 CTest 或包内 smoke，未执行安装、升级和卸载；因此不能把组装成功视为运行验收。
 
 ## 8. 验收门禁
 
@@ -235,21 +249,21 @@ bash -n scripts/start_linux.sh
 bash -n scripts/stop_linux.sh
 shellcheck scripts/package_deb.sh  # 若主机已安装
 systemd-analyze verify packaging/deb/factoryguard.service
-FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke
-dpkg-deb --info testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
-dpkg-deb --contents testbuild-linux/deb/factoryguard_3.0.0-5_amd64.deb
+FG_DEB_REVISION=6 ./scripts/package_deb.sh --skip-build
+dpkg-deb --info testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+dpkg-deb --contents testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
 ```
 
 包内 smoke 只证明安装布局下七个 C++ 进程可以短时启动、访问 health/bootstrap 并停止回收。以下仍必须单独验收：
 
-- 真实 systemd 主机上的 enable/active 已验证；重启和失败恢复仍需执行；
+- 历史 `3.0.0-5` 已在真实 systemd 主机验证 enable/active；`3.0.0-6` 只完成包组装和结构检查，包内 smoke、安装、升级、重启和失败恢复仍需执行；
 - 首次安装的用户创建、tmpfiles/状态目录权限和 conffile 升级；
-- 真实 `dpkg` 安装与 `3.0.0-4 → 3.0.0-5` 覆盖升级已验证；回滚和加固版 purge 仍需执行；
-- 当前 `3.0.0-5` 最终重打包由 clean worktree `d7d159e` 构建，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`，包内 smoke 和覆盖重装已通过；
+- 历史 `3.0.0-4 → 3.0.0-5` 覆盖升级已验证；`3.0.0-6` 的真实 `dpkg` 安装、回滚和加固版 purge 仍需执行；
+- 历史 `3.0.0-5` 最终重打包由 clean worktree `d7d159e` 构建，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`，包内 smoke 和覆盖重装已通过；该结果不能替代 `3.0.0-6`；
 - 监听地址改为 `0.0.0.0` 或指定网卡地址后的防火墙和浏览器访问；
 - 新加固版安装包的真实家目录备份、`SHA256SUMS` 校验、特殊文件失败保护和用户删除；临时文件树回归已执行，加固前版本已真实 purge 一次，加固版真实 purge 仍需执行；
 - 真实摄像头、慢客户端、模块崩溃、supervisor 自身故障；
-- 两小时稳定性；Ubuntu 24.04、Debian 12 已完成七模块从零构建与 CTest，但 `.deb` 仍只验收 Ubuntu 26.04.x x86_64，Fedora、Arch、openSUSE 和 AlmaLinux 的 CI 构建状态为 `NOT RUN`，Ubuntu 22.04 和 RHEL 9 及更早版本不在默认开箱构建支持范围内。
+- 两小时稳定性；当前正式支持边界为 Ubuntu 26.04 LTS x86_64，Ubuntu 24.04 LTS 仅作最低源码兼容构建。Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10.3 的构建/CTest 记录只是历史兼容证据，不进入当前发布矩阵；Ubuntu 22.04 及更早版本和非 x86_64 架构不支持。
 
 ## 9. 与现有边界的关系
 
