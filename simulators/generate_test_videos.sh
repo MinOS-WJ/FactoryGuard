@@ -71,7 +71,8 @@ rm -f -- \
     "${OUTPUT_DIR}/synthetic-factory-h265-noaudio-1440p25.mp4" \
     "${OUTPUT_DIR}/synthetic-factory-h264-g711alaw-720p25.mkv" \
     "${OUTPUT_DIR}/synthetic-night-h264-aac-1080p25.mp4" \
-    "${OUTPUT_DIR}/synthetic-factory-motion-h264-aac-1080p25.mp4"
+    "${OUTPUT_DIR}/synthetic-factory-motion-h264-aac-1080p25.mp4" \
+    "${OUTPUT_DIR}/synthetic-industrial-machinery.wav"
 
 motion_test_scene() {
     local width="$1"
@@ -112,15 +113,15 @@ test_card_scene() {
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf -- "${WORK_DIR}"' EXIT
-AUDIO_STEREO="${WORK_DIR}/dongfanghong-machine-stereo.wav"
-AUDIO_MONO="${WORK_DIR}/dongfanghong-machine-mono.wav"
+AUDIO_STEREO="${WORK_DIR}/dongfanghong-electronic-stereo.wav"
+AUDIO_MONO="${WORK_DIR}/dongfanghong-electronic-mono.wav"
 
-echo "[audio] synthetic industrial machinery sounds"
-"${PYTHON}" "${ROOT}/simulators/generate_mechanical_audio.py" \
+echo "[audio] synthetic machine-electronic Dongfanghong arrangement"
+"${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
     --output "${AUDIO_STEREO}" --duration "${DURATION}" --sample-rate 48000
-"${PYTHON}" "${ROOT}/simulators/generate_mechanical_audio.py" \
+"${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
     --output "${AUDIO_MONO}" --duration "${DURATION}" --sample-rate 8000 --mono
-cp -- "${AUDIO_STEREO}" "${OUTPUT_DIR}/synthetic-industrial-machinery.wav"
+cp -- "${AUDIO_STEREO}" "${OUTPUT_DIR}/synthetic-dongfanghong-electronic.wav"
 
 echo "[1/4] H.264 + AAC, 1080p30"
 ffmpeg -hide_banner -loglevel error -y \

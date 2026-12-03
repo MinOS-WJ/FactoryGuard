@@ -10,6 +10,93 @@ from pathlib import Path
 BEATS_PER_MINUTE = 96.0
 BEAT_SECONDS = 60.0 / BEATS_PER_MINUTE
 
+# D-major pentatonic melody for the traditional "东方红" tune. Each tuple is
+# (MIDI note, beats). This is an original synthesizer arrangement and contains
+# no samples from an existing recording.
+MELODY_BARS: tuple[tuple[tuple[int, float], ...], ...] = (
+    ((69, 1.0), (69, 0.5), (71, 0.5), (76, 1.0), (74, 1.0)),
+    ((71, 1.0), (69, 1.0), (69, 2.0)),
+    ((71, 0.5), (76, 0.5), (74, 1.0), (71, 1.0), (69, 1.0)),
+    ((74, 0.5), (76, 0.5), (74, 0.5), (71, 0.5), (69, 2.0)),
+    ((76, 1.0), (76, 0.5), (74, 0.5), (71, 1.0), (69, 1.0)),
+    ((74, 1.0), (76, 0.5), (74, 0.5), (71, 1.0), (69, 1.0)),
+    ((71, 0.5), (74, 0.5), (76, 1.0), (74, 1.0), (71, 1.0)),
+    ((69, 0.5), (71, 0.5), (74, 1.0), (71, 1.0), (69, 1.0)),
+)
+
+BASS_ROOTS = (38, 45, 47, 40, 38, 47, 45, 38)
+ARP_INTERVALS = (12, 19, 24, 19, 12, 19, 24, 19)
+
+
+def midi_frequency(note: int) -> float:
+    return 440.0 * (2.0 ** ((note - 69) / 12.0))
+
+
+def _square(phase: float, width: float = 0.42) -> float:
+    return 1.0 if phase % 1.0 < width else -1.0
+
+
+def _saw(phase: float) -> float:
+    return 2.0 * (phase % 1.0) - 1.0
+
+
+def _note_envelope(t: float, duration: float) -> float:
+    attack = min(0.008, duration * 0.18)
+    release = min(0.045, duration * 0.28)
+    if t < attack:
+        return t / attack
+    if t > duration - release:
+        return max(0.0, (duration - t) / release)
+    return 1.0
+
+
+def _add_tone(
+    left: array[float],
+    right: array[float],
+    sample_rate: int,
+    start: float,
+    duration: float,
+    note: int,
+    gain: float,
+    *,
+    wave_kind: str = "square",
+    detune: float = 0.003,
+) -> None:
+    start_index = max(0, int(start * sample_rate))
+    count = min(int(duration * sample_rate), len(left) - start_index)
+    if count <= 0:
+        return
+
+    frequency = midi_frequency(note)
+    for offset in range(count):
+        t = offset / sample_rate
+        envelope = _note_envelope(t, duration)
+        vibrato = 1.0 + 0.004 * math.sin(2.0 * math.pi * 5.4 * t)
+        phase_left = t * frequency * (1.0 - detune) * vibrato
+        phase_right = t * frequency * (1.0 + detune) * vibrato
+        if wave_kind == "square":
+            value_left = 0.78 * _square(phase_left) + 0.22 * _saw(phase_left)
+            value_right = 0.78 * _square(phase_right) + 0.22 * _saw(phase_right)
+        else:
+            value_left = _saw(phase_left)
+            value_right = _saw(phase_right)
+        sample_gain = gain * envelope
+        left[start_index + offset] += value_left * sample_gain * 0.56
+        right[start_index + offset] += value_right * sample_gain * 0.56
+
+
+def _add_kick(left: array[float], right: array[float], sample_rate: int, start: float) -> None:
+    start_index = max(0, int(start * sample_rate))
+    count = min(int(0.20 * sample_rate), len(left) - start_index)
+    phase = 0.0
+    for offset in range(count):
+        t = offset / sample_rate
+        frequency = 45.0 + 95.0 * math.exp(-24.0 * t)
+        phase += frequency / sample_rate
+        value = math.sin(2.0 * math.pi * phase) * math.exp(-15.0 * t)
+        left[start_index + offset] += value * 0.28
+        right[start_index + offset] += value * 0.28
+
 
 def _add_motor_hum(left: array[float], right: array[float], sample_rate: int) -> None:
     phase_left = 0.0
@@ -22,8 +109,8 @@ def _add_motor_hum(left: array[float], right: array[float], sample_rate: int) ->
         phase_right += frequency * 1.0015 / sample_rate
         hum_left = math.sin(2.0 * math.pi * phase_left) + 0.34 * math.sin(4.0 * math.pi * phase_left)
         hum_right = math.sin(2.0 * math.pi * phase_right) + 0.34 * math.sin(4.0 * math.pi * phase_right)
-        left[index] += hum_left * 0.085
-        right[index] += hum_right * 0.082
+        left[index] += hum_left * 0.035
+        right[index] += hum_right * 0.034
 
 
 def _add_metal_tick(
@@ -69,11 +156,11 @@ def _add_relay_click(
         thump = math.sin(2.0 * math.pi * (120.0 + 260.0 * math.exp(-40.0 * t)) * t)
         value = (high_pass * 0.30 + thump * 0.22) * envelope
         if pan_right:
-            left[start_index + offset] += value * 0.42
-            right[start_index + offset] += value * 0.72
+            left[start_index + offset] += value * 0.32
+            right[start_index + offset] += value * 0.56
         else:
-            left[start_index + offset] += value * 0.72
-            right[start_index + offset] += value * 0.42
+            left[start_index + offset] += value * 0.56
+            right[start_index + offset] += value * 0.32
 
 
 def _add_servo_sweep(
@@ -94,7 +181,7 @@ def _add_servo_sweep(
         phase += frequency / sample_rate
         envelope = min(1.0, progress / 0.08, (1.0 - progress) / 0.12)
         square = 1.0 if phase % 1.0 < 0.38 else -1.0
-        value = square * max(0.0, envelope) * 0.085
+        value = square * max(0.0, envelope) * 0.045
         if pan_right:
             left[start_index + offset] += value * 0.38
             right[start_index + offset] += value * 0.68
@@ -121,7 +208,7 @@ def _add_pneumatic_hiss(
         high_pass = raw - previous * 0.65
         previous = raw
         envelope = math.sin(math.pi * min(1.0, t / duration)) ** 2
-        value = high_pass * envelope * 0.12
+        value = high_pass * envelope * 0.075
         left[start_index + offset] += value * 0.75
         right[start_index + offset] += value * 0.58
 
@@ -136,41 +223,84 @@ def synthesize(duration: float, sample_rate: int, *, mono: bool = False) -> tupl
     left = array("f", [0.0]) * sample_count
     right = array("f", [0.0]) * sample_count
 
+    phrase_seconds = len(MELODY_BARS) * 4 * BEAT_SECONDS
+    phrase_index = 0
+    while phrase_index * phrase_seconds < duration:
+        phrase_start = phrase_index * phrase_seconds
+        for bar_index, bar in enumerate(MELODY_BARS):
+            bar_start = phrase_start + bar_index * 4 * BEAT_SECONDS
+            note_start = bar_start
+            for note, beats in bar:
+                note_duration = beats * BEAT_SECONDS
+                _add_tone(left, right, sample_rate, note_start, note_duration * 0.92, note, 0.20)
+                note_start += note_duration
+
+            root = BASS_ROOTS[bar_index]
+            for beat in range(4):
+                beat_start = bar_start + beat * BEAT_SECONDS
+                _add_tone(
+                    left,
+                    right,
+                    sample_rate,
+                    beat_start,
+                    BEAT_SECONDS * 0.72,
+                    root,
+                    0.15,
+                    wave_kind="saw",
+                    detune=0.001,
+                )
+                _add_kick(left, right, sample_rate, beat_start)
+
+            for step in range(8):
+                arp_start = bar_start + step * BEAT_SECONDS / 2.0
+                arp_note = root + 12 + ARP_INTERVALS[step]
+                _add_tone(
+                    left,
+                    right,
+                    sample_rate,
+                    arp_start,
+                    BEAT_SECONDS * 0.22,
+                    arp_note,
+                    0.035,
+                    wave_kind="square",
+                    detune=0.006,
+                )
+                _add_metal_tick(
+                    left,
+                    right,
+                    sample_rate,
+                    arp_start,
+                    0.045 if step % 2 else 0.075,
+                    seed=phrase_index * 1000 + bar_index * 40 + step,
+                )
+        phrase_index += 1
+
     _add_motor_hum(left, right, sample_rate)
-
-    tick_interval = BEAT_SECONDS / 2.0
-    tick_count = int(duration / tick_interval) + 1
-    for tick in range(tick_count):
-        strength = 0.15 if tick % 4 else 0.25
-        _add_metal_tick(left, right, sample_rate, tick * tick_interval, strength, seed=1000 + tick)
-
-    relay_interval = BEAT_SECONDS * 2.0
-    relay_count = int(duration / relay_interval) + 1
+    relay_count = int(duration / 5.0) + 1
     for relay in range(relay_count):
-        _add_relay_click(
-            left,
-            right,
-            sample_rate,
-            relay * relay_interval + BEAT_SECONDS * 0.25,
-            seed=2000 + relay,
-            pan_right=relay % 2 == 1,
-        )
-
-    servo_interval = 5.0
-    servo_count = int(duration / servo_interval) + 1
-    for servo in range(servo_count):
-        start = servo * servo_interval + 1.1
+        start = relay * 5.0 + 1.9
         if start >= duration:
             break
-        _add_servo_sweep(left, right, sample_rate, start, 1.35, pan_right=servo % 2 == 0)
+        _add_relay_click(left, right, sample_rate, start, seed=2000 + relay, pan_right=relay % 2 == 1)
 
-    hiss_interval = 7.5
-    hiss_count = int(duration / hiss_interval) + 1
+    servo_count = int(duration / 10.0) + 1
+    for servo in range(servo_count):
+        start = servo * 10.0 + 6.4
+        if start >= duration:
+            break
+        _add_servo_sweep(left, right, sample_rate, start, 1.1, pan_right=servo % 2 == 0)
+
+    hiss_count = int(duration / 15.0) + 1
     for hiss in range(hiss_count):
-        start = hiss * hiss_interval + 3.0
+        start = hiss * 15.0 + 11.0
         if start >= duration:
             break
         _add_pneumatic_hiss(left, right, sample_rate, start, seed=3000 + hiss)
+
+    echo_samples = int(BEAT_SECONDS * 0.75 * sample_rate)
+    for index in range(len(left) - 1, echo_samples - 1, -1):
+        left[index] += right[index - echo_samples] * 0.16
+        right[index] += left[index - echo_samples] * 0.13
 
     if mono:
         combined = array("f", ((left[index] + right[index]) * 0.5 for index in range(sample_count)))
@@ -210,7 +340,7 @@ def write_wave(path: Path, left: array[float], right: array[float], sample_rate:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate a synthetic industrial machinery soundtrack")
+    parser = argparse.ArgumentParser(description="Generate a synthetic Dongfanghong electronic soundtrack")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--duration", type=float, default=20.0)
     parser.add_argument("--sample-rate", type=int, default=48000)
