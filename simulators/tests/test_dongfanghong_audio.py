@@ -16,7 +16,6 @@ from simulators.generate_dongfanghong_audio import (
     MELODY_PLAYBACK_CYCLES,
     MELODY_SECONDS,
     SCORE_PITCHES,
-    TELEMETRY_START_SECONDS,
     TONE_PARTIALS,
     VIBRATO_HZ,
     degree_frequency,
@@ -40,12 +39,11 @@ def test_melody_spans_the_supplied_opening_phrase() -> None:
     assert 3.5 <= VIBRATO_HZ <= 3.9
 
 
-def test_engineering_loop_is_two_twenty_second_passes_then_telemetry() -> None:
+def test_engineering_loop_is_two_twenty_second_passes() -> None:
     assert MELODY_PLAYBACK_CYCLES == 2
     assert MELODY_BEATS * BEAT_SECONDS == pytest.approx(ENGINEERING_PHRASE_SECONDS)
     assert BEATS_PER_MINUTE == pytest.approx(48.0)
     assert MELODY_SECONDS == pytest.approx(40.0)
-    assert TELEMETRY_START_SECONDS == MELODY_SECONDS
 
 
 def test_reference_do_frequency_and_f_major_intervals() -> None:
@@ -104,6 +102,14 @@ def test_synthesizer_returns_finite_stereo_audio() -> None:
     assert max(abs(sample) for sample in right) > 0.05
     assert all(math.isfinite(sample) and -1.0 <= sample <= 1.0 for sample in left)
     assert all(math.isfinite(sample) and -1.0 <= sample <= 1.0 for sample in right)
+
+
+def test_audio_after_the_two_song_passes_is_silent() -> None:
+    left, right = synthesize(MELODY_SECONDS + 1.0, 8000)
+    tail_start = round(MELODY_SECONDS * 8000)
+
+    assert not any(left[tail_start:])
+    assert not any(right[tail_start:])
 
 
 def test_mono_output_has_identical_channels() -> None:

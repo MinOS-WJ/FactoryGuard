@@ -50,7 +50,6 @@ MELODY_BEATS = sum(beats for _, _, beats in MELODY_EVENTS)
 ENGINEERING_PHRASE_SECONDS = 20.0
 MELODY_PLAYBACK_CYCLES = 2
 MELODY_SECONDS = ENGINEERING_PHRASE_SECONDS * MELODY_PLAYBACK_CYCLES
-TELEMETRY_START_SECONDS = MELODY_SECONDS
 BEATS_PER_MINUTE = MELODY_BEATS * 60.0 / ENGINEERING_PHRASE_SECONDS
 BEAT_SECONDS = ENGINEERING_PHRASE_SECONDS / MELODY_BEATS
 VIBRATO_HZ = 3.7
@@ -145,42 +144,11 @@ def _add_note(
         right[start_index + offset] += (right_value * 0.31 + click * 0.88) * envelope
 
 
-def _add_telemetry(left: array[float], right: array[float], sample_rate: int, start: float) -> None:
-    """Add a deterministic data-like pulse train after the musical loop."""
-
-    start_index = max(0, int(start * sample_rate))
-    if start_index >= len(left):
-        return
-
-    noise = random.Random(0xDF1A)
-    slot_seconds = 0.022
-    slot_samples = max(1, round(slot_seconds * sample_rate))
-    tones_hz = (1_350.0, 1_720.0, 2_180.0, 2_760.0)
-    sample_index = start_index
-    while sample_index < len(left):
-        tone_hz = tones_hz[noise.randrange(len(tones_hz))]
-        slot_count = min(slot_samples, len(left) - sample_index)
-        phase = noise.random()
-        include_click = noise.random() < 0.18
-        for offset in range(slot_count):
-            t = offset / sample_rate
-            edge = min(1.0, offset / max(1.0, 0.0015 * sample_rate))
-            edge *= min(1.0, (slot_count - offset - 1) / max(1.0, 0.0015 * sample_rate))
-            pulse = math.sin(2.0 * math.pi * (phase + tone_hz * t))
-            pulse += 0.28 * math.sin(2.0 * math.pi * (phase * 0.7 + tone_hz * 2.4 * t))
-            if include_click:
-                pulse += 0.16 * math.sin(2.0 * math.pi * 3_900.0 * t)
-            value = pulse * edge * 0.17
-            left[sample_index + offset] += value
-            right[sample_index + offset] += value * 0.93
-        sample_index += slot_count
-
-
-def _add_receiver_texture(left: array[float], right: array[float]) -> None:
+def _add_receiver_texture(left: array[float], right: array[float], end_sample: int) -> None:
     noise = random.Random(0xDF00)
     previous_left = 0.0
     previous_right = 0.0
-    for index in range(len(left)):
+    for index in range(min(len(left), end_sample)):
         raw_left = noise.uniform(-1.0, 1.0)
         raw_right = noise.uniform(-1.0, 1.0)
         high_left = raw_left - previous_left * 0.94
@@ -224,10 +192,7 @@ def synthesize(
             )
             note_start += beats * BEAT_SECONDS
 
-    if duration > TELEMETRY_START_SECONDS:
-        _add_telemetry(left, right, sample_rate, TELEMETRY_START_SECONDS)
-
-    _add_receiver_texture(left, right)
+    _add_receiver_texture(left, right, min(sample_count, round(MELODY_SECONDS * sample_rate)))
 
     if mono:
         combined = array("f", ((left[index] + right[index]) * 0.5 for index in range(sample_count)))
@@ -278,7 +243,7 @@ def main() -> int:
         description="Generate the F-major Dongfanghong six-oscillator test soundtrack"
     )
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--duration", type=float, default=48.0)
+    parser.add_argument("--duration", type=float, default=40.0)
     parser.add_argument("--sample-rate", type=int, default=48000)
     parser.add_argument("--mono", action="store_true")
     args = parser.parse_args()

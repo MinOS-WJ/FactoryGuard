@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${ROOT}/videos-for-test"
-DURATION=48
+DURATION=40
 
 usage() {
     cat <<'EOF'
@@ -114,7 +114,7 @@ trap 'rm -rf -- "${WORK_DIR}"' EXIT
 AUDIO_STEREO="${WORK_DIR}/dongfanghong-electronic-stereo.wav"
 AUDIO_MONO="${WORK_DIR}/dongfanghong-electronic-mono.wav"
 
-echo "[audio] F-major Dongfanghong engineering loop: two 20-second passes, then telemetry"
+echo "[audio] F-major Dongfanghong engineering loop: two 20-second song passes"
 "${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
     --output "${AUDIO_STEREO}" --duration "${DURATION}" --sample-rate 48000
 "${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
