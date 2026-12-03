@@ -20,9 +20,9 @@ MediaMTX 是独立 Linux x86_64 可执行程序，不是 Python 库。FFmpeg 默
 ./simulators/generate_test_videos.sh
 ```
 
-脚本默认在已被 Git 忽略的 `videos-for-test/` 下生成四种短素材：两组不同帧率的 1080p H.264+AAC `testsrc2` 彩色运动测试图、1440p H.265 无音频 SMPTE 动态测试卡和 720p H.264+G.711 A-law `testsrc2` 彩色运动测试图，并写入 `SHA256SUMS`。测试图和测试卡均包含移动色块、扫描线、网格及逐帧时间码。可用 `--duration SECONDS` 和 `--output-dir DIR` 调整时长与输出位置。
+脚本默认在已被 Git 忽略的 `videos-for-test/` 下生成四种短素材：两组不同帧率的 1080p H.264+AAC、1440p H.265 无音频和 720p H.264+G.711 A-law 录像，并写入 `SHA256SUMS`。H.264 素材使用 `simulators/assets/uhd-test-chart-4k.png`，H.265 素材使用 `simulators/assets/uhd-test-chart-8k.png`；两张图均从用户提供的 `GY/T 413—2024` PDF 按原始像素提取。视频在完整测试图上叠加细扫描线、移动描边色块、机位号和逐帧时间码，既保留标准图样又提供可验证运动。可用 `--duration SECONDS` 和 `--output-dir DIR` 调整时长与输出位置。
 
-AAC 与 G.711 音轨由 `simulators/generate_dongfanghong_audio.py` 在本地生成，采用“东方红”传统旋律的机器电音编曲，包含双失谐方波主音、锯齿波低音、琶音、合成鼓点以及轻微机械底噪，不包含现成录音或网络素材。音轨按视频长度循环并按视频结束时间截断，同时保留 `synthetic-dongfanghong-electronic.wav` 作为独立试听文件。
+AAC 与 G.711 音轨由 `simulators/generate_dongfanghong_audio.py` 在本地生成，按提供的 F 调《东方红》开头简谱演奏，只使用 5、6、1、2 四个音级，并将中音 1 的基频固定为 698.473 Hz。音色用六路独立振荡器、金属泛音、同步颤音、二次谐波和轻微电路饱和模拟东方红一号乐音装置，不包含现成录音或网络素材。该实现是用于媒体测试的参数化模拟，不是原始卫星录音复刻；音轨按视频长度循环并按视频结束时间截断，同时保留 `synthetic-dongfanghong-electronic.wav` 作为独立试听文件。
 
 现有 `rtsp_source.py` 会把输入统一转码成 720p H.264+AAC 后推流，因此这些素材首先用于验证输入解码、运动画面、HLS、事件切片和证据录像。H.265、G.711 是否被产品直接正确接入，需要后续增加保留原始编码的模拟推流模式后单独验证。
 
