@@ -20,9 +20,9 @@ MediaMTX 是独立 Linux x86_64 可执行程序，不是 Python 库。FFmpeg 默
 ./simulators/generate_test_videos.sh
 ```
 
-脚本默认在已被 Git 忽略的 `videos-for-test/` 下生成四种 40 秒测试素材：两组不同帧率的 1080p H.264+AAC、1440p H.265 无音频和 720p H.264+G.711 A-law 录像，并写入 `SHA256SUMS`。H.264 素材使用 `simulators/assets/uhd-test-chart-4k.png`，H.265 素材使用 `simulators/assets/uhd-test-chart-8k.png`；两张图均从用户提供的 `GY/T 413—2024` PDF 按原始像素提取。视频在完整测试图上叠加细扫描线、移动描边色块、机位号和逐帧时间码，既保留标准图样又提供可验证运动。可用 `--duration SECONDS` 和 `--output-dir DIR` 调整时长与输出位置。
+脚本默认在已被 Git 忽略的 `videos-for-test/` 下生成四种 40 秒测试素材：两组不同帧率的 1080p H.264+AAC、1440p H.265 无音频和 720p H.264+G.711 A-law 录像，并写入 `SHA256SUMS`。画面来自原创 SVG 测试卡 `simulators/assets/dongfanghong-score-color-card.svg`，采用纯黑测试底、八段标准色、单行八小节曲谱和 64 段对数频率频谱。频谱由同一音轨实时驱动，彩色块随音高与音量跳动，扫描线保证持续音阶段也有可测的逐帧运动；H.265 版本也读取音轨生成频谱画面，但最终不封装音频。逐帧时间码固定在画面底部居中。可用 `--duration SECONDS` 和 `--output-dir DIR` 调整时长与输出位置。
 
-AAC 与 G.711 音轨由 `simulators/generate_dongfanghong_audio.py` 在本地生成。按用户提供的印刷曲谱，东方红一号工程版本演奏前八小节：`5 5 6 | 2 - | 1 1 6̣ | 2 - | 5 5 | 6 1̇ 6 5 | 1 1 6̣ | 2 -`，共 16 拍；以 48 BPM 演奏时每遍 20 秒，连续播放两遍，只保留曲子部分，不添加末尾遥测或额外电音。旋律使用 5、6、1、2 四个音级及低音 6、高音 1 两个八度变化，恰好覆盖六路独立音源。中音 1 固定为 698.473 Hz，中音 2 约为 784.010 Hz，中音 6 约为 1174.688 Hz，低音 6 约为 587.343 Hz，高音 1 为 1396.946 Hz，颤音频率取资料给出的 3.5–3.9 Hz 区间。每个音符用六路谐波分量、金属泛音、二次谐波和轻微电路饱和模拟铝板琴式机器音色；这六路是软件合成分量，不冒充飞行硬件的六路独立音源振荡器。不包含现成录音或网络素材，是用于媒体测试的参数化模拟，不是原始卫星录音复刻。完整音轨保留为 `synthetic-dongfanghong-electronic.wav`，并生成 `previews/dongfanghong-engineering-preview.mp4` 试听预览。
+AAC 与 G.711 音轨由 `simulators/generate_dongfanghong_audio.py` 在本地生成。按用户提供的印刷曲谱，东方红一号工程版本演奏前八小节：`5 5 6 | 2 - | 1 1 6̣ | 2 - | 5 5 | 6 1̇ 6 5 | 1 1 6̣ | 2 -`，共 16 拍；以 48 BPM 演奏时每遍 20 秒，连续播放两遍，只保留曲子部分，不添加末尾遥测或额外电音。旋律使用 5、6、1、2 四个音级及低音 6、高音 1 两个八度变化，恰好覆盖六路独立音源。中音 1 固定为 698.473 Hz，中音 2 约为 784.010 Hz，中音 6 约为 1174.688 Hz，低音 6 约为 587.343 Hz，高音 1 为 1396.946 Hz，颤音频率取资料给出的 3.5–3.9 Hz 区间。每个音符用六路谐波分量、金属泛音、二次谐波和轻微电路饱和模拟铝板琴式机器音色；这六路是软件合成分量，不冒充飞行硬件的六路独立音源振荡器。不包含现成录音或网络素材，是用于媒体测试的参数化模拟，不是原始卫星录音复刻。完整音轨保留为 `synthetic-dongfanghong-electronic.wav`，并生成 `previews/dongfanghong-score-color-preview.mp4` 试听预览和 `previews/dongfanghong-score-color-frame.png` 静帧。
 
 现有 `rtsp_source.py` 会把输入统一转码成 720p H.264+AAC 后推流，因此这些素材首先用于验证输入解码、运动画面、HLS、事件切片和证据录像。H.265、G.711 是否被产品直接正确接入，需要后续增加保留原始编码的模拟推流模式后单独验证。
 
@@ -30,7 +30,7 @@ AAC 与 G.711 音轨由 `simulators/generate_dongfanghong_audio.py` 在本地生
 
 - Python 3.14.10，由仓库 `.python-version`、`toolchains.lock` 和 `.tools/` 便携运行时固定。
 - 测试依赖由 `requirements-test.lock` 完整固定；直接依赖清单为 `requirements-test.txt`。
-- 系统 FFmpeg 与 Linux MediaMTX 可执行文件。
+- 系统 FFmpeg（需启用 librsvg 解码器和 libx264/libx265/AAC/PCM A-law 编码器）、DejaVu Sans Mono 字体与 Linux MediaMTX 可执行文件。
 - 七个 C++ 工程已构建到 `cpp/<module>/build/`，Vue 已生成 `web/dist/`。
 
 ## 七进程短时全流程
