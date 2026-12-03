@@ -13,7 +13,7 @@ CLI、MediaMTX 或构建目录。
 在 Ubuntu 26.04 构建机执行：
 
 ```bash
-./scripts/package_linux.sh --allow-dirty
+./scripts/package_linux.sh
 ```
 
 输出：
@@ -164,6 +164,7 @@ less RESTORE.txt
 
 - 当前只支持 Ubuntu 26.04 LTS x86_64，不提供跨 LTS 或跨发行版二进制兼容。
 - 运行库来自目标系统，没有捆绑 Qt、OpenSSL 或 libav 共享库。
-- 正式发布前仍需在干净 Ubuntu 26.04 主机完成安装、重启后自启动、升级、
-  卸载恢复和真实接口验收。
-- UDS 来源白名单、supervisor 方法级权限和秘密/票据双密钥域已有代码与 CTest 覆盖；仍需人工复审和当前 tar.gz 的安装/卸载验收后才能表述为交付通过。
+- 最终 clean 包已在 Ubuntu 26.04.1 构建机完成覆盖安装、systemd 启停和重启验证；
+  升级、回滚、另一台干净主机的安装/卸载恢复和真实接口仍需单独验收。
+- UDS 来源白名单、supervisor 方法级权限和秘密/票据双密钥域已有代码与 CTest 覆盖；
+  仍需两名自然人人工复审和最终交付签署后才能表述为生产验收通过。

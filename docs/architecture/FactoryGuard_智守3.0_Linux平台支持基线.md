@@ -48,14 +48,14 @@ FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --build-only
 
 本阶段只要求编译通过；完整 CTest、sanitizer、Valgrind、安装、升级和卸载验收属于后续发布门禁，不能用历史测试结果替代目标版本的新验证。
 
-2026-12-03 当前工作树已执行一次纯编译验证：
+2026-12-03 已执行目标版本纯编译验证：
 
 ```text
 Ubuntu 26.04.1 / GCC 15.2.0 / Qt 6.10.2 / libav 62.3.100 / 7/7 modules / ctest=skipped
 Ubuntu 24.04.5 / GCC 13.3.0 / Qt 6.4.2  / libav 60.16.100 / 7/7 modules / ctest=skipped
 ```
 
-该结果只证明源码在两个目标版本可编译，不证明当前修订的 CTest、运行、安装或卸载通过。
+纯编译结果只证明源码在两个目标版本可编译。Ubuntu 26.04 的最终 clean tar.gz 另行完成了包内 smoke、覆盖安装、systemd 启停和重启验证；Ubuntu 24.04 的安装/卸载和完整 CTest 不属于本轮已执行结果。
 
 ## 4. 预编译 tar.gz 构建
 

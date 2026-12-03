@@ -2,7 +2,7 @@
 
 > 文档状态：Ubuntu 短时全流程、30 分钟稳定性、自动化质量门禁与二进制部署测试包基线
 > 快照日期：2026-12-03
-> 代码基线：`9ed1ea9` 加当前未提交工作区；历史 `.deb 3.0.0-5` 由 clean worktree `d7d159e` 构建。产品功能历史基线为 `91710e8 feat(agent): enable provider settings and situation workspace`，更早的二进制测试包基线为 `8ed7063 fix(supervisor): survive disconnected control clients`。远程状态不能替代本轮 Ubuntu 工作区验证。
+> 代码基线：当前正式交付物由 clean worktree `20e62ab04bcf` 构建；历史 `.deb 3.0.0-5` 由 clean worktree `d7d159e` 构建。产品功能历史基线为 `91710e8 feat(agent): enable provider settings and situation workspace`，更早的二进制测试包基线为 `8ed7063 fix(supervisor): survive disconnected control clients`。远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：正式推荐 Ubuntu 26.04 LTS x64；Ubuntu 24.04 LTS 仅作最低源码兼容构建。GCC/G++ 13+、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -44,7 +44,7 @@ factoryguard-supervisor
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
-| Linux 二进制部署测试包 | 已验证（测试包） | `scripts/package_linux.sh` 可组装七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本和依赖清单；包内 smoke 已验证七进程启动、`/health`、`/api/bootstrap/status` 与停止后 PID/socket 回收；最终包源提交 `8ed7063`，直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过。该产物不是正式安装包 |
+| Ubuntu 26.04 预编译 tar.gz | 已验证（当前交付路径） | `scripts/package_linux.sh` 组装七个 C++ ELF、Vue 生产构建、systemd unit、安装器、卸载器和运维脚本；最终 clean 包源提交 `20e62ab04bcf`，归档 SHA-256 为 `8bc6888fde887145446005ef0ef9bb99fb1c662491967e5e3a79eb6c8c2acbdf`。包内 `SHA256SUMS`、preflight、七进程 smoke、覆盖安装、systemd enabled/active、重启、health、bootstrap status 和密钥持久性已通过 |
 | Linux `.deb` 安装包原型 | 历史版本已验证；当前修订待验收 | `scripts/package_deb.sh` 组装七个 C++ ELF、Vue 构建、systemd unit、系统用户声明、`factoryguardctl` 和 conffile。历史 clean worktree `d7d159e` 构建的 `3.0.0-5` 已完成包内 smoke，并在 Ubuntu 26.04.1 主机完成真实安装与覆盖升级；systemd enabled/active，七进程 READY，health 与 bootstrap 状态正常。监听地址可由 conffile 配置，绑定通配地址时强制要求 `FG_PUBLIC_ORIGIN`；维护脚本回归覆盖安装用户家目录备份、失败保留与重试、成功备份后清理数据及安装内容、重复卸载、账号来源保护和 `/etc/factoryguard/.uninstall-backup-root` 权限。当前 `3.0.0-6` 已由 dirty worktree `9ed1ea91bfd5` 在 Ubuntu 26.04.1 原生组装，并通过包结构、7 个 ELF、BUILD-INFO 和 SHA-256 检查；尚未运行包内 smoke，未执行安装、升级、真实 purge 或跨 LTS 验收 |
 
 状态含义：
@@ -163,7 +163,7 @@ WS   /ws/events
 - 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；Python 工具 Ruff、mypy 9 个源文件、pytest 14 项、`stability_test.py --help`、`provider_smoke.py --help` 和 Vue 生产构建。
 - `simulators/stability_test.py --hours 0.5 --interval 30` 的 30 分钟四路稳定性采样：60 个采样点，健康/HLS 失败采样均为 0，证据 READY、完整性和备份通过，临时资源回收完成；不替代两小时测试。
 - `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件 `d2d35040-d6e2-49bd-b55b-ac570969c194`、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `15c7c14b-5725-42c2-b908-737ce25974cf`、integrity/backup `20261202045203335`、权限/场所边界和正常停止回收。
-- `scripts/package_linux.sh --skip-build --smoke` 的二进制测试包验证：包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
+- 最终 clean tar.gz 的包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收通过；随后以 `20e62ab04bcf` clean 包覆盖安装到 `127.0.0.1:9995`，systemd enabled/active、七进程 READY，重启后密钥摘要和数据保持。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
 - 历史 `FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke` 在 clean worktree `d7d159e` 上复用已通过的七模块和 Vue 构建产物，重新完成维护脚本回归、包内七进程 smoke、停止回收和 SHA-256 校验；最终包为 `factoryguard_3.0.0-5_amd64.deb`，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`。同一主机此前已完成 `3.0.0-4 → 3.0.0-5` 覆盖升级，最终包又执行了 `3.0.0-5` 覆盖重装；systemd 为 enabled/active，七进程 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，`/api/bootstrap/status` 显示 `initialized=false`、`keyRequired=true`。历史 `3.0.0-3` 安装与升级证据保留在验收报告。
 - 2026-12-03 当前工作树在 Ubuntu 24.04.5 与 Ubuntu 26.04.1 隔离容器中以 `--build-only` 完成 7/7 模块从零编译，均输出 `ctest=skipped`；本轮未运行 CTest。
 - 历史 `scripts/test_cpp_linux_matrix.sh` 曾在 Ubuntu 26.04.1 上从全新目录完成 7/7 模块 Release 构建和 12/12 CTest；Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10.3 的跨发行版记录只作为历史兼容证据保留。当前发布矩阵仅保留 Ubuntu 24.04/26.04 的纯编译门禁，设置 `--build-only` 时不运行 CTest。
@@ -177,7 +177,7 @@ WS   /ws/events
 - 本轮 Ubuntu 24.04/26.04 只完成纯编译，CTest、sanitizer、Valgrind、clang-tidy 和质量门禁未针对当前工作树重新执行；其他 Linux 发行版、Ubuntu 22.04 及更早版本和非 x86_64 架构不进入当前发布矩阵。历史跨发行版构建/CTest 结果不构成当前支持承诺。
 - ThreadSanitizer、模糊测试和真实设备并发路径数据竞争检查尚未建立。
 - 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
-- 当前 `3.0.0-6` 的包内 smoke、真实安装、升级、回滚、加固版 purge、重启后的 systemd 自启动、停止失败恢复和动态运行库捆绑；历史 `3.0.0-5` 安装与 `3.0.0-4 → 3.0.0-5` 升级只作参考。跨 Ubuntu LTS 可移植包明确不支持。
+- 最终 tar.gz 的升级/回滚、另一台干净主机安装与卸载恢复、停止失败恢复和动态运行库分发；历史 `.deb` 安装与升级只作参考。跨 Ubuntu LTS 可移植包明确不支持。
 
 ## 6. 完成门禁
 
@@ -200,7 +200,7 @@ WS   /ws/events
 2. 包内不得包含 Python 产品运行时、数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。
 3. 包内 `preflight.sh` 必须检查 ELF 动态依赖和 Vue 入口。
 4. 包内 `smoke-test.sh` 必须验证七进程启动、健康接口、bootstrap 状态和停止回收。
-5. 真实目标机 `.deb` 回滚、加固版 purge、重启后的 systemd 自启动、失败恢复和完整的跨机器运行库分发必须单独完成，不能由本轮安装/升级或包内 smoke 代替。
+5. 最终 tar.gz 在另一台干净 Ubuntu 26.04 主机的安装/卸载恢复、升级/回滚、异常故障恢复和跨机器运行库分发必须单独完成，不能由本机覆盖安装或包内 smoke 代替。
 
 ## 7. 产品入口约束
 

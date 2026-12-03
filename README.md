@@ -130,7 +130,7 @@ FFmpeg CLI 只用于模拟器、测试素材生成和人工排障，不是产品
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-./scripts/package_linux.sh --allow-dirty
+./scripts/package_linux.sh
 ```
 
 输出：

@@ -324,7 +324,7 @@ sudo factoryguard-uninstall
 
 ## 10. 验收边界
 
-以下内容包含历史已记录执行结果和当前待执行项。历史 `.deb` 安装、覆盖升级和质量门禁结果不能替代当前 Ubuntu 26.04 tar.gz 交付验收。
+以下内容包含历史已记录执行结果和当前待执行项。历史 `.deb` 安装、覆盖升级和质量门禁结果不能替代当前 Ubuntu 26.04 tar.gz 交付验收；当前 clean tar.gz 已完成本机构建、包内 smoke、覆盖安装和重启验证。
 
 历史已记录执行：
 
@@ -332,6 +332,7 @@ sudo factoryguard-uninstall
 - 2026-12-03 当前工作树在 Ubuntu 26.04.1 x86_64 完成 `modules=7/7`、`ctest=13/13`；新增 `fg-data-crypto-selftest`，覆盖双密钥校验、信封隔离和错误密钥拒绝。
 - 七进程短时音视频全流程。
 - 四路合成源 30 分钟稳定性采样；健康/HLS 失败采样均为 0，证据、完整性、备份和资源回收通过。
+- 2026-12-03 由 clean commit `20e62ab04bcf` 构建最终 Ubuntu 26.04 x86_64 tar.gz，SHA-256 为 `8bc6888fde887145446005ef0ef9bb99fb1c662491967e5e3a79eb6c8c2acbdf`；包内 `SHA256SUMS`、preflight、七进程 smoke、覆盖安装、systemd enabled/active、重启、health、bootstrap status 和密钥持久性通过。
 - 二进制测试包预检、启动、health、bootstrap status 和停止回收；最终包源提交 `8ed7063`，当前包直接 smoke 连续 6 次、解压包 smoke 连续 3 次通过，归档 SHA-256 以最新验收报告为准。
 - `.deb` 安装包原型构建、解包布局、可配置监听 preflight、包内七进程 smoke、systemd unit 静态校验、维护脚本临时目录回归和最终包 SHA-256 校验；最终原型由 clean worktree `0c26b3c` 构建，SHA-256 为 `1c421eb5924852f53767013ae8f11af5dccea7533ebc928cd08c7c94367f8e51`。
 - 历史 `3.0.0-5` 最终重打包由 clean worktree `d7d159e` 构建，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`；包内 smoke、维护脚本回归、覆盖重装、systemd enabled/active、七进程 READY、health 和 bootstrap 状态均已复核。该结果不替代 `3.0.0-6`。
@@ -341,7 +342,7 @@ sudo factoryguard-uninstall
 未执行或未完成：
 
 - 两小时稳定性压测；当前只完成 30 分钟观察。
-- 当前 Ubuntu 26.04 tar.gz 的真实安装、重启后的 systemd 自启动、监听配置、卸载备份和清理验收。
+- 最终 clean tar.gz 在另一台干净 Ubuntu 26.04 主机的安装、卸载恢复和开机自启动复验；当前主机已完成覆盖安装和重启验证。
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - 真实摄像头 HLS AAC/非 AAC 编码矩阵、浏览器端音频播放和长时音画同步。
 - 慢客户端背压、数据/媒体模块特定崩溃、模块服务端半关闭、二进制传输中断恢复、整机磁盘满/WAL 写满和 supervisor 自身故障；通用子模块连续两次 SIGKILL 后独立重启、控制客户端发送后立即断连、fg-core 对端响应帧中途断开、备份目标不可创建/在线备份失败及 HTTP 503 传播已有 CTest 证据。
