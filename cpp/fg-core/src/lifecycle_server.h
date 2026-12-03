@@ -35,7 +35,6 @@ private:
     void handleFrame(QLocalSocket* socket, const QByteArray& payload);
     void sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
                       const QJsonObject& error);
-    bool peerIsAllowed(QLocalSocket* socket, bool requireShutdownCaller) const;
 
     QString runtimeDirectory_;
     QString httpAddress_;

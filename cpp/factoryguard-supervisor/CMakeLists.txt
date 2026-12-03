@@ -9,6 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network Test)
 
 add_library(factoryguard_supervisor_runtime STATIC
   src/supervisor_service.cpp
+  src/peer_identity.cpp
 )
 target_include_directories(factoryguard_supervisor_runtime PUBLIC include PRIVATE src)
 target_link_libraries(factoryguard_supervisor_runtime PUBLIC Qt6::Core Qt6::Network)

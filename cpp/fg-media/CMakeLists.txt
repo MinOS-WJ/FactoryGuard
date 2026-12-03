@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Network)
 
-add_executable(fg-media src/main.cpp src/media_service.cpp)
+add_executable(fg-media src/main.cpp src/media_service.cpp src/peer_identity.cpp)
 target_include_directories(fg-media PRIVATE include src)
 target_link_libraries(fg-media PRIVATE Qt6::Core Qt6::Network)
 
@@ -15,3 +15,6 @@ target_link_libraries(fg-media PRIVATE PkgConfig::FFMPEG OpenSSL::Crypto)
 
 include(CTest)
 add_test(NAME fg-media-selftest COMMAND fg-media --selftest)
+file(WRITE "${CMAKE_BINARY_DIR}/selftest-ticket.key" "0123456789abcdef0123456789abcdef")
+file(CHMOD "${CMAKE_BINARY_DIR}/selftest-ticket.key" PERMISSIONS OWNER_READ OWNER_WRITE)
+set_tests_properties(fg-media-selftest PROPERTIES ENVIRONMENT "FG_TICKET_KEY_FILE=${CMAKE_BINARY_DIR}/selftest-ticket.key")

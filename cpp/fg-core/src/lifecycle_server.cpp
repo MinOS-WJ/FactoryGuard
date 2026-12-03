@@ -1,6 +1,7 @@
 #include "lifecycle_server.h"
 
 #include "fg_core.h"
+#include "peer_identity.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -75,12 +76,6 @@ bool removeSocketFile(const QString& path) {
     const QFileInfo info(path);
     if (!info.exists() && !info.isSymLink()) return true;
     return QFile::remove(path);
-}
-
-QString peerExecutableName(pid_t pid) {
-    const QString procPath = QStringLiteral("/proc/%1/exe").arg(pid);
-    const QString target = QFileInfo(procPath).symLinkTarget();
-    return target.isEmpty() ? QString() : QFileInfo(target).fileName();
 }
 
 } // namespace
@@ -166,29 +161,15 @@ void CoreLifecycleServer::shutdown() {
     emit shutdownRequested();
 }
 
-bool CoreLifecycleServer::peerIsAllowed(QLocalSocket* socket, bool requireShutdownCaller) const {
-#ifdef SO_PEERCRED
-    struct ucred credentials {};
-    socklen_t length = sizeof(credentials);
-    if (::getsockopt(static_cast<int>(socket->socketDescriptor()), SOL_SOCKET, SO_PEERCRED,
-                     &credentials, &length) != 0
-        || length != sizeof(credentials) || credentials.uid != ::geteuid()) {
-        return false;
-    }
-    if (!requireShutdownCaller) return true;
-    const QString executable = peerExecutableName(credentials.pid);
-    return !executable.isEmpty() && allowedShutdownExecutables_.contains(executable);
-#else
-    Q_UNUSED(socket);
-    Q_UNUSED(requireShutdownCaller);
-    return false;
-#endif
-}
-
 void CoreLifecycleServer::acceptConnections() {
     while (QLocalSocket* socket = server_->nextPendingConnection()) {
-        if (!peerIsAllowed(socket, false)) {
-            socket->disconnectFromServer();
+        PeerIdentity peer;
+        QString peerError;
+        if (!readPeerIdentity(socket->socketDescriptor(), allowedShutdownExecutables_,
+                              peer, &peerError)) {
+            sendResponse(socket, QJsonValue(QJsonValue::Null), {},
+                         ipcError(QStringLiteral("FORBIDDEN"),
+                                  QStringLiteral("peer executable is not permitted")));
             socket->deleteLater();
             continue;
         }
@@ -256,12 +237,6 @@ void CoreLifecycleServer::handleFrame(QLocalSocket* socket, const QByteArray& pa
     } else if (method == QStringLiteral("doctor.get")) {
         sendResponse(socket, id, doctor(), {});
     } else if (method == QStringLiteral("shutdown")) {
-        if (!peerIsAllowed(socket, true)) {
-            sendResponse(socket, id, {},
-                         ipcError(QStringLiteral("FORBIDDEN"),
-                                  QStringLiteral("shutdown is restricted to the supervisor")));
-            return;
-        }
         sendResponse(socket, id, QJsonObject{{"stopping", true}}, {});
         QTimer::singleShot(0, this, &CoreLifecycleServer::shutdown);
     } else {

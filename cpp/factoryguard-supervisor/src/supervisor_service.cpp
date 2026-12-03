@@ -1,6 +1,7 @@
 #include "supervisor_service.h"
 
 #include "fg_supervisor.h"
+#include "peer_identity.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -93,21 +94,6 @@ int modulePriority(const QString& name) {
     return priorities.value(name, 100);
 }
 
-bool peerIsSameUser(QLocalSocket* socket) {
-#ifdef SO_PEERCRED
-    struct ucred credentials {};
-    socklen_t length = sizeof(credentials);
-    if (::getsockopt(static_cast<int>(socket->socketDescriptor()), SOL_SOCKET, SO_PEERCRED,
-                     &credentials, &length) != 0) {
-        return false;
-    }
-    return length == sizeof(credentials) && credentials.uid == ::geteuid();
-#else
-    Q_UNUSED(socket);
-    return false;
-#endif
-}
-
 bool removeSocketFile(const QString& path) {
     const QFileInfo info(path);
     if (!info.exists() && !info.isSymLink()) return true;
@@ -128,7 +114,12 @@ struct SupervisorService::ModuleRuntime {
     bool stopping = false;
 };
 
-SupervisorService::SupervisorService(QObject* parent) : QObject(parent) {}
+SupervisorService::SupervisorService(QObject* parent)
+    : SupervisorService({QStringLiteral("fg-core"), QStringLiteral("factoryguard-supervisor")},
+                        parent) {}
+
+SupervisorService::SupervisorService(const QStringList& allowedPeerExecutables, QObject* parent)
+    : QObject(parent), allowedPeerExecutables_(allowedPeerExecutables) {}
 
 SupervisorService::~SupervisorService() {
     if (server_) {
@@ -926,13 +917,25 @@ void SupervisorService::shutdownAll() {
 
 void SupervisorService::acceptConnections() {
     while (QLocalSocket* socket = server_->nextPendingConnection()) {
-        if (!peerIsSameUser(socket)) {
+        PeerIdentity peer;
+        QString peerError;
+        if (!readPeerIdentity(socket->socketDescriptor(), allowedPeerExecutables_,
+                              peer, &peerError)) {
+            const QByteArray response = frame(QJsonDocument(QJsonObject{
+                {"jsonrpc", "2.0"}, {"id", QJsonValue::Null}, {"result", QJsonValue::Null},
+                {"error", ipcError("FORBIDDEN", "peer executable is not permitted")}})
+                .toJson(QJsonDocument::Compact));
+            socket->write(response);
+            socket->flush();
+            socket->waitForBytesWritten(1000);
             socket->disconnectFromServer();
             socket->deleteLater();
             continue;
         }
         auto buffer = std::make_shared<QByteArray>();
-        connect(socket, &QLocalSocket::readyRead, this, [this, socket, buffer] {
+        const QString peerExecutable = peer.module;
+        connect(socket, &QLocalSocket::readyRead, this,
+                [this, socket, buffer, peerExecutable] {
             buffer->append(socket->readAll());
             while (true) {
                 if (buffer->size() < 8) return;
@@ -955,7 +958,7 @@ void SupervisorService::acceptConnections() {
                 if (buffer->size() < static_cast<qsizetype>(8 + length)) return;
                 const QByteArray payload = buffer->mid(8, length);
                 buffer->remove(0, static_cast<int>(8 + length));
-                handleFrame(socket, payload);
+                handleFrame(socket, payload, peerExecutable);
             }
         });
         connect(socket, &QLocalSocket::disconnected, socket, [socket, buffer] {
@@ -967,7 +970,21 @@ void SupervisorService::acceptConnections() {
     }
 }
 
-void SupervisorService::handleFrame(QLocalSocket* socket, const QByteArray& payload) {
+bool SupervisorService::peerMayCall(const QString& peerExecutable,
+                                    const QString& method) const {
+    if (peerExecutable == QStringLiteral("factoryguard-supervisor")) return true;
+    if (peerExecutable != QStringLiteral("fg-core")) return false;
+    static const QSet<QString> coreMethods{
+        QStringLiteral("supervisor.status"),
+        QStringLiteral("supervisor.process.list"),
+        QStringLiteral("supervisor.process.restart"),
+        QStringLiteral("supervisor.logs.tail"),
+    };
+    return coreMethods.contains(method);
+}
+
+void SupervisorService::handleFrame(QLocalSocket* socket, const QByteArray& payload,
+                                    const QString& peerExecutable) {
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
     QJsonValue id(QJsonValue::Null);
@@ -984,8 +1001,8 @@ void SupervisorService::handleFrame(QLocalSocket* socket, const QByteArray& payl
         if (request.value("jsonrpc").toString() != "2.0" || !id.isString() || method.isEmpty()
             || meta.value("schemaVersion").toString() != kSchemaVersion) {
             error = ipcError("BAD_REQUEST", "invalid IPC v2 request envelope");
-        } else if (!peerIsSameUser(socket)) {
-            error = ipcError("FORBIDDEN", "peer UID is not permitted");
+        } else if (!peerMayCall(peerExecutable, method)) {
+            error = ipcError("FORBIDDEN", "peer executable is not permitted to call this method");
         } else {
             QString dispatchError;
             result = dispatch(method, request.value("params").toObject(), &dispatchError);

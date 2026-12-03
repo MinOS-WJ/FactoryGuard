@@ -97,7 +97,10 @@ int main(int argc, char** argv) {
         while (QLocalSocket* socket = server.nextPendingConnection()) {
             PeerIdentity identity;
             QString peerError;
-            if (!readPeerIdentity(static_cast<int>(socket->socketDescriptor()), identity, &peerError)) {
+            if (!readPeerIdentity(static_cast<int>(socket->socketDescriptor()),
+                                  {QStringLiteral("fg-core"),
+                                   QStringLiteral("factoryguard-supervisor")},
+                                  identity, &peerError)) {
                 ProjectError error;
                 error.code = "FORBIDDEN";
                 error.message = peerError;

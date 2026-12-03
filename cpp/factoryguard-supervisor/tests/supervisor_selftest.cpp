@@ -4,14 +4,17 @@
 #include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextStream>
 
 #include <cerrno>
 #include <csignal>
@@ -26,6 +29,10 @@ namespace {
 QString fixtureExecutable() {
     return QDir(QCoreApplication::applicationDirPath())
         .filePath(QStringLiteral("factoryguard-supervisor-test-module"));
+}
+
+QString testExecutableName() {
+    return QFileInfo(QCoreApplication::applicationFilePath()).fileName();
 }
 
 QJsonObject module(const QString& name, const QString& protocol, const QStringList& dependsOn,
@@ -132,6 +139,114 @@ bool readResponse(QLocalSocket& socket, QJsonObject* response) {
     return true;
 }
 
+QString copyPeerFixture(const QTemporaryDir& temp, const QString& executableName) {
+    const QString path = QDir(temp.path()).filePath(executableName);
+    if (!QFile::copy(QCoreApplication::applicationFilePath(), path)) return {};
+    if (!QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                      | QFileDevice::ExeOwner)) {
+        return {};
+    }
+    return path;
+}
+
+int runPeerFixture(int argc, char** argv) {
+    if (argc < 3 || argc > 4) return 2;
+    QCoreApplication app(argc, argv);
+    const QString mode = argc == 4 ? QString::fromLocal8Bit(argv[3])
+                                   : QStringLiteral("expect-forbidden");
+    QLocalSocket socket;
+    socket.connectToServer(QString::fromLocal8Bit(argv[2]));
+    if (!socket.waitForConnected(2000)) return 3;
+
+    const auto exchange = [&socket](const QString& id, const QString& method,
+                                    QJsonObject* response) {
+        const QByteArray request = frameRequest(id, method);
+        if (socket.write(request) != request.size() || !socket.waitForBytesWritten(2000)) {
+            return false;
+        }
+        return readResponse(socket, response);
+    };
+
+    const auto responseIsOk = [](const QJsonObject& response, const QString& id) {
+        return response.value("id").toString() == id && response.value("error").isNull();
+    };
+
+    if (mode == QStringLiteral("expect-forbidden")) {
+        QJsonObject response;
+        if (!exchange(QStringLiteral("fixture-ping"), QStringLiteral("supervisor.status"),
+                      &response)) {
+            return 5;
+        }
+        QTextStream(stderr) << QJsonDocument(response).toJson(QJsonDocument::Compact) << '\n';
+        return response.value("error").toObject().value("code").toString()
+                == QStringLiteral("FORBIDDEN")
+            ? 0 : 6;
+    }
+
+    if (mode == QStringLiteral("status-shutdown")) {
+        QJsonObject response;
+        if (!exchange(QStringLiteral("fixture-status"), QStringLiteral("supervisor.status"),
+                      &response)
+            || !responseIsOk(response, QStringLiteral("fixture-status"))) {
+            return 7;
+        }
+        if (!exchange(QStringLiteral("fixture-shutdown"), QStringLiteral("supervisor.shutdown"),
+                      &response)
+            || !responseIsOk(response, QStringLiteral("fixture-shutdown"))
+            || !response.value("result").toObject().value("stopping").toBool()) {
+            return 8;
+        }
+        QTextStream(stdout) << "fixture-status=ok fixture-shutdown=ok\n";
+        return 0;
+    }
+
+    if (mode == QStringLiteral("shutdown-denied")) {
+        QJsonObject response;
+        if (!exchange(QStringLiteral("fixture-shutdown"), QStringLiteral("supervisor.shutdown"),
+                      &response)
+            || response.value("error").toObject().value("code").toString()
+                   != QStringLiteral("FORBIDDEN")) {
+            return 9;
+        }
+        if (!exchange(QStringLiteral("fixture-status"), QStringLiteral("supervisor.status"),
+                      &response)
+            || !responseIsOk(response, QStringLiteral("fixture-status"))) {
+            return 10;
+        }
+        QTextStream(stdout) << "fixture-shutdown=forbidden fixture-status=ok\n";
+        return 0;
+    }
+
+    if (mode == QStringLiteral("broken-clients")) {
+        for (int attempt = 0; attempt < 32; ++attempt) {
+            QLocalSocket broken;
+            broken.connectToServer(QString::fromLocal8Bit(argv[2]));
+            if (!broken.waitForConnected(2000)) return 11;
+            const QByteArray request = frameRequest(
+                QStringLiteral("status-%1").arg(attempt), QStringLiteral("supervisor.status"));
+            if (broken.write(request) != request.size() || !broken.waitForBytesWritten(2000)) {
+                return 12;
+            }
+            broken.abort();
+        }
+        QJsonObject response;
+        if (!exchange(QStringLiteral("healthy-status"), QStringLiteral("supervisor.status"),
+                      &response)
+            || !responseIsOk(response, QStringLiteral("healthy-status"))) {
+            return 13;
+        }
+        if (!exchange(QStringLiteral("shutdown-after-broken-clients"),
+                      QStringLiteral("supervisor.shutdown"), &response)
+            || !responseIsOk(response, QStringLiteral("shutdown-after-broken-clients"))) {
+            return 14;
+        }
+        QTextStream(stdout) << "fixture-broken-clients=ok fixture-shutdown=ok\n";
+        return 0;
+    }
+
+    return 2;
+}
+
 } // namespace
 
 class SupervisorSelftest final : public QObject {
@@ -146,6 +261,8 @@ private slots:
     void sigkillRestartsCleanly();
     void shutdownResponsePrecedesExit();
     void brokenControlClientDoesNotTerminateSupervisor();
+    void rejectsUntrustedPeerExecutable();
+    void corePeerCannotShutdownSupervisor();
     void supervisorDeathTerminatesModules();
 };
 
@@ -158,7 +275,7 @@ void SupervisorSelftest::formalManifestRequiresFixedModules() {
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
     QVERIFY(writeManifest(manifestPath, modules));
 
-    SupervisorService service;
+    SupervisorService service({testExecutableName()});
     QString error;
     QVERIFY(!service.loadManifest(manifestPath, &error));
     QVERIFY2(error.contains(QStringLiteral("missing required module: fg-core")), qPrintable(error));
@@ -171,7 +288,7 @@ void SupervisorSelftest::formalManifestRejectsV1Protocol() {
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
     QVERIFY(writeManifest(manifestPath, completeFormalModules(record, QStringLiteral("v1"))));
 
-    SupervisorService service;
+    SupervisorService service({testExecutableName()});
     QString error;
     QVERIFY(!service.loadManifest(manifestPath, &error));
     QVERIFY2(error.contains(QStringLiteral("must use protocol v2")), qPrintable(error));
@@ -188,7 +305,7 @@ void SupervisorSelftest::formalManifestRejectsDisabledCoreModule() {
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
     QVERIFY(writeManifest(manifestPath, modules));
 
-    SupervisorService service;
+    SupervisorService service({testExecutableName()});
     QString error;
     QVERIFY(!service.loadManifest(manifestPath, &error));
     QVERIFY2(error.contains(QStringLiteral("must set autoStart=true")), qPrintable(error));
@@ -209,7 +326,7 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
     QVERIFY(writeManifest(manifestPath, modules));
 
-    SupervisorService service;
+    SupervisorService service({testExecutableName()});
     QString error;
     QVERIFY2(service.loadManifest(manifestPath, &error, factoryguard::supervisor::ManifestValidation::Fixture),
              qPrintable(error));
@@ -288,7 +405,7 @@ void SupervisorSelftest::readyGateFailureRollsBack() {
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
     QVERIFY(writeManifest(manifestPath, modules));
 
-    SupervisorService service;
+    SupervisorService service({testExecutableName()});
     QString error;
     QVERIFY2(service.loadManifest(manifestPath, &error, factoryguard::supervisor::ManifestValidation::Fixture),
              qPrintable(error));
@@ -315,7 +432,7 @@ void SupervisorSelftest::sigkillRestartsCleanly() {
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
     QVERIFY(writeManifest(manifestPath, modules));
 
-    SupervisorService service;
+    SupervisorService service({testExecutableName()});
     QString error;
     QVERIFY2(service.loadManifest(manifestPath, &error, factoryguard::supervisor::ManifestValidation::Fixture),
              qPrintable(error));
@@ -388,25 +505,17 @@ void SupervisorSelftest::shutdownResponsePrecedesExit() {
     const QString socketPath = QDir(runDir).filePath(QStringLiteral("factoryguard-supervisor.sock"));
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(socketPath), 10000);
 
-    QLocalSocket socket;
-    socket.connectToServer(socketPath);
-    QVERIFY2(socket.waitForConnected(3000), qPrintable(socket.errorString()));
-
-    const QByteArray statusRequest = frameRequest(QStringLiteral("status-1"), QStringLiteral("supervisor.status"));
-    QCOMPARE(socket.write(statusRequest), statusRequest.size());
-    QVERIFY(socket.waitForBytesWritten(3000));
-    QJsonObject response;
-    QVERIFY2(readResponse(socket, &response), "timed out waiting for supervisor.status response");
-    QCOMPARE(response.value("id").toString(), QStringLiteral("status-1"));
-    QVERIFY(response.value("error").isNull());
-
-    const QByteArray shutdownRequest = frameRequest(QStringLiteral("shutdown-1"), QStringLiteral("supervisor.shutdown"));
-    QCOMPARE(socket.write(shutdownRequest), shutdownRequest.size());
-    QVERIFY(socket.waitForBytesWritten(3000));
-    QVERIFY2(readResponse(socket, &response), "timed out waiting for supervisor.shutdown response");
-    QCOMPARE(response.value("id").toString(), QStringLiteral("shutdown-1"));
-    QVERIFY(response.value("error").isNull());
-    QCOMPARE(response.value("result").toObject().value("stopping").toBool(), true);
+    const QString peerFixture = copyPeerFixture(temp, QStringLiteral("factoryguard-supervisor"));
+    QVERIFY2(!peerFixture.isEmpty(), "could not create trusted peer fixture");
+    QProcess peer;
+    peer.setProcessChannelMode(QProcess::SeparateChannels);
+    peer.start(peerFixture, {"--peer-fixture", socketPath, "status-shutdown"});
+    QVERIFY2(peer.waitForStarted(3000), qPrintable(peer.errorString()));
+    QVERIFY2(peer.waitForFinished(8000), "trusted peer fixture did not finish");
+    QCOMPARE(peer.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(peer.exitCode() == 0,
+             qPrintable(QString::fromUtf8(peer.readAllStandardError())));
+    QVERIFY(peer.readAllStandardOutput().contains("fixture-status=ok"));
 
     QVERIFY2(supervisor.waitForFinished(15000), "supervisor did not exit after shutdown response");
     QCOMPARE(supervisor.exitStatus(), QProcess::NormalExit);
@@ -438,44 +547,88 @@ void SupervisorSelftest::brokenControlClientDoesNotTerminateSupervisor() {
     const QString socketPath = QDir(runDir).filePath(QStringLiteral("factoryguard-supervisor.sock"));
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(socketPath), 10000);
 
-    for (int attempt = 0; attempt < 32; ++attempt) {
-        QLocalSocket socket;
-        socket.connectToServer(socketPath);
-        QVERIFY2(socket.waitForConnected(3000), qPrintable(socket.errorString()));
-        const QByteArray request = frameRequest(
-            QStringLiteral("status-%1").arg(attempt), QStringLiteral("supervisor.status"));
-        QCOMPARE(socket.write(request), request.size());
-        QVERIFY(socket.waitForBytesWritten(3000));
-        socket.abort();
-        QTest::qWait(20);
-        QVERIFY2(supervisor.state() == QProcess::Running,
-                 qPrintable(QStringLiteral("supervisor exited after broken control client %1: %2")
-                                .arg(attempt)
-                                .arg(supervisor.errorString())));
-    }
-
-    QLocalSocket healthySocket;
-    healthySocket.connectToServer(socketPath);
-    QVERIFY2(healthySocket.waitForConnected(3000), qPrintable(healthySocket.errorString()));
-    const QByteArray statusRequest =
-        frameRequest(QStringLiteral("healthy-status"), QStringLiteral("supervisor.status"));
-    QCOMPARE(healthySocket.write(statusRequest), statusRequest.size());
-    QVERIFY(healthySocket.waitForBytesWritten(3000));
-    QJsonObject response;
-    QVERIFY2(readResponse(healthySocket, &response), "supervisor did not recover after broken clients");
-    QCOMPARE(response.value("id").toString(), QStringLiteral("healthy-status"));
-    QVERIFY(response.value("error").isNull());
-
-    const QByteArray shutdownRequest =
-        frameRequest(QStringLiteral("shutdown-after-broken-clients"), QStringLiteral("supervisor.shutdown"));
-    QCOMPARE(healthySocket.write(shutdownRequest), shutdownRequest.size());
-    QVERIFY(healthySocket.waitForBytesWritten(3000));
-    QVERIFY2(readResponse(healthySocket, &response), "timed out waiting for supervisor.shutdown response");
-    QVERIFY(response.value("error").isNull());
+    const QString peerFixture = copyPeerFixture(temp, QStringLiteral("factoryguard-supervisor"));
+    QVERIFY2(!peerFixture.isEmpty(), "could not create trusted peer fixture");
+    QProcess peer;
+    peer.setProcessChannelMode(QProcess::SeparateChannels);
+    peer.start(peerFixture, {"--peer-fixture", socketPath, "broken-clients"});
+    QVERIFY2(peer.waitForStarted(3000), qPrintable(peer.errorString()));
+    QVERIFY2(peer.waitForFinished(15000), "broken-client fixture did not finish");
+    QCOMPARE(peer.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(peer.exitCode() == 0,
+             qPrintable(QString::fromUtf8(peer.readAllStandardError())));
+    QVERIFY(peer.readAllStandardOutput().contains("fixture-broken-clients=ok"));
 
     QVERIFY2(supervisor.waitForFinished(15000), "supervisor did not exit after shutdown response");
     QCOMPARE(supervisor.exitStatus(), QProcess::NormalExit);
     QCOMPARE(supervisor.exitCode(), 0);
+}
+
+void SupervisorSelftest::rejectsUntrustedPeerExecutable() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, completeFormalModules(record)));
+    SupervisorService service;
+    QString error;
+    QVERIFY2(service.loadManifest(manifestPath, &error,
+                                  factoryguard::supervisor::ManifestValidation::Fixture),
+             qPrintable(error));
+    QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
+
+    const QString untrustedPath = copyPeerFixture(temp, QStringLiteral("untrusted-client"));
+    QVERIFY2(!untrustedPath.isEmpty(), "could not create untrusted peer fixture");
+    QProcess untrusted;
+    untrusted.setProcessChannelMode(QProcess::SeparateChannels);
+    untrusted.start(untrustedPath,
+                    {"--peer-fixture", service.socketPath(), "expect-forbidden"});
+    QVERIFY2(untrusted.waitForStarted(2000), qPrintable(untrusted.errorString()));
+    QElapsedTimer deadline;
+    deadline.start();
+    while (untrusted.state() != QProcess::NotRunning && deadline.elapsed() < 7000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QTest::qWait(10);
+    }
+    QCOMPARE(untrusted.state(), QProcess::NotRunning);
+    QCOMPARE(untrusted.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(untrusted.exitCode() == 0,
+             qPrintable(QString::fromUtf8(untrusted.readAllStandardError())));
+    service.shutdownAll();
+}
+
+void SupervisorSelftest::corePeerCannotShutdownSupervisor() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString record = QDir(temp.path()).filePath("events.log");
+    const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
+    QVERIFY(writeManifest(manifestPath, completeFormalModules(record)));
+    SupervisorService service;
+    QString error;
+    QVERIFY2(service.loadManifest(manifestPath, &error,
+                                  factoryguard::supervisor::ManifestValidation::Fixture),
+             qPrintable(error));
+    const QString runDir = QDir(temp.path()).filePath("run");
+    QVERIFY2(service.listen(runDir, &error), qPrintable(error));
+
+    const QString coreFixture = copyPeerFixture(temp, QStringLiteral("fg-core"));
+    QVERIFY2(!coreFixture.isEmpty(), "could not create fg-core peer fixture");
+    QProcess core;
+    core.setProcessChannelMode(QProcess::SeparateChannels);
+    core.start(coreFixture, {"--peer-fixture", service.socketPath(), "shutdown-denied"});
+    QVERIFY2(core.waitForStarted(3000), qPrintable(core.errorString()));
+    QElapsedTimer deadline;
+    deadline.start();
+    while (core.state() != QProcess::NotRunning && deadline.elapsed() < 8000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QTest::qWait(10);
+    }
+    QCOMPARE(core.state(), QProcess::NotRunning);
+    QCOMPARE(core.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(core.exitCode() == 0,
+             qPrintable(QString::fromUtf8(core.readAllStandardError())));
+    QVERIFY(core.readAllStandardOutput().contains("fixture-shutdown=forbidden"));
+    service.shutdownAll();
 }
 
 void SupervisorSelftest::supervisorDeathTerminatesModules() {
@@ -528,5 +681,12 @@ void SupervisorSelftest::supervisorDeathTerminatesModules() {
     })(), 8000);
 }
 
-QTEST_GUILESS_MAIN(SupervisorSelftest)
+int main(int argc, char** argv) {
+    if (argc > 1 && QByteArray(argv[1]) == "--peer-fixture") {
+        return runPeerFixture(argc, argv);
+    }
+    QCoreApplication app(argc, argv);
+    SupervisorSelftest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "supervisor_selftest.moc"

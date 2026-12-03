@@ -108,6 +108,25 @@ void LifecycleSelftest::managementAndRestrictedShutdown() {
     QCOMPARE(::stat(QFile::encodeName(service.socketPath()).constData(), &socketStatus), 0);
     QCOMPARE(socketStatus.st_mode & 0777, 0600);
 
+    QSignalSpy shutdownSpy(&service, &CoreLifecycleServer::shutdownRequested);
+    QLocalSocket shutdownSocket;
+    const QJsonObject denied = request(shutdownSocket, service.socketPath(),
+                                       QStringLiteral("shutdown"));
+    QCOMPARE(denied.value("error").toObject().value("code").toString(), QStringLiteral("FORBIDDEN"));
+    QCOMPARE(shutdownSpy.count(), 0);
+    QVERIFY(QFileInfo::exists(service.socketPath()));
+}
+
+void LifecycleSelftest::supervisorShutdown() {
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString testExecutable = QFileInfo(QStringLiteral("/proc/self/exe")).symLinkTarget();
+    QVERIFY(!testExecutable.isEmpty());
+    CoreLifecycleServer service(temporary.path(), QStringLiteral("http://127.0.0.1:9995"),
+                                {QFileInfo(testExecutable).fileName()});
+    QString error;
+    QVERIFY2(service.listen(&error), qPrintable(error));
+
     QLocalSocket pingSocket;
     const QJsonObject ping = request(pingSocket, service.socketPath(), QStringLiteral("ping"));
     QCOMPARE(ping.value("result").toObject().value("pong").toBool(), true);
@@ -128,25 +147,6 @@ void LifecycleSelftest::managementAndRestrictedShutdown() {
     QCOMPARE(doctor.value("result").toObject().value("pid").toInteger(),
              QCoreApplication::applicationPid());
     doctorSocket.disconnectFromServer();
-
-    QSignalSpy shutdownSpy(&service, &CoreLifecycleServer::shutdownRequested);
-    QLocalSocket shutdownSocket;
-    const QJsonObject denied = request(shutdownSocket, service.socketPath(),
-                                       QStringLiteral("shutdown"));
-    QCOMPARE(denied.value("error").toObject().value("code").toString(), QStringLiteral("FORBIDDEN"));
-    QCOMPARE(shutdownSpy.count(), 0);
-    QVERIFY(QFileInfo::exists(service.socketPath()));
-}
-
-void LifecycleSelftest::supervisorShutdown() {
-    QTemporaryDir temporary;
-    QVERIFY(temporary.isValid());
-    const QString testExecutable = QFileInfo(QStringLiteral("/proc/self/exe")).symLinkTarget();
-    QVERIFY(!testExecutable.isEmpty());
-    CoreLifecycleServer service(temporary.path(), QStringLiteral("http://127.0.0.1:9995"),
-                                {QFileInfo(testExecutable).fileName()});
-    QString error;
-    QVERIFY2(service.listen(&error), qPrintable(error));
 
     QSignalSpy shutdownSpy(&service, &CoreLifecycleServer::shutdownRequested);
     QLocalSocket socket;

@@ -54,8 +54,11 @@ QString DataStore::hashToken(const QString& token) const {
 }
 
 bool DataStore::open(QString* error) {
-    if (!fgEnsureSecretKey(error)) return false;
-    QDir().mkpath(dataDir_);
+    if (!QDir().mkpath(dataDir_)) {
+        if (error) *error = QStringLiteral("cannot create data directory");
+        return false;
+    }
+    if (!fgEnsureSecretKey(error) || !fgEnsureTicketKey(error)) return false;
     dbPath_ = QDir(dataDir_).filePath("factoryguard.db");
     agentDbPath_ = QDir(dataDir_).filePath("agent_scheduler.db");
     auto openOne = [&](const QString& path, sqlite3** target) {

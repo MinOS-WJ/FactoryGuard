@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -56,6 +57,10 @@ QJsonObject requestFor(const QString& method, QJsonObject params = {}) {
                        {"meta", QJsonObject{{"schemaVersion", "2.0"},
                                             {"traceId", QStringLiteral("trace-test")},
                                             {"caller", "fg-core"}}}};
+}
+
+QString testExecutableName() {
+    return QFileInfo(QCoreApplication::applicationFilePath()).fileName();
 }
 
 QJsonObject call(QLocalSocket& socket, const QString& method, QJsonObject params = {}) {
@@ -263,6 +268,19 @@ int runSmtpFixture(int argc, char** argv) {
     return app.exec();
 }
 
+int runPeerFixture(int argc, char** argv) {
+    if (argc != 3) return 2;
+    QCoreApplication app(argc, argv);
+    QLocalSocket socket;
+    socket.connectToServer(QString::fromLocal8Bit(argv[2]));
+    if (!socket.waitForConnected(2000)) return 3;
+    const QJsonObject response = call(socket, "ping");
+    QTextStream(stderr) << QJsonDocument(response).toJson(QJsonDocument::Compact) << '\n';
+    return response.value("error").toObject().value("code").toString()
+            == QStringLiteral("FORBIDDEN")
+        ? 0 : 4;
+}
+
 } // namespace
 
 class EgressSelftest final : public QObject {
@@ -275,12 +293,13 @@ private slots:
     void smtpTransport();
     void smsTransport();
     void malformedFrameIsRejected();
+    void peerExecutablePolicyIsEnforced();
 };
 
 void EgressSelftest::protocolAllowlistAndPermissions() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
-    EgressService service;
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
     QString error;
     QVERIFY2(service.setAllowedOrigins({"https://api.example.com:443", "http://127.0.0.1:9931"}, &error),
              qPrintable(error));
@@ -371,7 +390,7 @@ void EgressSelftest::webhookTransport() {
 
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
-    EgressService service;
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
     QString error;
     QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port)}, &error),
              qPrintable(error));
@@ -473,7 +492,7 @@ void EgressSelftest::llmTransport() {
 
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
-    EgressService service;
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
     QString error;
     QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port)}, &error),
              qPrintable(error));
@@ -624,7 +643,7 @@ void EgressSelftest::smsTransport() {
 
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
-    EgressService service;
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
     QString error;
     QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port)}, &error),
              qPrintable(error));
@@ -784,7 +803,7 @@ void EgressSelftest::smtpTransport() {
     QVERIFY2(rejectFixture.start(certPath, keyPath, rejectCapturePath, true, &fixtureError),
              qPrintable(fixtureError));
 
-    EgressService service;
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
     QString error;
     const QString endpoint = QStringLiteral("smtps://localhost:%1").arg(successFixture.port());
     const QString rejectEndpoint =
@@ -879,7 +898,7 @@ void EgressSelftest::smtpTransport() {
 void EgressSelftest::malformedFrameIsRejected() {
     QTemporaryDir temp;
     QVERIFY(temp.isValid());
-    EgressService service;
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
     QString error;
     QVERIFY2(service.setAllowedOrigins({"https://api.example.com:443"}, &error), qPrintable(error));
     QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
@@ -912,9 +931,74 @@ void EgressSelftest::malformedFrameIsRejected() {
     QCOMPARE(response.value("error").toObject().value("code").toString(), QStringLiteral("BAD_FRAME"));
 }
 
+void EgressSelftest::peerExecutablePolicyIsEnforced() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+
+    EgressService businessService({testExecutableName()}, testExecutableName(),
+                                  QStringLiteral("factoryguard-supervisor"));
+    QString error;
+    QVERIFY2(businessService.setAllowedOrigins({"https://api.example.com:443"}, &error),
+             qPrintable(error));
+    QVERIFY2(businessService.listen(QDir(temp.path()).filePath("business-run"), &error),
+             qPrintable(error));
+
+    QLocalSocket businessSocket;
+    businessSocket.connectToServer(businessService.socketPath());
+    QVERIFY2(businessSocket.waitForConnected(2000), qPrintable(businessSocket.errorString()));
+    QJsonObject response = call(businessSocket, "egress.allowlist.check",
+                                {{"url", "https://api.example.com/v1"}});
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    response = call(businessSocket, "shutdown");
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("FORBIDDEN"));
+
+    const QString untrustedPath = QDir(temp.path()).filePath("untrusted-client");
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), untrustedPath));
+    QVERIFY(QFile::setPermissions(untrustedPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                                   | QFileDevice::ExeOwner));
+    QProcess untrusted;
+    untrusted.setProcessChannelMode(QProcess::SeparateChannels);
+    untrusted.start(untrustedPath, {"--peer-fixture", businessService.socketPath()});
+    QVERIFY2(untrusted.waitForStarted(2000), qPrintable(untrusted.errorString()));
+    QElapsedTimer fixtureDeadline;
+    fixtureDeadline.start();
+    while (untrusted.state() != QProcess::NotRunning && fixtureDeadline.elapsed() < 7000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QTest::qWait(10);
+    }
+    QCOMPARE(untrusted.state(), QProcess::NotRunning);
+    QVERIFY2(untrusted.exitCode() == 0,
+             qPrintable(QString::fromUtf8(untrusted.readAllStandardError())));
+    QCOMPARE(untrusted.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(untrusted.exitCode(), 0);
+    businessService.shutdown();
+
+    EgressService lifecycleService({testExecutableName()}, QStringLiteral("fg-core"),
+                                   testExecutableName());
+    QVERIFY2(lifecycleService.setAllowedOrigins({"https://api.example.com:443"}, &error),
+             qPrintable(error));
+    QVERIFY2(lifecycleService.listen(QDir(temp.path()).filePath("lifecycle-run"), &error),
+             qPrintable(error));
+    QLocalSocket lifecycleSocket;
+    lifecycleSocket.connectToServer(lifecycleService.socketPath());
+    QVERIFY2(lifecycleSocket.waitForConnected(2000), qPrintable(lifecycleSocket.errorString()));
+    response = call(lifecycleSocket, "egress.allowlist.check",
+                    {{"url", "https://api.example.com/v1"}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("FORBIDDEN"));
+    QSignalSpy shutdownSpy(&lifecycleService, &EgressService::shutdownRequested);
+    response = call(lifecycleSocket, "shutdown");
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QTRY_COMPARE_WITH_TIMEOUT(shutdownSpy.count(), 1, 2000);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--smtp-fixture") == 0) {
         return runSmtpFixture(argc, argv);
+    }
+    if (argc > 1 && std::strcmp(argv[1], "--peer-fixture") == 0) {
+        return runPeerFixture(argc, argv);
     }
     QCoreApplication app(argc, argv);
     EgressSelftest test;

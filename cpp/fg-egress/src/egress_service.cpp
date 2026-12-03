@@ -80,21 +80,6 @@ QByteArray frame(const QByteArray& payload) {
     return out + payload;
 }
 
-bool peerIsSameUser(QLocalSocket* socket) {
-#ifdef SO_PEERCRED
-    struct ucred credentials {};
-    socklen_t length = sizeof(credentials);
-    if (::getsockopt(static_cast<int>(socket->socketDescriptor()), SOL_SOCKET, SO_PEERCRED,
-                     &credentials, &length) != 0) {
-        return false;
-    }
-    return length == sizeof(credentials) && credentials.uid == ::geteuid();
-#else
-    Q_UNUSED(socket);
-    return false;
-#endif
-}
-
 bool prepareRuntimeDirectory(const QString& path, QString* errorMessage) {
     const QFileInfo info(path);
     if (info.isSymLink()) {
@@ -618,7 +603,18 @@ QByteArray llmRequestBody(const QString& providerMode, const QString& model,
 } // namespace
 
 EgressService::EgressService(QObject* parent)
-    : QObject(parent), network_(new QNetworkAccessManager(this)) {}
+    : EgressService({QStringLiteral("fg-core"), QStringLiteral("factoryguard-supervisor")},
+                    QStringLiteral("fg-core"), QStringLiteral("factoryguard-supervisor"), parent) {}
+
+EgressService::EgressService(const QStringList& allowedPeerExecutables,
+                             const QString& businessPeerExecutable,
+                             const QString& lifecyclePeerExecutable,
+                             QObject* parent)
+    : QObject(parent),
+      allowedPeerExecutables_(allowedPeerExecutables),
+      businessPeerExecutable_(businessPeerExecutable),
+      lifecyclePeerExecutable_(lifecyclePeerExecutable),
+      network_(new QNetworkAccessManager(this)) {}
 
 bool EgressService::setAllowedOrigins(const QStringList& origins, QString* errorMessage) {
     QSet<QString> parsed;
@@ -710,13 +706,21 @@ void EgressService::shutdown() {
 
 void EgressService::acceptConnections() {
     while (QLocalSocket* socket = server_->nextPendingConnection()) {
-        if (!peerIsSameUser(socket)) {
+        PeerIdentity peer;
+        QString peerError;
+        if (!readPeerIdentity(static_cast<int>(socket->socketDescriptor()),
+                              allowedPeerExecutables_, peer, &peerError)) {
+            socket->write(frame(QJsonDocument(QJsonObject{
+                {"jsonrpc", "2.0"}, {"id", QJsonValue::Null}, {"result", QJsonValue::Null},
+                {"error", ipcError("FORBIDDEN", "peer executable is not permitted")}})
+                                    .toJson(QJsonDocument::Compact)));
+            socket->flush();
             socket->disconnectFromServer();
             socket->deleteLater();
             continue;
         }
         auto* buffer = new QByteArray;
-        connect(socket, &QLocalSocket::readyRead, this, [this, socket, buffer] {
+        connect(socket, &QLocalSocket::readyRead, this, [this, socket, buffer, peer] {
             buffer->append(socket->readAll());
             while (true) {
                 if (buffer->size() < 8) return;
@@ -739,7 +743,7 @@ void EgressService::acceptConnections() {
                 if (buffer->size() < static_cast<qsizetype>(8 + length)) return;
                 const QByteArray payload = buffer->mid(8, length);
                 buffer->remove(0, static_cast<int>(8 + length));
-                handleFrame(socket, payload);
+                handleFrame(socket, payload, peer);
             }
         });
         connect(socket, &QLocalSocket::disconnected, socket, [socket, buffer] {
@@ -749,7 +753,21 @@ void EgressService::acceptConnections() {
     }
 }
 
-void EgressService::handleFrame(QLocalSocket* socket, const QByteArray& payload) {
+bool EgressService::peerMayCall(const PeerIdentity& peer, const QString& method) const {
+    if (!peer.trusted) return false;
+    const bool lifecyclePeer = peer.module == lifecyclePeerExecutable_;
+    const bool businessPeer = peer.module == businessPeerExecutable_;
+    if (!lifecyclePeer && !businessPeer) return false;
+    if (method == QStringLiteral("ping") || method == QStringLiteral("version.get")
+        || method == QStringLiteral("doctor.get")) {
+        return true;
+    }
+    if (method == QStringLiteral("shutdown")) return lifecyclePeer;
+    return businessPeer && method.startsWith(QStringLiteral("egress."));
+}
+
+void EgressService::handleFrame(QLocalSocket* socket, const QByteArray& payload,
+                                const PeerIdentity& peer) {
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
     QJsonValue id(QJsonValue::Null);
@@ -767,19 +785,20 @@ void EgressService::handleFrame(QLocalSocket* socket, const QByteArray& payload)
         if (request.value("jsonrpc").toString() != "2.0" || !id.isString() || method.isEmpty()
             || meta.value("schemaVersion").toString() != kSchemaVersion) {
             error = ipcError("BAD_REQUEST", "invalid IPC v2 request envelope");
-        } else if (!peerIsSameUser(socket)) {
-            error = ipcError("FORBIDDEN", "peer UID is not permitted");
+        } else if (!peerMayCall(peer, method)) {
+            error = ipcError("FORBIDDEN", "peer executable is not permitted to call this method");
         }
     }
     if (!error.isEmpty()) {
         sendResponse(socket, id, {}, error);
         return;
     }
-    dispatch(socket, id, method, params);
+    dispatch(socket, id, method, params, peer);
 }
 
 void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const QString& method,
-                             const QJsonObject& params) {
+                             const QJsonObject& params, const PeerIdentity& peer) {
+    Q_UNUSED(peer);
     if (method == "ping") {
         sendResponse(socket, id, QJsonObject{{"pong", true}}, {});
         return;

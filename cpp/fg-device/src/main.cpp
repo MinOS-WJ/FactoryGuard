@@ -1,4 +1,5 @@
 #include "fg_device.h"
+#include "peer_identity.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -15,19 +16,38 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QTimer>
+#include <cerrno>
+#include <cstring>
 #include <cstdio>
+#include <fcntl.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static QByteArray ticketMasterKey(QString* error){
-    QString path=qEnvironmentVariable("FG_SECRET_KEY_FILE");
+    QString path=qEnvironmentVariable("FG_TICKET_KEY_FILE");
     if(path.isEmpty()){
         const QString dataDir=qEnvironmentVariable("FG_DATA_DIR");
-        path=(dataDir.isEmpty()?QDir::currentPath():dataDir)+"/.factoryguard.key";
+        path=(dataDir.isEmpty()?QDir::currentPath():dataDir)+"/.factoryguard-ticket.key";
     }
-    QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()!=32){if(error)*error="ticket master key unavailable";return {};}
-    return file.readAll();
+    const QByteArray nativePath=QFile::encodeName(path);
+    const int fd=::open(nativePath.constData(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0){if(error)*error=QString("ticket key cannot be opened securely: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));return {};}
+    struct stat status{};
+    if(::fstat(fd,&status)!=0||!S_ISREG(status.st_mode)||status.st_uid!=::geteuid()
+       ||(status.st_mode&07777)!=0600||status.st_size!=32){
+        if(error)*error="ticket key must be an owned regular file with mode 0600 and exactly 32 bytes";
+        ::close(fd);return {};
+    }
+    QByteArray key(32,Qt::Uninitialized);qsizetype total=0;
+    while(total<key.size()){
+        const ssize_t count=::read(fd,key.data()+total,key.size()-total);
+        if(count<0&&errno==EINTR)continue;
+        if(count<=0){if(error)*error="ticket key cannot be read completely";::close(fd);return {};}
+        total+=count;
+    }
+    ::close(fd);return key;
 }
 
 static QByteArray protectTicket(const QByteArray& plain,QString* error=nullptr){
@@ -41,7 +61,7 @@ static QByteArray protectTicket(const QByteArray& plain,QString* error=nullptr){
         && EVP_EncryptFinal_ex(ctx,reinterpret_cast<unsigned char*>(cipher.data())+first,&last)==1;
     QByteArray tag(16,Qt::Uninitialized);ok=ok&&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,tag.size(),tag.data())==1;EVP_CIPHER_CTX_free(ctx);
     if(!ok){if(error)*error="ticket encryption failed";return {};}
-    cipher.resize(first+last);return QByteArray("FGA1",4)+nonce+tag+cipher;
+    cipher.resize(first+last);return QByteArray("FGT1",4)+nonce+tag+cipher;
 }
 
 static QString sourceFor(const QString& channel){
@@ -190,6 +210,18 @@ static QByteArray framed(const QByteArray& payload, quint8 frameType = 0x01) {
     return out + payload;
 }
 
+static void sendPeerForbidden(QLocalSocket* socket) {
+    const QJsonObject error{{"code", "FORBIDDEN"},
+                            {"message", "peer executable is not permitted"},
+                            {"retryable", false}, {"details", QJsonObject{}}};
+    const QJsonObject response{{"jsonrpc", "2.0"}, {"id", QJsonValue(QJsonValue::Null)},
+                               {"result", QJsonValue(QJsonValue::Null)}, {"error", error}};
+    socket->write(framed(QJsonDocument(response).toJson(QJsonDocument::Compact)));
+    socket->flush();
+    socket->waitForBytesWritten(1000);
+    socket->disconnectFromServer();
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     if (app.arguments().contains("--selftest")) {
@@ -209,8 +241,19 @@ int main(int argc, char** argv) {
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         while (QLocalSocket* socket = server.nextPendingConnection()) {
+            PeerIdentity peer;
+            QString peerError;
+            if (!readPeerIdentity(socket->socketDescriptor(),
+                                  {QStringLiteral("fg-core"),
+                                   QStringLiteral("factoryguard-supervisor")},
+                                  peer, &peerError)) {
+                sendPeerForbidden(socket);
+                socket->deleteLater();
+                continue;
+            }
             auto* buffer = new QByteArray;
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket,
+                             [&, socket, buffer, peer] {
                 buffer->append(socket->readAll());
                 if (buffer->size() < 8) return;
                 const quint8 frameType = static_cast<quint8>((*buffer)[0]);
@@ -252,11 +295,28 @@ int main(int argc, char** argv) {
                     const QJsonObject request = doc.object();
                     id = request.value("id");
                     const QString method = request.value("method").toString();
-                    if (method == "ping") result = QJsonObject{{"pong", true}};
-                    else if (method == "version.get") result = QJsonObject{{"module", "fg-device"}, {"version", "0.1.0"}};
-                    else if (method == "doctor.get") result = doctor();
-                    else if (method == "shutdown") { result = QJsonObject{{"stopping", true}}; stopping = true; }
-                    else result = handle(method, request.value("params").toObject(), error);
+                    const bool lifecycle = method == "ping" || method == "version.get"
+                        || method == "doctor.get";
+                    if (peer.module == "factoryguard-supervisor" && lifecycle) {
+                        if (method == "ping") result = QJsonObject{{"pong", true}};
+                        else if (method == "version.get") result = QJsonObject{{"module", "fg-device"}, {"version", "0.1.0"}};
+                        else result = doctor();
+                    } else if (peer.module == "factoryguard-supervisor" && method == "shutdown") {
+                        result = QJsonObject{{"stopping", true}};
+                        stopping = true;
+                    } else if (peer.module == "fg-core") {
+                        if (lifecycle) {
+                            if (method == "ping") result = QJsonObject{{"pong", true}};
+                            else if (method == "version.get") result = QJsonObject{{"module", "fg-device"}, {"version", "0.1.0"}};
+                            else result = doctor();
+                        } else if (method != "shutdown") {
+                            result = handle(method, request.value("params").toObject(), error);
+                        } else {
+                            error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "shutdown is restricted to the supervisor"}, {"retryable", false}};
+                        }
+                    } else {
+                        error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "method is not permitted for this peer"}, {"retryable", false}};
+                    }
                 }
                 QJsonObject response{{"jsonrpc", "2.0"}, {"id", id}, {"result", error.isEmpty() ? QJsonValue(result) : QJsonValue(QJsonValue::Null)},
                                      {"error", error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(error)}};

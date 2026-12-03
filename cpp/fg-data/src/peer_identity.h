@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
+
 #include <sys/types.h>
 
 struct PeerIdentity {
@@ -12,4 +14,5 @@ struct PeerIdentity {
 };
 
 QString trustedPeerModuleForExecutable(const QString& executablePath);
-bool readPeerIdentity(int socketFd, PeerIdentity& identity, QString* error = nullptr);
+bool readPeerIdentity(int socketFd, const QStringList& allowedExecutables,
+                      PeerIdentity& identity, QString* error = nullptr);

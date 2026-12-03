@@ -23,3 +23,8 @@ add_test(NAME fg-data-peer-identity-selftest COMMAND fg-data-peer-identity-selft
 
 find_package(OpenSSL REQUIRED)
 target_link_libraries(fg-data PRIVATE OpenSSL::Crypto)
+
+add_executable(fg-data-crypto-selftest tests/crypto_selftest.cpp src/crypto.cpp)
+target_include_directories(fg-data-crypto-selftest PRIVATE src)
+target_link_libraries(fg-data-crypto-selftest PRIVATE Qt6::Core OpenSSL::Crypto)
+add_test(NAME fg-data-crypto-selftest COMMAND fg-data-crypto-selftest)

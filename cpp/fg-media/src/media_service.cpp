@@ -8,7 +8,12 @@
 #include <QCryptographicHash>
 #include <QCoreApplication>
 #include <QUuid>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
 #include <openssl/evp.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <algorithm>
 #include <chrono>
 #include <vector>
@@ -21,18 +26,33 @@ extern "C" {
 static QString avError(int err){char buf[256]{};av_strerror(err,buf,sizeof(buf));return QString::fromUtf8(buf);}
 static int interruptCallback(void* opaque){auto* stop=static_cast<std::atomic<bool>*>(opaque);return stop&&stop->load()?1:0;}
 static QByteArray ticketMasterKey(QString* error){
-    QString path=qEnvironmentVariable("FG_SECRET_KEY_FILE");
+    QString path=qEnvironmentVariable("FG_TICKET_KEY_FILE");
     if(path.isEmpty()){
         const QString dataDir=qEnvironmentVariable("FG_DATA_DIR");
-        path=(dataDir.isEmpty()?QDir::currentPath():dataDir)+"/.factoryguard.key";
+        path=(dataDir.isEmpty()?QDir::currentPath():dataDir)+"/.factoryguard-ticket.key";
     }
-    QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()!=32){if(error)*error="ticket master key unavailable";return {};}
-    return file.readAll();
+    const QByteArray nativePath=QFile::encodeName(path);
+    const int fd=::open(nativePath.constData(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0){if(error)*error=QString("ticket key cannot be opened securely: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));return {};}
+    struct stat status{};
+    if(::fstat(fd,&status)!=0||!S_ISREG(status.st_mode)||status.st_uid!=::geteuid()
+       ||(status.st_mode&07777)!=0600||status.st_size!=32){
+        if(error)*error="ticket key must be an owned regular file with mode 0600 and exactly 32 bytes";
+        ::close(fd);return {};
+    }
+    QByteArray key(32,Qt::Uninitialized);qsizetype total=0;
+    while(total<key.size()){
+        const ssize_t count=::read(fd,key.data()+total,key.size()-total);
+        if(count<0&&errno==EINTR)continue;
+        if(count<=0){if(error)*error="ticket key cannot be read completely";::close(fd);return {};}
+        total+=count;
+    }
+    ::close(fd);return key;
 }
 
 static QByteArray unprotect(const QString& b64,QString* error=nullptr){
     const QByteArray cipher=QByteArray::fromBase64(b64.toLatin1());
-    if(cipher.size()<32||!cipher.startsWith("FGA1")){if(error)*error="invalid ticket envelope";return {};}
+    if(cipher.size()<32||!cipher.startsWith("FGT1")){if(error)*error="invalid ticket envelope";return {};}
     const QByteArray key=ticketMasterKey(error);if(key.size()!=32)return {};
     const QByteArray nonce=cipher.mid(4,12),tag=cipher.mid(16,16),payload=cipher.mid(32);
     EVP_CIPHER_CTX* ctx=EVP_CIPHER_CTX_new();if(!ctx){if(error)*error="cipher init failed";return {};}

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "peer_identity.h"
+
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -18,6 +20,10 @@ class EgressService final : public QObject {
 
 public:
     explicit EgressService(QObject* parent = nullptr);
+    EgressService(const QStringList& allowedPeerExecutables,
+                  const QString& businessPeerExecutable,
+                  const QString& lifecyclePeerExecutable,
+                  QObject* parent = nullptr);
 
     bool setAllowedOrigins(const QStringList& origins, QString* errorMessage);
     bool listen(const QString& runtimeDirectory, QString* errorMessage);
@@ -32,13 +38,18 @@ signals:
 
 private:
     void acceptConnections();
-    void handleFrame(QLocalSocket* socket, const QByteArray& payload);
+    bool peerMayCall(const PeerIdentity& peer, const QString& method) const;
+    void handleFrame(QLocalSocket* socket, const QByteArray& payload,
+                     const PeerIdentity& peer);
     void dispatch(QLocalSocket* socket, const QJsonValue& id, const QString& method,
-                  const QJsonObject& params);
+                  const QJsonObject& params, const PeerIdentity& peer);
     void sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
                       const QJsonObject& error);
 
     QSet<QString> allowedOrigins_;
+    QStringList allowedPeerExecutables_;
+    QString businessPeerExecutable_;
+    QString lifecyclePeerExecutable_;
     QNetworkAccessManager* network_ = nullptr;
     QLocalServer* server_ = nullptr;
     QString runtimeDirectory_;

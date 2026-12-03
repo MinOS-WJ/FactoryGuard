@@ -5,6 +5,7 @@
 #include <QMap>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QStringList>
 
 #include <map>
@@ -37,6 +38,7 @@ class SupervisorService final : public QObject {
 
 public:
     explicit SupervisorService(QObject* parent = nullptr);
+    SupervisorService(const QStringList& allowedPeerExecutables, QObject* parent = nullptr);
     ~SupervisorService() override;
 
     bool loadManifest(const QString& path, QString* errorMessage,
@@ -63,7 +65,9 @@ private:
     struct ModuleRuntime;
 
     void acceptConnections();
-    void handleFrame(QLocalSocket* socket, const QByteArray& payload);
+    bool peerMayCall(const QString& peerExecutable, const QString& method) const;
+    void handleFrame(QLocalSocket* socket, const QByteArray& payload,
+                     const QString& peerExecutable);
     QJsonObject dispatch(const QString& method, const QJsonObject& params, QString* errorMessage);
     bool sendResponse(QLocalSocket* socket, const QJsonValue& id, const QJsonObject& result,
                       const QJsonObject& error);
@@ -87,6 +91,7 @@ private:
     QLocalServer* server_ = nullptr;
     QString runtimeDirectory_;
     QString startedAt_;
+    QStringList allowedPeerExecutables_;
     bool shuttingDown_ = false;
 };
 

@@ -1,4 +1,5 @@
 #include "media_service.h"
+#include "peer_identity.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -46,6 +47,16 @@ static bool sendFramed(QLocalSocket* socket, const QByteArray& payload, quint8 f
     return socket->bytesToWrite() == 0 || socket->waitForBytesWritten(5000);
 }
 
+static void sendPeerForbidden(QLocalSocket* socket) {
+    const QJsonObject error{{"code", "FORBIDDEN"},
+                            {"message", "peer executable is not permitted"},
+                            {"retryable", false}, {"details", QJsonObject{}}};
+    const QJsonObject response{{"jsonrpc", "2.0"}, {"id", QJsonValue(QJsonValue::Null)},
+                               {"result", QJsonValue(QJsonValue::Null)}, {"error", error}};
+    sendFramed(socket, QJsonDocument(response).toJson(QJsonDocument::Compact));
+    socket->disconnectFromServer();
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     if (app.arguments().contains("--selftest")) {
@@ -71,8 +82,18 @@ int main(int argc, char** argv) {
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         while (QLocalSocket* socket = server.nextPendingConnection()) {
+            PeerIdentity peer;
+            QString peerError;
+            if (!readPeerIdentity(socket->socketDescriptor(),
+                                  {QStringLiteral("fg-core"),
+                                   QStringLiteral("factoryguard-supervisor")},
+                                  peer, &peerError)) {
+                sendPeerForbidden(socket);
+                socket->deleteLater();
+                continue;
+            }
             auto* buffer = new QByteArray;
-            QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer] {
+            QObject::connect(socket, &QLocalSocket::readyRead, socket, [&, socket, buffer, peer] {
                 buffer->append(socket->readAll());
                 if (buffer->size() < 8) return;
                 const quint8 frameType = static_cast<quint8>((*buffer)[0]);
@@ -113,14 +134,25 @@ int main(int argc, char** argv) {
                     const QJsonObject request = doc.object();
                     id = request.value("id");
                     const QString method = request.value("method").toString();
-                    if (method == "ping") result = QJsonObject{{"pong", true}};
-                    else if (method == "version.get") result = QJsonObject{{"module", "fg-media"}, {"version", "0.1.0"}, {"ffmpeg", QString::fromLatin1(av_version_info())}};
-                    else if (method == "doctor.get") result = service.doctor();
-                    else if (method == "shutdown") { result = QJsonObject{{"stopping", true}}; stopping = true; }
-                    else {
+                    const bool lifecycle = method == "ping" || method == "version.get"
+                        || method == "doctor.get";
+                    if (lifecycle) {
+                        if (method == "ping") result = QJsonObject{{"pong", true}};
+                        else if (method == "version.get") result = QJsonObject{{"module", "fg-media"}, {"version", "0.1.0"}, {"ffmpeg", QString::fromLatin1(av_version_info())}};
+                        else result = service.doctor();
+                    } else if (method == "shutdown") {
+                        if (peer.module == "factoryguard-supervisor") {
+                            result = QJsonObject{{"stopping", true}};
+                            stopping = true;
+                        } else {
+                            error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "shutdown is restricted to the supervisor"}, {"retryable", false}};
+                        }
+                    } else if (peer.module == "fg-core") {
                         MediaError mediaError;
                         result = service.handle(method, request.value("params").toObject(), mediaError, binary);
                         if (mediaError.isError()) error = QJsonObject{{"code", mediaError.code}, {"message", mediaError.message}, {"retryable", mediaError.retryable}};
+                    } else {
+                        error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "method is not permitted for this peer"}, {"retryable", false}};
                     }
                 }
                 QByteArray transferIdBytes;
