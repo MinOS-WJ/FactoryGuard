@@ -79,6 +79,42 @@ fi
 mkdir -p "$DATA_DIR" "$RUN_DIR"
 chmod 700 "$DATA_DIR" "$RUN_DIR"
 
+ensure_runtime_key() {
+  local path="$1"
+  local label="$2"
+  if [[ -e "$path" || -L "$path" ]]; then
+    [[ -f "$path" && ! -L "$path" ]] || {
+      echo "$label must be a regular file and must not be a symlink: $path" >&2
+      exit 2
+    }
+    [[ "$(stat -c '%s:%a:%u' "$path")" == "32:600:$(id -u)" ]] || {
+      echo "$label must be 32 bytes, mode 0600 and owned by $(id -un): $path" >&2
+      exit 2
+    }
+    return
+  fi
+
+  local temporary
+  temporary="$(mktemp "$DATA_DIR/.factoryguard-key.XXXXXX")"
+  if ! openssl rand -out "$temporary" 32 || ! chmod 600 "$temporary" || ! ln "$temporary" "$path"; then
+    rm -f -- "$temporary"
+    echo "cannot create $label securely: $path" >&2
+    exit 2
+  fi
+  rm -f -- "$temporary"
+}
+
+SECRET_KEY_FILE="$DATA_DIR/.factoryguard.key"
+TICKET_KEY_FILE="$DATA_DIR/.factoryguard-ticket.key"
+ensure_runtime_key "$SECRET_KEY_FILE" "secret key"
+ensure_runtime_key "$TICKET_KEY_FILE" "ticket key"
+if cmp -s "$SECRET_KEY_FILE" "$TICKET_KEY_FILE"; then
+  echo "secret key and ticket key must be different" >&2
+  exit 2
+fi
+export FG_SECRET_KEY_FILE="$SECRET_KEY_FILE"
+export FG_TICKET_KEY_FILE="$TICKET_KEY_FILE"
+
 bin_for() {
   local module="$1"
   if [[ -n "$BIN_DIR" ]]; then

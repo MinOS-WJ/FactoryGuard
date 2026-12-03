@@ -83,6 +83,7 @@ printf '%s\n' 'FG_HOST=127.0.0.1' 'FG_PORT=9995' > "$ROOT_PREFIX/etc/factoryguar
 printf '%s\n' 'sqlite-data' > "$ROOT_PREFIX/var/lib/factoryguard/factoryguard.db"
 printf '%s\n' 'evidence-data' > "$ROOT_PREFIX/var/lib/factoryguard/media/evidence.mp4"
 printf '%s\n' 'secret-data' > "$ROOT_PREFIX/var/lib/factoryguard/.factoryguard.key"
+printf '%s\n' 'ticket-data' > "$ROOT_PREFIX/var/lib/factoryguard/.factoryguard-ticket.key"
 ln -s media/evidence.mp4 "$ROOT_PREFIX/var/lib/factoryguard/latest-evidence.mp4"
 printf '%s\n' 'log-data' > "$ROOT_PREFIX/var/log/factoryguard/runtime.log"
 printf '%s\n' 'installed' > "$ROOT_PREFIX/usr/lib/factoryguard/bin/fg-core"
@@ -145,6 +146,7 @@ for required in \
     "$backup_dir/data/factoryguard.db" \
     "$backup_dir/data/media/evidence.mp4" \
     "$backup_dir/data/.factoryguard.key" \
+    "$backup_dir/data/.factoryguard-ticket.key" \
     "$backup_dir/data/latest-evidence.mp4" \
     "$backup_dir/config/factoryguard.env" \
     "$backup_dir/logs/runtime.log"; do

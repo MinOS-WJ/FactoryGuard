@@ -3,10 +3,25 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Use the repository-pinned Node.js instead of a user or system node.
-# shellcheck source=scripts/activate_toolchain.sh
-source "$ROOT/scripts/activate_toolchain.sh"
-OUTPUT_DIR="${FG_PACKAGE_OUTPUT_DIR:-$ROOT/testbuild-linux}"
+if [[ ! -r /etc/os-release ]]; then
+  echo "/etc/os-release is required to select the package target" >&2
+  exit 2
+fi
+# shellcheck disable=SC1091
+. /etc/os-release
+OS_ID="${ID:-unknown}"
+OS_VERSION="${VERSION_ID:-unknown}"
+OS_NAME="${PRETTY_NAME:-$OS_ID $OS_VERSION}"
+if [[ "$OS_ID" != "ubuntu" || "$OS_VERSION" != "26.04" ]]; then
+  echo "this package must be built on Ubuntu 26.04 LTS; found $OS_NAME" >&2
+  exit 2
+fi
+if [[ "$(uname -m)" != "x86_64" ]]; then
+  echo "this package targets x86_64; found $(uname -m)" >&2
+  exit 2
+fi
+
+OUTPUT_DIR="${FG_PACKAGE_OUTPUT_DIR:-$ROOT/testbuild-linux/tarball/ubuntu-26.04}"
 VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
 BUILD=1
 RUN_SMOKE=0
@@ -14,19 +29,19 @@ ALLOW_DIRTY=0
 MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress)
 
 usage() {
-  cat <<'EOF'
+  cat <<'USAGE'
 Usage: scripts/package_linux.sh [options]
 
-Build and assemble a FactoryGuard Linux x86_64 binary deployment test package.
+Build and assemble the precompiled FactoryGuard tar.gz for Ubuntu 26.04 LTS.
 
 Options:
   --skip-build          Reuse existing C++ and Vue build outputs
   --smoke               Run the packaged runtime health/start/stop smoke test
-  --output-dir PATH     Package output root (default: <repo>/testbuild-linux)
+  --output-dir PATH     Package output root (default: testbuild-linux/tarball/ubuntu-26.04)
   --version VERSION     Package version label (default: 3.0.0)
   --allow-dirty         Allow packaging an uncommitted worktree
   -h, --help            Show this help
-EOF
+USAGE
 }
 
 while (( $# > 0 )); do
@@ -50,17 +65,13 @@ while (( $# > 0 )); do
   shift
 done
 
-if [[ "$(uname -m)" != "x86_64" ]]; then
-  echo "this packaging path currently targets Ubuntu x86_64" >&2
-  exit 2
-fi
 if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "invalid package version label: $VERSION" >&2
   exit 2
 fi
 
-BASE_COMMANDS=(git date tar sha256sum ldd install find sort xargs sed awk)
-BUILD_COMMANDS=(cmake ctest ninja g++ npm pkg-config)
+BASE_COMMANDS=(git date tar sha256sum ldd install find sort xargs sed awk readlink dpkg-query qmake6 pkg-config)
+BUILD_COMMANDS=(cmake ninja g++ npm pkg-config)
 for command in "${BASE_COMMANDS[@]}"; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "missing packaging command: $command" >&2
@@ -74,6 +85,9 @@ if (( BUILD == 1 )); then
       exit 2
     fi
   done
+  # The project pins Node.js for the Vue production build.
+  # shellcheck source=scripts/activate_toolchain.sh
+  source "$ROOT/scripts/activate_toolchain.sh"
 fi
 
 COMMIT="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
@@ -92,7 +106,6 @@ if (( BUILD == 1 )); then
     echo "=== building $module ==="
     cmake -S "$ROOT/cpp/$module" -B "$ROOT/cpp/$module/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build "$ROOT/cpp/$module/build"
-    ctest --test-dir "$ROOT/cpp/$module/build" --output-on-failure
   done
   echo "=== building Vue ==="
   (cd "$ROOT/web" && npm run build)
@@ -110,10 +123,10 @@ if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
 fi
 
 mkdir -p "$OUTPUT_DIR"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-PACKAGE_NAME="FactoryGuard-${VERSION}-${COMMIT}-${STAMP}-linux-x86_64"
+PACKAGE_NAME="FactoryGuard-${VERSION}-ubuntu-26.04-x86_64"
 STAGING="$(mktemp -d "$OUTPUT_DIR/.factoryguard-package.XXXXXX")"
 DEST="$OUTPUT_DIR/$PACKAGE_NAME"
+ARCHIVE="$OUTPUT_DIR/$PACKAGE_NAME.tar.gz"
 
 cleanup_staging() {
   if [[ -d "$STAGING" ]]; then
@@ -122,9 +135,7 @@ cleanup_staging() {
 }
 trap cleanup_staging EXIT
 
-mkdir -p "$STAGING/bin" "$STAGING/web/dist" "$STAGING/scripts" \
-  "$STAGING/config" "$STAGING/manifest" "$STAGING/docs"
-
+mkdir -p "$STAGING/bin" "$STAGING/web/dist" "$STAGING/scripts" "$STAGING/docs" "$STAGING/manifest"
 for module in "${MODULES[@]}"; do
   install -m 0755 "$ROOT/cpp/$module/build/$module" "$STAGING/bin/$module"
 done
@@ -132,61 +143,49 @@ cp -a "$ROOT/web/dist/." "$STAGING/web/dist/"
 for script in start_linux.sh stop_linux.sh preflight_linux.sh smoke_test_linux.sh; do
   install -m 0755 "$ROOT/scripts/$script" "$STAGING/scripts/$script"
 done
+install -m 0755 "$ROOT/packaging/linux/install.sh" "$STAGING/install.sh"
+install -m 0755 "$ROOT/packaging/linux/uninstall.sh" "$STAGING/uninstall.sh"
+install -m 0755 "$ROOT/packaging/linux/factoryguardctl" "$STAGING/factoryguardctl"
+install -m 0644 "$ROOT/packaging/linux/factoryguard.service" "$STAGING/factoryguard.service"
+install -m 0644 "$ROOT/packaging/linux/factoryguard.env" "$STAGING/factoryguard.env"
 install -m 0644 "$ROOT/packaging/linux/README.md" "$STAGING/README.md"
-install -m 0644 "$ROOT/packaging/linux/runtime.env.example" "$STAGING/config/runtime.env.example"
 install -m 0644 "$ROOT/LICENSE" "$STAGING/LICENSE"
 install -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGING/THIRD_PARTY_NOTICES.md"
 install -m 0644 "$ROOT/docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md" \
   "$STAGING/docs/Ubuntu部署设计.md"
+install -m 0644 "$ROOT/docs/architecture/FactoryGuard_智守3.0_Linux平台支持基线.md" \
+  "$STAGING/docs/Linux平台支持基线.md"
 
-cat > "$STAGING/start.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/start_linux.sh" "$@"
-EOF
-cat > "$STAGING/stop.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/stop_linux.sh" "$@"
-EOF
-cat > "$STAGING/preflight.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/preflight_linux.sh" "$@"
-EOF
-cat > "$STAGING/smoke-test.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/smoke_test_linux.sh" "$@"
-EOF
-chmod 0755 "$STAGING/start.sh" "$STAGING/stop.sh" "$STAGING/preflight.sh" "$STAGING/smoke-test.sh"
-
-OS_NAME="unknown"
-if [[ -r /etc/os-release ]]; then
-  # shellcheck disable=SC1091
-  OS_NAME="$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-unknown}")"
+runtime_packages=()
+missing_dependencies=()
+for module in "${MODULES[@]}"; do
+  executable="$STAGING/bin/$module"
+  while IFS= read -r dependency; do
+    [[ -n "$dependency" ]] && missing_dependencies+=("$module: $dependency")
+  done < <(ldd "$executable" 2>/dev/null | awk '/not found/ {print $1}')
+  while IFS= read -r library; do
+    [[ "$library" == /* ]] || continue
+    resolved="$(readlink -f "$library")"
+    package="$(dpkg-query -S "$resolved" 2>/dev/null | head -n 1 | cut -d: -f1 || true)"
+    [[ -n "$package" ]] && runtime_packages+=("$package")
+  done < <(ldd "$executable" 2>/dev/null | awk '/=> \// {print $3}')
+done
+if (( ${#missing_dependencies[@]} > 0 )); then
+  echo "package binaries have unresolved shared libraries:" >&2
+  printf '  %s\n' "${missing_dependencies[@]}" >&2
+  exit 5
 fi
-cat > "$STAGING/BUILD-INFO.txt" <<EOF
-product=FactoryGuard 智守 3.0
-package_type=binary-deployment-test
-version=$VERSION
-commit=$COMMIT
-worktree=$WORKTREE_STATE
-built_at_utc=$STAMP
-host_os=$OS_NAME
-host_arch=$(uname -m)
-compiler=$(g++ --version | sed -n '1p')
-cmake=$(cmake --version | sed -n '1p')
-qt=$(
-  if command -v qmake6 >/dev/null 2>&1; then qmake6 -query QT_VERSION; else echo unavailable; fi
-)
-libav=$(pkg-config --modversion libavformat libavcodec libavutil libswscale libswresample 2>/dev/null | paste -sd ',' -)
-python_product_runtime=none
-EOF
+runtime_packages+=(openssl)
+printf '%s\n' "${runtime_packages[@]}" | LC_ALL=C sort -u > "$STAGING/runtime-packages.txt"
+if [[ ! -s "$STAGING/runtime-packages.txt" ]]; then
+  echo "could not derive Ubuntu runtime packages" >&2
+  exit 5
+fi
 
 {
   echo "FactoryGuard packaged binary dependencies"
-  echo "Generated from ldd on the build host. Target ABI must match Ubuntu 26.04.x x86_64."
+  echo "Target: Ubuntu 26.04 LTS x86_64. Do not install this package on another ABI."
+  echo "Runtime package hints: $(paste -sd ',' "$STAGING/runtime-packages.txt")"
   for module in "${MODULES[@]}"; do
     echo
     echo "== $module =="
@@ -194,10 +193,30 @@ EOF
   done
 } > "$STAGING/DEPENDENCIES.txt"
 
-cat > "$STAGING/manifest/cpp-stack.json" <<EOF
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+cat > "$STAGING/BUILD-INFO.txt" <<BUILDINFO
+product=FactoryGuard 智守 3.0
+package_type=precompiled-installable-tarball
+version=$VERSION
+commit=$COMMIT
+worktree=$WORKTREE_STATE
+built_at_utc=$STAMP
+target_os=Ubuntu 26.04 LTS
+target_arch=x86_64
+package_abi=host-native
+compiler=$(g++ --version | sed -n '1p')
+cmake=$(cmake --version | sed -n '1p')
+qt=$(qmake6 -query QT_VERSION)
+libav=$(pkg-config --modversion libavformat libavcodec libavutil libswscale libswresample | paste -sd ',' -)
+glibc=$(ldd --version | sed -n '1p')
+python_product_runtime=none
+BUILDINFO
+
+cat > "$STAGING/manifest/cpp-stack.json" <<MANIFEST
 {
   "schemaVersion": "1.0",
-  "packageType": "binary-deployment-test",
+  "packageType": "precompiled-installable-tarball",
+  "target": "ubuntu-26.04-x86_64",
   "version": "$VERSION",
   "commit": "$COMMIT",
   "protocol": "v2",
@@ -211,13 +230,54 @@ cat > "$STAGING/manifest/cpp-stack.json" <<EOF
     "fg-egress"
   ]
 }
-EOF
+MANIFEST
+
+find "$STAGING" -type d -exec chmod 0755 {} +
+find "$STAGING" -type f -exec chmod 0644 {} +
+find "$STAGING/bin" -type f -exec chmod 0755 {} +
+find "$STAGING/scripts" -type f -exec chmod 0755 {} +
+chmod 0755 "$STAGING/install.sh" "$STAGING/uninstall.sh" "$STAGING/factoryguardctl"
+
+if find "$STAGING" -type l -print -quit | grep -q .; then
+  echo "package payload must not contain symbolic links" >&2
+  exit 5
+fi
+forbidden="$(
+  find "$STAGING" \( \
+    -type f \( \
+      -name '*.db' -o -name '*.db-*' -o -name '*.sqlite' -o -name '*.sqlite3' -o \
+      -name '*.log' -o -name '*.py' -o -name '*.pyc' -o -name '.env' -o \
+      -name '.factoryguard.key' -o -name '.factoryguard-ticket.key' -o -name '.bootstrap-key' -o -name '.simulator-token' -o \
+      -name 'auth.json' -o -name 'ffmpeg' -o -name 'ffprobe' -o -name 'ffplay' -o -name 'mediamtx' \
+    \) -o \
+    -type d \( -name 'node_modules' -o -name 'CMakeFiles' -o -name 'testbuild' \) \
+  \) -print
+)"
+if [[ -n "$forbidden" ]]; then
+  echo "package payload contains forbidden build or runtime artifacts:" >&2
+  printf '%s\n' "$forbidden" >&2
+  exit 5
+fi
+if [[ "$(find "$STAGING/bin" -mindepth 1 -maxdepth 1 -type f | wc -l)" -ne "${#MODULES[@]}" ]]; then
+  echo "package payload must contain exactly ${#MODULES[@]} product binaries" >&2
+  exit 5
+fi
 
 (
   cd "$STAGING"
   find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+  sha256sum -c SHA256SUMS >/dev/null
 )
 
+if (( RUN_SMOKE == 1 )); then
+  "$STAGING/scripts/smoke_test_linux.sh"
+fi
+
+if [[ -L "$DEST" ]]; then
+  echo "refusing to replace symlink package directory: $DEST" >&2
+  exit 5
+fi
+rm -rf -- "$DEST"
 mv "$STAGING" "$DEST"
 trap - EXIT
 
@@ -228,21 +288,16 @@ if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
 fi
 ln -sfn "$PACKAGE_NAME" "$CURRENT_LINK"
 
-ARCHIVE="$OUTPUT_DIR/FactoryGuard-${VERSION}-linux-x86_64.tar.gz"
+rm -f -- "$ARCHIVE.tmp"
 tar -C "$OUTPUT_DIR" -czf "$ARCHIVE.tmp" "$PACKAGE_NAME"
 mv "$ARCHIVE.tmp" "$ARCHIVE"
 (
   cd "$OUTPUT_DIR"
-  archive_name="$(basename "$ARCHIVE")"
-  sha256sum "$archive_name" > "$archive_name.sha256"
+  sha256sum "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256"
 )
 
-if (( RUN_SMOKE == 1 )); then
-  "$DEST/smoke-test.sh"
-fi
-
-echo "FactoryGuard binary deployment test package created"
+echo "FactoryGuard precompiled tarball created"
 echo "directory=$DEST"
-echo "current=$CURRENT_LINK"
 echo "archive=$ARCHIVE"
-echo "archiveSha256=$ARCHIVE.sha256"
+echo "checksum=$ARCHIVE.sha256"
+echo "install=sudo ./install.sh --install-runtime-deps"

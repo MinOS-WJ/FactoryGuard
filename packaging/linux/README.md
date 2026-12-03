@@ -1,116 +1,169 @@
-# FactoryGuard 智守 3.0 Linux 二进制部署测试包
+# FactoryGuard 智守 3.0 Ubuntu 26.04 预编译 tar.gz
 
-这是一个**部署测试包**，不是正式安装包；该压缩包本身不包含 systemd 服务、自动升级或 Windows 运行时。产品进程全部来自 C++ 构建产物；Python、数据库、密钥、日志和测试媒体不会打进压缩包。
+该目录提供面向 **Ubuntu 26.04 LTS x86_64** 的预编译安装载荷。tar.gz
+包含七个 C++ 产品进程、Vue 生产构建、启停脚本、systemd unit、安装器和
+卸载器；不包含 Python、Node.js、数据库、密钥、日志、媒体、证据、FFmpeg
+CLI、MediaMTX 或构建目录。
 
-需要 systemd 托管、系统用户和标准 FHS 布局时，使用另一个 `packaging/deb/` 安装包原型；两者复用同一批二进制和启动脚本，但验证边界不同。
+二进制动态链接 Ubuntu 26.04 系统提供的 Qt 6、OpenSSL 和 libav。该包不是
+跨发行版通用包，不得安装到 Ubuntu 24.04、其他发行版或其他 CPU 架构。
 
-源码工作区使用以下命令生成该目录和归档：
+## 构建产物
+
+在 Ubuntu 26.04 构建机执行：
 
 ```bash
-./scripts/package_linux.sh
-./scripts/package_linux.sh --skip-build --smoke
+./scripts/package_linux.sh --allow-dirty
 ```
 
-归档旁的 `.sha256` 文件用于校验 tar.gz；包内 `SHA256SUMS` 用于校验展开后的文件。
-
-## 包内容
+输出：
 
 ```text
-bin/                      七个 C++ 产品进程
-web/dist/                 Vue 生产构建
-scripts/                  启停、预检和包内 smoke test
-config/                   非敏感环境变量样例
-docs/Ubuntu部署设计.md    当前部署约束
-manifest/cpp-stack.json   包清单
-BUILD-INFO.txt            构建来源和环境
-DEPENDENCIES.txt          动态链接依赖清单
-SHA256SUMS               包内文件校验值
-start.sh / stop.sh        用户入口
-preflight.sh              依赖预检
-smoke-test.sh             启动、health、bootstrap status、停止回收自检
+testbuild-linux/tarball/ubuntu-26.04/current/
+testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-`data/` 和 `.run/` 在首次启动时生成，不随包分发。
+`BUILD-INFO.txt` 记录构建主机、GCC、Qt 和 libav 版本；`DEPENDENCIES.txt`
+记录七个 ELF 的实际动态依赖；`runtime-packages.txt` 是由构建机推导的
+Ubuntu 运行时包清单。
 
-## 目标环境
-
-- Ubuntu 26.04.x x86_64，或与该构建主机兼容的 x86_64 Ubuntu 环境。
-- 包内二进制是动态链接 ELF，依赖系统 Qt 6、OpenSSL 和 libav；没有捆绑 Qt/libav 动态库。
-- 当前包的唯一完整验证基线是 Ubuntu 26.04.1。Ubuntu 22.04/24.04 尚未回归。
-
-目标机应安装运行库。包内 `DEPENDENCIES.txt` 记录了实际链接结果，先校验包完整性并运行预检：
+## 安装
 
 ```bash
-sha256sum -c SHA256SUMS
-./preflight.sh
+sha256sum -c FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+tar -xzf FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+cd FactoryGuard-3.0.0-ubuntu-26.04-x86_64
+sudo ./install.sh --install-runtime-deps
 ```
 
-如果出现 `not found`，按 `DEPENDENCIES.txt` 安装对应系统运行库；不要从其他发行版拷贝 Qt/libav 动态库混用。
+安装器会：
 
-## 启动
+- 校验目标系统必须是 Ubuntu 26.04 LTS x86_64。
+- 检查七个 ELF 的动态依赖；`--install-runtime-deps` 会通过 apt 安装锁定的
+  Ubuntu 运行时包。
+- 创建 `factoryguard` 系统用户和组，并记录其是否由本安装器新建。
+- 安装到 `/opt/factoryguard`。
+- 写 `/etc/factoryguard/factoryguard.env`、systemd unit 和
+  `/usr/local/bin/factoryguardctl`。
+- 启动并设置开机自启。检查阶段可使用 `--no-start`，该选项仍会安装 unit，
+  但不会启动服务。
 
-在包目录执行：
+## 监听地址
 
-```bash
-./start.sh
-```
-
-默认监听地址：
+默认只监听本机：
 
 ```text
 http://127.0.0.1:9995
 ```
 
-首次启动会在 `data/` 下生成一次性 root 初始化密钥和模拟器令牌，目录权限为 `0700`，秘密文件权限为 `0600`。需要完成初始化时，由本机管理员读取：
+安装时直接指定：
+
+```bash
+sudo ./install.sh \
+  --install-runtime-deps \
+  --host 0.0.0.0 \
+  --port 9995 \
+  --public-origin http://192.168.1.20:9995
+```
+
+绑定 `0.0.0.0` 或 `::` 时必须同时提供浏览器可访问的
+`--public-origin`，否则安装器拒绝继续。安装后也可以编辑：
+
+```bash
+sudoedit /etc/factoryguard/factoryguard.env
+sudo systemctl restart factoryguard.service
+```
+
+生产环境应由反向代理终止 HTTPS，并设置 `FG_COOKIE_SECURE=true`。不要把
+LLM、SMTP、短信、Provider、设备密码或令牌写入该环境文件。
+
+## 常用运维
+
+```bash
+sudo factoryguardctl status
+sudo factoryguardctl preflight
+sudo factoryguardctl start
+sudo factoryguardctl stop
+sudo factoryguardctl restart
+sudo factoryguardctl logs
+```
+
+systemd 服务名为 `factoryguard.service`。不要使用 `pkill -f` 或按进程名模糊
+匹配停止产品进程。
+
+## 卸载与备份
+
+```bash
+sudo factoryguard-uninstall
+```
+
+也可以通过包内入口运行：
+
+```bash
+sudo /opt/factoryguard/uninstall.sh
+```
+
+卸载器先停止并禁用服务，确认七个产品进程均退出，然后把数据、日志和配置
+备份到安装用户家目录：
 
 ```text
-data/.bootstrap-key
+/home/<安装用户>/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
+/root/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
 ```
 
-不要把该文件内容发送到聊天、日志、工单或提交中。应用不会在终端打印明文密钥。
-
-## 停止
+可以在安装时指定备份根：
 
 ```bash
-./stop.sh
+sudo ./install.sh --backup-root /home/example/factoryguard-backups
 ```
 
-停止后应从 PID、Unix Domain Socket 和监听端口三个层面复核，不应使用 `pkill -f` 或按进程名模糊匹配。
+备份包含：
 
-## 自检
+```text
+data/                 数据库、密钥、媒体、证据和运行时状态
+logs/                 日志
+config/               factoryguard.env 和安装状态
+BACKUP-INFO.txt       来源、版本和备份校验方式
+RESTORE.txt           恢复步骤
+SHA256SUMS            备份文件校验清单
+```
 
-包内自检使用临时数据目录和随机可用本地端口，不会污染正式 `data/`：
+只有复制、权限/元数据摘要、文件 SHA-256、`fsync` 和原子改名全部成功后，
+卸载器才删除原数据。任一步失败都会保留原安装和数据并返回非零。发现 FIFO、
+socket 等不能安全备份的特殊文件时同样中止。
+
+备份成功后卸载器清理：
+
+```text
+/opt/factoryguard/
+/etc/factoryguard/
+/var/lib/factoryguard/
+/var/log/factoryguard/
+/run/factoryguard/
+/etc/systemd/system/factoryguard.service
+/usr/local/bin/factoryguardctl
+/usr/local/sbin/factoryguard-uninstall
+```
+
+只有安装时明确记录为“由本安装器创建”的 `factoryguard` 用户和组才会被删除。
+如果安装状态文件丢失，卸载器不会猜测账号归属，也不会删除账号。
+
+验证备份：
 
 ```bash
-./smoke-test.sh
+cd /home/<安装用户>/factoryguard-backups/factoryguard-backup-...
+sha256sum -c SHA256SUMS
+less RESTORE.txt
 ```
 
-它验证：
-
-- 动态依赖预检。
-- 七进程正式 manifest 启动。
-- `/health` 和 `/api/bootstrap/status` 可访问。
-- 正常停止后 PID 文件和 Unix Domain Socket 回收。
-
-本自检不执行 4 路模拟 RTSP、HLS 音频、事件、证据或两小时稳定性测试。需要完整短时黑盒流程时，应在源码工作区运行 `simulators/full_flow_smoke.py`，Python 模拟器不属于本部署包产品运行时。
-
-## 环境变量
-
-需要修改端口、监听地址或数据目录时：
-
-```bash
-cp config/runtime.env.example .env
-chmod 600 .env
-```
-
-编辑 `.env` 后再执行 `./start.sh`。`.env` 不进入压缩包，也不得提交真实密码、令牌或 Provider 密钥。
+备份可能包含数据库、主密钥、bootstrap token、媒体和证据，目录权限为
+`0700`、文件权限为 `0600`；不要上传到 Git、聊天工具、工单或共享目录。
 
 ## 已知边界
 
-- 动态系统依赖未打包，目标机 ABI 必须兼容。
-- 未提供 HTTPS 终止、systemd、开机自启、正式安装、卸载和升级。
-- `fg-egress` 的 LLM/SMTP/短信能力仍未完成。
-- HLS AAC、真实摄像头和异常恢复尚未通过本轮验收。
-- 两小时稳定性测试未执行。
-
-详细约束见 `docs/Ubuntu部署设计.md` 和源码仓库的验收报告、已知问题文档。
+- 当前只支持 Ubuntu 26.04 LTS x86_64，不提供跨 LTS 或跨发行版二进制兼容。
+- 运行库来自目标系统，没有捆绑 Qt、OpenSSL 或 libav 共享库。
+- 正式发布前仍需在干净 Ubuntu 26.04 主机完成安装、重启后自启动、升级、
+  卸载恢复和真实接口验收。
+- UDS 来源白名单、supervisor 方法级权限和秘密/票据双密钥域已有代码与 CTest 覆盖；仍需人工复审和当前 tar.gz 的安装/卸载验收后才能表述为交付通过。

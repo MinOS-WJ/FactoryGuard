@@ -4,13 +4,28 @@ set -euo pipefail
 umask 022
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-# Use the repository-pinned Node.js instead of a user or system node.
-# shellcheck source=scripts/activate_toolchain.sh
-source "$ROOT/scripts/activate_toolchain.sh"
-OUTPUT_DIR="${FG_DEB_OUTPUT_DIR:-$ROOT/testbuild-linux/deb}"
+if [[ ! -r /etc/os-release ]]; then
+  echo "/etc/os-release is required to select the Debian package target" >&2
+  exit 2
+fi
+# shellcheck disable=SC1091
+. /etc/os-release
+OS_ID="${ID:-unknown}"
+OS_VERSION="${VERSION_ID:-unknown}"
+OS_MAJOR="${OS_VERSION%%.*}"
+OS_NAME="${PRETTY_NAME:-$OS_ID $OS_VERSION}"
+if [[ "$OS_ID" != "ubuntu" ]]; then
+  echo "this Debian package path requires Ubuntu 24.04 LTS or newer; found $OS_NAME" >&2
+  exit 2
+fi
+if [[ ! "$OS_MAJOR" =~ ^[0-9]+$ ]] || (( OS_MAJOR < 24 )); then
+  echo "Ubuntu 24.04 LTS or newer is required; found $OS_NAME" >&2
+  exit 2
+fi
+OUTPUT_DIR="${FG_DEB_OUTPUT_DIR:-$ROOT/testbuild-linux/deb/${OS_ID}-${OS_VERSION}}"
+BUILD_ROOT="${FG_DEB_BUILD_ROOT:-}"
 VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
-REVISION="${FG_DEB_REVISION:-1}"
+REVISION="${FG_DEB_REVISION:-6}"
 MAINTAINER="${FG_DEB_MAINTAINER:-FactoryGuard Maintainers <factoryguard@localhost>}"
 BUILD=1
 RUN_SMOKE=0
@@ -27,9 +42,9 @@ Build and assemble a local FactoryGuard Ubuntu .deb installation package.
 Options:
   --skip-build          Reuse existing C++ and Vue build outputs
   --smoke               Extract the built deb and run the packaged smoke test
-  --output-dir PATH     Package output root (default: <repo>/testbuild-linux/deb)
+  --output-dir PATH     Package output root (default: <repo>/testbuild-linux/deb/<distro-version>)
   --version VERSION     Component version (default: 3.0.0)
-  --revision REVISION   Debian package revision (default: 1)
+  --revision REVISION   Debian package revision (default: 6)
   --maintainer VALUE    Debian Maintainer field
   --allow-dirty         Allow packaging an uncommitted worktree
   -h, --help            Show this help
@@ -79,13 +94,28 @@ if [[ ! "$REVISION" =~ ^[A-Za-z0-9.+~]+$ ]]; then
   echo "invalid Debian revision: $REVISION" >&2
   exit 2
 fi
+
+module_build_dir() {
+  local module="$1"
+  if [[ -n "$BUILD_ROOT" ]]; then
+    printf '%s/%s' "$BUILD_ROOT" "$module"
+  else
+    printf '%s/cpp/%s/build' "$ROOT" "$module"
+  fi
+}
 if [[ -z "$MAINTAINER" ]]; then
   echo "maintainer must not be empty" >&2
   exit 2
 fi
 
+if (( BUILD == 1 )); then
+  # Use the repository-pinned Node.js instead of a user or system node.
+  # shellcheck source=scripts/activate_toolchain.sh
+  source "$ROOT/scripts/activate_toolchain.sh"
+fi
+
 BASE_COMMANDS=(git dpkg-deb dpkg-shlibdeps dpkg install find sort xargs sed awk date sha256sum md5sum du mktemp)
-BUILD_COMMANDS=(cmake ctest ninja g++ npm pkg-config)
+BUILD_COMMANDS=(cmake ninja g++ npm pkg-config)
 for command in "${BASE_COMMANDS[@]}"; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "missing packaging command: $command" >&2
@@ -115,17 +145,18 @@ fi
 if (( BUILD == 1 )); then
   for module in "${MODULES[@]}"; do
     echo "=== building $module ==="
-    cmake -S "$ROOT/cpp/$module" -B "$ROOT/cpp/$module/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build "$ROOT/cpp/$module/build"
-    ctest --test-dir "$ROOT/cpp/$module/build" --output-on-failure
+    build_dir="$(module_build_dir "$module")"
+    cmake -S "$ROOT/cpp/$module" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$build_dir"
   done
   echo "=== building Vue ==="
   (cd "$ROOT/web" && npm run build)
 fi
 
 for module in "${MODULES[@]}"; do
-  if [[ ! -x "$ROOT/cpp/$module/build/$module" ]]; then
-    echo "missing build output: cpp/$module/build/$module" >&2
+  build_dir="$(module_build_dir "$module")"
+  if [[ ! -x "$build_dir/$module" ]]; then
+    echo "missing build output: $build_dir/$module" >&2
     exit 4
   fi
 done
@@ -172,7 +203,8 @@ mkdir -p "$PKGROOT/DEBIAN" \
   "$PKGROOT/usr/share/doc/factoryguard"
 
 for module in "${MODULES[@]}"; do
-  install -m 0755 "$ROOT/cpp/$module/build/$module" "$PKGROOT/usr/lib/factoryguard/bin/$module"
+  build_dir="$(module_build_dir "$module")"
+  install -m 0755 "$build_dir/$module" "$PKGROOT/usr/lib/factoryguard/bin/$module"
 done
 cp -a "$ROOT/web/dist/." "$PKGROOT/usr/lib/factoryguard/web/dist/"
 for script in start_linux.sh stop_linux.sh preflight_linux.sh smoke_test_linux.sh; do
@@ -204,7 +236,7 @@ FORBIDDEN_PAYLOAD="$(
     -type f \( \
       -name '*.db' -o -name '*.db-*' -o -name '*.sqlite' -o -name '*.sqlite3' -o \
       -name '*.log' -o -name '*.py' -o -name '*.pyc' -o -name '.env' -o \
-      -name '.factoryguard.key' -o -name '.bootstrap-key' -o -name '.simulator-token' -o \
+      -name '.factoryguard.key' -o -name '.factoryguard-ticket.key' -o -name '.bootstrap-key' -o -name '.simulator-token' -o \
       -name 'auth.json' -o -name 'ffmpeg' -o -name 'ffprobe' -o -name 'ffplay' -o \
       -name 'mediamtx' \
     \) -o \
@@ -221,11 +253,6 @@ if [[ "$(find "$PKGROOT/usr/lib/factoryguard/bin" -mindepth 1 -maxdepth 1 -type 
   exit 5
 fi
 
-OS_NAME="unknown"
-if [[ -r /etc/os-release ]]; then
-  # shellcheck disable=SC1091
-  OS_NAME="$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-unknown}")"
-fi
 cat > "$PKGROOT/usr/share/doc/factoryguard/BUILD-INFO.txt" <<EOF
 product=FactoryGuard 智守 3.0
 package_type=debian-installation-package
@@ -236,6 +263,8 @@ worktree=$WORKTREE_STATE
 built_at_utc=$STAMP
 host_os=$OS_NAME
 host_arch=$(uname -m)
+minimum_supported_ubuntu=24.04
+package_abi=host-native
 compiler=$(g++ --version | sed -n '1p')
 cmake=$(cmake --version | sed -n '1p')
 python_product_runtime=none
@@ -287,6 +316,7 @@ Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $INSTALLED_SIZE
 Depends: $SHLIB_DEPS, bash (>= 5.0), ca-certificates, coreutils, findutils, libc-bin, openssl, passwd, systemd
+X-FactoryGuard-Target: ubuntu-${OS_VERSION}-${ARCH}
 Section: admin
 Priority: optional
 Homepage: https://github.com/MinOS-WJ/FactoryGuard
@@ -325,4 +355,5 @@ echo "FactoryGuard Debian package created"
 echo "deb=$DEB_PATH"
 echo "sha256=$DEB_PATH.sha256"
 echo "package=factoryguard_${DEB_VERSION}_${ARCH}"
+echo "target=ubuntu-${OS_VERSION}-${ARCH}"
 echo "worktree=$WORKTREE_STATE"

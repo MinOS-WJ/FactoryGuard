@@ -1,0 +1,91 @@
+#!/bin/sh
+set -eu
+
+ENV_FILE="${FG_ENV_FILE:-/etc/factoryguard/factoryguard.env}"
+INSTALL_ROOT="${FG_INSTALL_ROOT:-/opt/factoryguard}"
+
+usage() {
+    cat <<'USAGE'
+Usage: factoryguardctl COMMAND
+
+Commands:
+  start       Start the systemd service
+  stop        Stop the systemd service
+  restart     Restart the systemd service
+  status      Show service and runtime state
+  preflight   Check packaged binaries and dynamic dependencies
+  logs        Show recent service logs
+
+Lifecycle commands delegate to systemctl so an installed runtime does not
+create an untracked process beside the systemd service.
+USAGE
+}
+
+if [ -r "$ENV_FILE" ]; then
+    # The file is root-controlled and contains only non-secret runtime settings.
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+fi
+RUN_DIR="${FG_RUN_DIR:-/run/factoryguard}"
+
+require_systemd() {
+    if [ ! -d /run/systemd/system ] || ! command -v systemctl >/dev/null 2>&1; then
+        echo "systemd is not active; start the package manually only for diagnostics" >&2
+        exit 3
+    fi
+}
+
+case "${1:-}" in
+    start)
+        require_systemd
+        exec systemctl start factoryguard.service
+        ;;
+    stop)
+        require_systemd
+        exec systemctl stop factoryguard.service
+        ;;
+    restart)
+        require_systemd
+        exec systemctl restart factoryguard.service
+        ;;
+    status)
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl status --no-pager --full factoryguard.service || true
+        else
+            echo "systemd is not active"
+        fi
+        pid_file="$RUN_DIR/supervisor.pid"
+        if [ -r "$pid_file" ]; then
+            pid="$(tr -d '[:space:]' < "$pid_file")"
+        else
+            pid=""
+        fi
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            echo "supervisor=running pid=$pid runDir=$RUN_DIR"
+        else
+            echo "supervisor=stopped runDir=$RUN_DIR"
+        fi
+        if [ -S "$RUN_DIR/factoryguard-supervisor.sock" ]; then
+            echo "controlSocket=present"
+        else
+            echo "controlSocket=missing"
+        fi
+        ;;
+    logs)
+        require_systemd
+        exec journalctl -u factoryguard.service --no-pager -n 100
+        ;;
+    preflight)
+        export FG_ENV_FILE="$ENV_FILE"
+        export FG_BIN_DIR="${FG_BIN_DIR:-$INSTALL_ROOT/bin}"
+        export FG_WEB_ROOT="${FG_WEB_ROOT:-$INSTALL_ROOT/web/dist}"
+        exec "$INSTALL_ROOT/scripts/preflight_linux.sh"
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
