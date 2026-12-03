@@ -12,6 +12,18 @@
 
 MediaMTX 是独立 Linux x86_64 可执行程序，不是 Python 库。FFmpeg 默认使用系统 `/usr/bin/ffmpeg`，可用 `FG_FFMPEG` 覆盖；FFmpeg CLI 只用于测试源，产品媒体路径由 `fg-media` 直接链接系统 libav。MediaMTX 可用 `FG_MEDIAMTX` 指定。
 
+## 合成测试录像
+
+没有真实摄像头或真实素材不能进入开发环境时，可生成不包含隐私和版权风险的合成监控录像：
+
+```bash
+./simulators/generate_test_videos.sh
+```
+
+脚本默认在已被 Git 忽略的 `videos-for-test/` 下生成 1080p H.264+AAC、1440p H.265 无音频、720p H.264+G.711 A-law 和低照度四种短素材，并写入 `SHA256SUMS`。可用 `--duration SECONDS` 和 `--output-dir DIR` 调整时长与输出位置。
+
+现有 `rtsp_source.py` 会把输入统一转码成 720p H.264+AAC 后推流，因此这些素材首先用于验证输入解码、运动画面、HLS、事件切片和证据录像。H.265、G.711 是否被产品直接正确接入，需要后续增加保留原始编码的模拟推流模式后单独验证。
+
 ## 依赖
 
 - Python 3.14.10，由仓库 `.python-version`、`toolchains.lock` 和 `.tools/` 便携运行时固定。
