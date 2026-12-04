@@ -157,12 +157,13 @@ WS   /ws/events
 - fg-data root 初始化、登录、权限、Agent 持久化、双数据库在线备份成功、备份目标不可创建时的明确失败、残留文件清理和失败审计 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
 - DeepSeek 官方 `chat_completions` 基础路径真实外部 smoke：Provider 配置持久化、固定快照 LLM 报告、validator、36 项运行时秘密泄漏检查和清理通过；该结果不覆盖其他企业 Provider、代理、限流和现场网络。
+- Playwright AI 交互 E2E：真实七进程和 loopback OpenAI-compatible mock Provider 下，浏览器完成 Provider 保存/连接测试、密钥加密保存与明文泄漏扫描、固定快照 AI 报告、finding/citation，以及关闭 AI 后规则降级；mock Provider 是测试工具，不代表真实厂商联调。
 - supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - fg-core `v2PeerCloseMidFrameIsRetryable` CTest：UDS 对端在响应帧中途断开时，客户端返回可重试 `UNAVAILABLE`，不把截断帧当成成功响应。
-- ASan/UBSan/LSan 与 Valgrind Memcheck 均完成七工程、12/12 CTest；clang-tidy 高信号规则零发现；Playwright Chromium 驱动真实七进程完成初始化、权限、导航、登出/登录和 reload 旅程。
-- 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；Python 工具 Ruff、mypy 9 个源文件、pytest 14 项、`stability_test.py --help`、`provider_smoke.py --help` 和 Vue 生产构建。
+- ASan/UBSan/LSan 与 Valgrind Memcheck 均完成七工程、12/12 CTest；clang-tidy 高信号规则零发现；Playwright Chromium 驱动真实七进程完成初始化、权限、导航、AI Provider 报告、规则降级、登出/登录和 reload 旅程。
+- 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；2026-12-04 复跑 Ruff、mypy 13 个源文件、pytest 31 项、Vue 生产构建和 `./scripts/verify_linux.sh`。
 - `simulators/stability_test.py --hours 0.5 --interval 30` 的 30 分钟四路稳定性采样：60 个采样点，健康/HLS 失败采样均为 0，证据 READY、完整性和备份通过，临时资源回收完成；不替代两小时测试。
-- `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、事件 `d2d35040-d6e2-49bd-b55b-ac570969c194`、险情、10652678 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `15c7c14b-5725-42c2-b908-737ce25974cf`、integrity/backup `20261202045203335`、权限/场所边界和正常停止回收。
+- 2026-12-04 复跑 `simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、险情 `70eadf31-02d8-475d-a3b9-3642d74adbba`、10656289 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `019685cf-3bb2-42d7-90a7-fc3c8059098a`、integrity/backup `20261204120914926`、权限/场所边界和正常停止回收。
 - 最终 clean tar.gz 的包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收通过；随后以 `20e62ab04bcf` clean 包覆盖安装到 `127.0.0.1:9995`，systemd enabled/active、七进程 READY，重启后密钥摘要和数据保持。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
 - 历史 `FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke` 在 clean worktree `d7d159e` 上复用已通过的七模块和 Vue 构建产物，重新完成维护脚本回归、包内七进程 smoke、停止回收和 SHA-256 校验；最终包为 `factoryguard_3.0.0-5_amd64.deb`，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`。同一主机此前已完成 `3.0.0-4 → 3.0.0-5` 覆盖升级，最终包又执行了 `3.0.0-5` 覆盖重装；systemd 为 enabled/active，七进程 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，`/api/bootstrap/status` 显示 `initialized=false`、`keyRequired=true`。历史 `3.0.0-3` 安装与升级证据保留在验收报告。
 - 2026-12-03 当前工作树在 Ubuntu 24.04.5 与 Ubuntu 26.04.1 隔离容器中以 `--build-only` 完成 7/7 模块从零编译，均输出 `ctest=skipped`；本轮未运行 CTest。

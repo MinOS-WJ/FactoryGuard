@@ -12,6 +12,10 @@ const password = requiredEnv('FG_E2E_PASSWORD')
 const bootstrapKey = requiredEnv('FG_E2E_BOOTSTRAP_KEY')
 const baseOrigin = new URL(requiredEnv('FG_E2E_BASE_URL')).origin
 const screenshotPath = process.env.FG_E2E_SCREENSHOT_PATH
+const agentScreenshotPath = process.env.FG_E2E_AGENT_SCREENSHOT_PATH
+const providerBaseUrl = requiredEnv('FG_E2E_PROVIDER_BASE_URL')
+const providerModel = requiredEnv('FG_E2E_PROVIDER_MODEL')
+const providerApiKey = requiredEnv('FG_E2E_PROVIDER_API_KEY')
 
 function monitorBrowser(page: Page): string[] {
   const failures: string[] = []
@@ -87,8 +91,52 @@ async function expectLiveVideo(page: Page) {
   return { startedAt, endedAt: previous }
 }
 
+async function expectProviderSecretBoundary(page: Page) {
+  const result = await page.evaluate(async () => {
+    const response = await fetch('/api/agent/provider', { credentials: 'include' })
+    return { status: response.status, body: await response.text() }
+  })
+  expect(result.status).toBe(200)
+  expect(result.body).not.toContain(providerApiKey)
+  const config = JSON.parse(result.body) as { hasApiKey?: boolean; enabled?: boolean }
+  expect(config.hasApiKey).toBe(true)
+  expect(config.enabled).toBe(true)
+  await expect(page.locator('body')).not.toContainText(providerApiKey)
+}
+
+async function configureMockProvider(page: Page) {
+  const baseUrlInput = page.getByPlaceholder('https://api.deepseek.com/v1')
+  const modelInput = page.getByPlaceholder('例如 deepseek-chat')
+  const apiKeyInput = page.getByPlaceholder('输入 Provider API 密钥')
+  const providerSwitch = page.locator('.provider-enable-row .el-switch')
+  const providerSwitchInput = page.getByRole('switch')
+
+  await baseUrlInput.fill(providerBaseUrl)
+  await modelInput.fill(providerModel)
+  await apiKeyInput.fill(providerApiKey)
+  await expect(providerSwitchInput).toBeChecked({ checked: false })
+  await providerSwitch.click()
+  await expect(providerSwitchInput).toBeChecked()
+  await page.getByRole('button', { name: '保存并测试连接' }).click()
+
+  await expect(page.getByText('连接测试通过')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('密钥已加密保存', { exact: true })).toBeVisible()
+  await expect(page.getByPlaceholder('密钥已加密保存；留空表示不修改')).toHaveValue('')
+  await expectProviderSecretBoundary(page)
+}
+
+async function generateReport(page: Page, expectedMode: 'AI 增强 · 固定快照' | '规则降级报告') {
+  const runResponse = page.waitForResponse((response) => (
+    response.request().method() === 'POST'
+    && new URL(response.url()).pathname === '/api/agent/reports/run'
+  ))
+  await page.getByRole('button', { name: '生成态势报告' }).click()
+  expect((await runResponse).status()).toBe(200)
+  await expect(page.locator('.agent-report-meta')).toContainText(expectedMode)
+}
+
 test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back in', async ({ page }) => {
-  test.setTimeout(160_000)
+  test.setTimeout(220_000)
   const failures = monitorBrowser(page)
 
   await page.goto('/')
@@ -114,6 +162,30 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.locator('.settings-module').filter({ hasText: '正常' })).toHaveCount(7)
   await expect(page.getByText('factoryguard.db')).toBeVisible()
   await expect(page.getByText('agent_scheduler.db')).toBeVisible()
+  await configureMockProvider(page)
+
+  await expectNavigation(page, '安全态势', '/agent')
+  await generateReport(page, 'AI 增强 · 固定快照')
+  await expect(page.locator('.agent-summary-copy')).toContainText('AI 自动化测试生成的态势摘要。')
+  await expect(page.getByText('自动化测试事实', { exact: false })).toBeVisible()
+  await expect(page.locator('.agent-finding').filter({ hasText: '自动化测试发现' })).toBeVisible()
+  if (agentScreenshotPath) {
+    await page.screenshot({ path: agentScreenshotPath, fullPage: true })
+  }
+
+  await expectNavigation(page, '系统设置', '/settings')
+  const providerSwitch = page.locator('.provider-enable-row .el-switch')
+  const providerSwitchInput = page.getByRole('switch')
+  await expect(page.getByText('已启用 · mock-agent-v1')).toBeVisible()
+  await expect(providerSwitchInput).toBeChecked()
+  await providerSwitch.click()
+  await expect(providerSwitchInput).toBeChecked({ checked: false })
+  await page.getByRole('button', { name: '保存配置', exact: true }).click()
+  await expect(page.getByText('已配置但未启用，当前使用规则报告')).toBeVisible()
+
+  await expectNavigation(page, '安全态势', '/agent')
+  await expect(page.getByText('规则引擎，LLM 未启用')).toBeVisible()
+  await generateReport(page, '规则降级报告')
 
   await expectNavigation(page, '用户权限', '/users')
   const userRow = page.locator('button.user-row').filter({ hasText: displayName })
@@ -134,7 +206,6 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(discoveryDialog.getByText('已纳管', { exact: true })).toBeVisible()
   await discoveryDialog.getByRole('button', { name: '取消' }).click()
   await expectNavigation(page, '险情处置', '/incidents')
-  await expectNavigation(page, '安全态势', '/agent')
   await expectNavigation(page, '运维监控', '/ops')
   await expect(page.getByText('7 个进程')).toBeVisible()
   await expectNavigation(page, '审计日志', '/audit')

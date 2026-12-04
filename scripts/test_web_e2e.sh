@@ -14,6 +14,7 @@ E2E_VIDEO="${FG_E2E_VIDEO:-$ROOT/videos-for-test/synthetic-uhd-chart-h264-aac-10
 FFPROBE="${FFPROBE:-ffprobe}"
 started=0
 simulator_pid=""
+provider_pid=""
 
 url_host() {
   case "$1" in
@@ -23,6 +24,17 @@ url_host() {
 }
 
 cleanup() {
+  if [[ -n "$provider_pid" ]] && kill -0 "$provider_pid" 2>/dev/null; then
+    kill -TERM "$provider_pid" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+      kill -0 "$provider_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$provider_pid" 2>/dev/null; then
+      kill -KILL "$provider_pid" 2>/dev/null || true
+    fi
+    wait "$provider_pid" 2>/dev/null || true
+  fi
   if [[ -n "$simulator_pid" ]] && kill -0 "$simulator_pid" 2>/dev/null; then
     kill -TERM "$simulator_pid" 2>/dev/null || true
     for _ in $(seq 1 80); do
@@ -108,6 +120,39 @@ mkdir -p "$TMP_ROOT/data" "$TMP_ROOT/run" "$TMP_ROOT/video" "$ROOT/logs/e2e"
 ln -s "$E2E_VIDEO" "$TMP_ROOT/video/source.mp4"
 : > "$TMP_ROOT/empty.env"
 
+mock_provider_key="$(openssl rand -hex 24)"
+mock_ready_file="$TMP_ROOT/mock-provider.json"
+echo "starting loopback-only mock AI Provider"
+"$PYTHON_BIN" "$ROOT/simulators/mock_llm_provider.py" \
+  --secret "$mock_provider_key" --ready-file "$mock_ready_file" \
+  >"$TMP_ROOT/mock-provider.log" 2>&1 &
+provider_pid=$!
+
+provider_ready=0
+for _ in $(seq 1 100); do
+  if ! kill -0 "$provider_pid" 2>/dev/null; then
+    echo "mock AI Provider exited during startup" >&2
+    cat "$TMP_ROOT/mock-provider.log" >&2 || true
+    exit 6
+  fi
+  if [[ -s "$mock_ready_file" ]]; then
+    provider_ready=1
+    break
+  fi
+  sleep 0.05
+done
+if (( provider_ready == 0 )); then
+  echo "mock AI Provider did not publish its readiness file" >&2
+  cat "$TMP_ROOT/mock-provider.log" >&2 || true
+  exit 6
+fi
+provider_base_url="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["baseUrl"])' "$mock_ready_file")"
+provider_port="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$mock_ready_file")"
+if ! curl --noproxy '*' -fsS "http://127.0.0.1:$provider_port/healthz" >/dev/null; then
+  echo "mock AI Provider health check failed" >&2
+  exit 6
+fi
+
 bootstrap_key="$(openssl rand -hex 16)"
 e2e_password="$(openssl rand -hex 18)"
 FG_BOOTSTRAP_KEY_HASH="$(printf '%s' "$bootstrap_key" | sha256sum | awk '{print $1}')"
@@ -121,6 +166,7 @@ export FG_HOST="$HOST"
 export FG_PORT="$PORT"
 export FG_PUBLIC_ORIGIN="http://$(url_host "$HOST"):$PORT"
 export FG_COOKIE_SECURE=false
+export FG_EGRESS_ALLOWED_ORIGINS="https://api.deepseek.com:443,http://127.0.0.1:$provider_port"
 
 if tcp_open 127.0.0.1 8554; then
   echo "RTSP test port 8554 is already in use; stop the existing simulator first" >&2
@@ -180,7 +226,11 @@ export FG_E2E_DISPLAY_NAME="E2E 管理员"
 export FG_E2E_PASSWORD="$e2e_password"
 export FG_E2E_BOOTSTRAP_KEY="$bootstrap_key"
 export FG_E2E_SCREENSHOT_PATH="$ROOT/logs/e2e/factoryguard-playwright-live.png"
-rm -f -- "$FG_E2E_SCREENSHOT_PATH"
+export FG_E2E_AGENT_SCREENSHOT_PATH="$ROOT/logs/e2e/factoryguard-playwright-agent.png"
+export FG_E2E_PROVIDER_BASE_URL="$provider_base_url"
+export FG_E2E_PROVIDER_MODEL="mock-agent-v1"
+export FG_E2E_PROVIDER_API_KEY="$mock_provider_key"
+rm -f -- "$FG_E2E_SCREENSHOT_PATH" "$FG_E2E_AGENT_SCREENSHOT_PATH"
 
 echo "running Playwright Chromium against the real runtime"
 (
@@ -188,5 +238,12 @@ echo "running Playwright Chromium against the real runtime"
   ./node_modules/.bin/playwright test
 )
 
+if find "$TMP_ROOT/data" "$TMP_ROOT/run" -type f -print0 \
+  | xargs -0 -r grep -a -F -q -- "$mock_provider_key"; then
+  echo "provider API key leaked into temporary runtime data" >&2
+  exit 7
+fi
+
 echo "FactoryGuard Playwright E2E passed"
 echo "live preview screenshot: $FG_E2E_SCREENSHOT_PATH"
+echo "AI report screenshot: $FG_E2E_AGENT_SCREENSHOT_PATH"

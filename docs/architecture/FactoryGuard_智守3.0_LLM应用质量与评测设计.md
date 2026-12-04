@@ -284,6 +284,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - 固定 JSON validator、规则降级、报告持久化和 WebSocket 通知；
 - Provider 配置/测试路由、`egress.llm.complete`、固定快照报告的 Provider 编排和非法输出回退；
 - DeepSeek 官方 OpenAI-compatible `chat_completions` 基础路径真实 smoke：`model=deepseek-chat`、`reportMode=llm`、`generatedBy=llm`，36 项秘密泄漏检查和运行时清理通过；该单项证据不覆盖其他企业 Provider、代理、限流或现场网络；
+- 2026-12-04 Playwright AI 交互门禁：真实七进程加 loopback OpenAI-compatible mock Provider，覆盖 Provider 保存/连接测试、密钥边界、固定快照报告、citation 和关闭 AI 后规则降级；mock Provider 只用于确定性自动测试；
 - `agent.tool_*` 字段拒绝；
 - Webhook allow-list 和 SMTP SMTPS TLS 传输夹具；
 - 固定模板邮件草稿、确定性自审核、内容哈希、一次性确认、Outbox 投递成功/失败/超时和事件脱敏；
