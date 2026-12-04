@@ -9,8 +9,8 @@ usage() {
     cat <<'EOF'
 Usage: simulators/generate_test_videos.sh [--duration SECONDS] [--output-dir DIR]
 
-Generate GY/T 413 UHD test-chart recordings with a synchronized audio spectrum
-for local RTSP and media pipeline testing. Output is ignored by Git.
+Generate static GY/T 413 UHD test-chart recordings for local RTSP and media
+pipeline testing. Output is ignored by Git.
 EOF
 }
 
@@ -103,48 +103,6 @@ rm -f -- \
     "${OUTPUT_DIR}/previews/dongfanghong-score-color-frame.png" \
     "${OUTPUT_DIR}/previews/uhd-chart-frame.png"
 
-spectrum_filtergraph() {
-    local width="$1"
-    local height="$2"
-    local fps="$3"
-
-    # Keep the overlay inside the chart's central blank field. The 64 bands are
-    # split into LED-like rows and driven directly by the same soundtrack.
-    local spectrum_width=$(((width * 2 / 5) / 64 * 64))
-    local spectrum_height=$((height * 3 / 25))
-    local spectrum_x=$(((width - spectrum_width) / 2))
-    local spectrum_y=$((height * 51 / 100))
-    local cell_width=$((spectrum_width / 64))
-    local stripe_width=$((spectrum_width / 8))
-    local segment_height=$((spectrum_height / 12))
-    local grid_thickness=$((height / 720))
-    ((segment_height > 0)) || segment_height=1
-    ((grid_thickness > 0)) || grid_thickness=1
-
-    printf '%s' \
-        "[0:v]scale=${width}:${height}:flags=lanczos,setsar=1[chart];" \
-        "[1:a]aresample=8000,aformat=sample_rates=8000:channel_layouts=mono," \
-        "highpass=f=400,lowpass=f=2600," \
-        "showfreqs=s=64x${spectrum_height}:rate=${fps}:mode=bar:ascale=log:fscale=log:" \
-        "win_size=2048:overlap=0.75:averaging=2:colors=white," \
-        "scale=${spectrum_width}:${spectrum_height}:flags=neighbor," \
-        "drawgrid=w=${cell_width}:h=${segment_height}:t=${grid_thickness}:c=black@1," \
-        "format=gray[alpha];" \
-        "color=c=black:s=${spectrum_width}x${spectrum_height}:r=${fps}," \
-        "drawbox=x=0:y=0:w=${stripe_width}:h=${spectrum_height}:c=#FF4D6D:t=fill," \
-        "drawbox=x=${stripe_width}:y=0:w=${stripe_width}:h=${spectrum_height}:c=#FF9F1C:t=fill," \
-        "drawbox=x=$((stripe_width * 2)):y=0:w=${stripe_width}:h=${spectrum_height}:c=#FFD166:t=fill," \
-        "drawbox=x=$((stripe_width * 3)):y=0:w=${stripe_width}:h=${spectrum_height}:c=#06D6A0:t=fill," \
-        "drawbox=x=$((stripe_width * 4)):y=0:w=${stripe_width}:h=${spectrum_height}:c=#00B4D8:t=fill," \
-        "drawbox=x=$((stripe_width * 5)):y=0:w=${stripe_width}:h=${spectrum_height}:c=#4361EE:t=fill," \
-        "drawbox=x=$((stripe_width * 6)):y=0:w=${stripe_width}:h=${spectrum_height}:c=#9B5DE5:t=fill," \
-        "drawbox=x=$((stripe_width * 7)):y=0:w=${stripe_width}:h=${spectrum_height}:c=#F15BB5:t=fill," \
-        "format=rgba[colors];" \
-        "[colors][alpha]alphamerge[equalizer];" \
-        "[chart][equalizer]overlay=x=${spectrum_x}:y=${spectrum_y}:shortest=1," \
-        "format=yuv420p[v]"
-}
-
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf -- "${WORK_DIR}"' EXIT
 AUDIO_STEREO="${WORK_DIR}/dongfanghong-electronic-stereo.wav"
@@ -157,45 +115,58 @@ echo "[audio] F-major Dongfanghong engineering loop: two 20-second song passes"
     --output "${AUDIO_MONO}" --duration "${DURATION}" --sample-rate 8000 --mono
 cp -- "${AUDIO_STEREO}" "${OUTPUT_DIR}/synthetic-dongfanghong-electronic.wav"
 
-echo "[1/4] H.264 + AAC, 1080p30, GY/T 413 4K chart + synchronized spectrum"
+echo "[1/4] H.264 + AAC, 1080p30, static GY/T 413 4K chart"
 ffmpeg -hide_banner -loglevel error -y \
     -loop 1 -framerate 30 -i "${TEST_CHART_4K}" \
     -i "${AUDIO_STEREO}" \
-    -filter_complex "$(spectrum_filtergraph 1920 1080 30)" \
-    -map "[v]" -map 1:a:0 -c:v libx264 -preset ultrafast -crf 24 \
+    -vf "scale=1920:1080:flags=lanczos,setsar=1,format=yuv420p" \
+    -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -qp 24 \
     -profile:v high -g 60 -pix_fmt yuv420p -c:a aac -b:a 96k -ar 48000 -ac 2 \
     -t "${DURATION}" -shortest -movflags +faststart \
     "${OUTPUT_DIR}/synthetic-uhd-chart-h264-aac-1080p30.mp4"
 
-echo "[2/4] H.265, 1440p25, no audio, GY/T 413 8K chart + synchronized spectrum"
+echo "[2/4] H.265, 1440p25, no audio, static GY/T 413 8K chart"
 ffmpeg -hide_banner -loglevel error -y \
     -loop 1 -framerate 25 -i "${TEST_CHART_8K}" \
-    -i "${AUDIO_STEREO}" \
-    -filter_complex "$(spectrum_filtergraph 2560 1440 25)" \
-    -map "[v]" -c:v libx265 -preset ultrafast -crf 30 -x265-params log-level=error \
+    -vf "scale=2560:1440:flags=lanczos,setsar=1,format=yuv420p" \
+    -map 0:v:0 -c:v libx265 -preset ultrafast -x265-params log-level=error:qp=30 \
     -tag:v hvc1 -pix_fmt yuv420p -an -t "${DURATION}" \
     "${OUTPUT_DIR}/synthetic-uhd8k-chart-h265-noaudio-1440p25.mp4"
 
-echo "[3/4] H.264 + G.711 A-law, 720p25, GY/T 413 4K chart + synchronized spectrum"
+echo "[3/4] H.264 + G.711 A-law, 720p25, static GY/T 413 4K chart"
 ffmpeg -hide_banner -loglevel error -y \
     -loop 1 -framerate 25 -i "${TEST_CHART_4K}" \
     -i "${AUDIO_MONO}" \
-    -filter_complex "$(spectrum_filtergraph 1280 720 25)" \
-    -map "[v]" -map 1:a:0 -c:v libx264 -preset ultrafast -crf 27 \
+    -vf "scale=1280:720:flags=lanczos,setsar=1,format=yuv420p" \
+    -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -qp 27 \
     -profile:v main -g 50 -pix_fmt yuv420p -c:a pcm_alaw -ar 8000 -ac 1 \
     -t "${DURATION}" -shortest \
     "${OUTPUT_DIR}/synthetic-uhd-chart-h264-g711alaw-720p25.mkv"
 
-echo "[4/4] H.264 + AAC, 1080p25, GY/T 413 4K chart + synchronized spectrum"
+echo "[4/4] H.264 + AAC, 1080p25, static GY/T 413 4K chart"
 ffmpeg -hide_banner -loglevel error -y \
     -loop 1 -framerate 25 -i "${TEST_CHART_4K}" \
     -i "${AUDIO_STEREO}" \
-    -filter_complex "$(spectrum_filtergraph 1920 1080 25)" \
-    -map "[v]" -map 1:a:0 -af "pan=mono|c0=0.5*c0+0.5*c1" \
-    -c:v libx264 -preset ultrafast -crf 30 \
+    -vf "scale=1920:1080:flags=lanczos,setsar=1,format=yuv420p" \
+    -map 0:v:0 -map 1:a:0 -af "pan=mono|c0=0.5*c0+0.5*c1" \
+    -c:v libx264 -preset ultrafast -qp 30 \
     -profile:v high -g 50 -pix_fmt yuv420p -c:a aac -b:a 64k -ar 48000 -ac 1 \
     -t "${DURATION}" -shortest -movflags +faststart \
     "${OUTPUT_DIR}/synthetic-uhd-chart-h264-aac-1080p25.mp4"
+
+assert_static_video() {
+    local video="$1"
+    local freeze_log
+    freeze_log="$(ffmpeg -hide_banner -loglevel info -i "${video}" \
+        -vf "freezedetect=n=0.00001:d=1" -an -f null - 2>&1)" || {
+        echo "failed to decode generated video: ${video}" >&2
+        exit 1
+    }
+    if [[ "${freeze_log}" != *"freeze_start: 0"* || "${freeze_log}" == *"freeze_end:"* ]]; then
+        echo "generated video is not static: ${video}" >&2
+        exit 1
+    fi
+}
 
 for video in "${OUTPUT_DIR}"/synthetic-*.{mp4,mkv}; do
     [[ -s "${video}" ]] || {
@@ -204,13 +175,14 @@ for video in "${OUTPUT_DIR}"/synthetic-*.{mp4,mkv}; do
     }
     ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,r_frame_rate \
         -of default=noprint_wrappers=1 "${video}" >/dev/null
+    assert_static_video "${video}"
 done
 
 mkdir -p "${OUTPUT_DIR}/previews"
 ffmpeg -hide_banner -loglevel error -y \
     -i "${OUTPUT_DIR}/synthetic-uhd-chart-h264-aac-1080p30.mp4" \
     -vf "scale=960:540:flags=lanczos" \
-    -c:v libx264 -preset veryfast -crf 28 -c:a aac -b:a 96k \
+    -c:v libx264 -preset veryfast -qp 28 -c:a aac -b:a 96k \
     -movflags +faststart "${OUTPUT_DIR}/previews/dongfanghong-uhd-chart-preview.mp4"
 ffmpeg -hide_banner -loglevel error -y \
     -ss 5 -i "${OUTPUT_DIR}/previews/dongfanghong-uhd-chart-preview.mp4" \
