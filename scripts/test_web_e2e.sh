@@ -8,7 +8,12 @@ source "$ROOT/scripts/activate_toolchain.sh"
 HOST="${FG_E2E_HOST:-127.0.0.2}"
 PORT="${FG_E2E_PORT:-19995}"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-web-e2e.XXXXXX")"
+PYTHON_BIN="${PYTHON_BIN:-$ROOT/.venv/bin/python}"
+MEDIAMTX="${FG_MEDIAMTX:-$ROOT/.tools/mediamtx/mediamtx-linux-x86_64}"
+E2E_VIDEO="${FG_E2E_VIDEO:-$ROOT/videos-for-test/synthetic-uhd-chart-h264-aac-1080p25.mp4}"
+FFPROBE="${FFPROBE:-ffprobe}"
 started=0
+simulator_pid=""
 
 url_host() {
   case "$1" in
@@ -18,19 +23,46 @@ url_host() {
 }
 
 cleanup() {
+  if [[ -n "$simulator_pid" ]] && kill -0 "$simulator_pid" 2>/dev/null; then
+    kill -TERM "$simulator_pid" 2>/dev/null || true
+    for _ in $(seq 1 80); do
+      kill -0 "$simulator_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$simulator_pid" 2>/dev/null; then
+      kill -KILL "$simulator_pid" 2>/dev/null || true
+    fi
+    wait "$simulator_pid" 2>/dev/null || true
+  fi
   if (( started == 1 )); then
     "$ROOT/scripts/stop_linux.sh" >/dev/null 2>&1 || true
   fi
-  rm -rf -- "$TMP_ROOT"
+  if [[ "${FG_E2E_KEEP_TMP:-0}" == "1" ]]; then
+    echo "kept E2E temporary directory: $TMP_ROOT"
+  else
+    rm -rf -- "$TMP_ROOT"
+  fi
 }
 trap cleanup EXIT
 
-for command in curl openssl sha256sum; do
+for command in curl openssl sha256sum timeout "$FFPROBE"; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "missing required E2E command: $command" >&2
     exit 2
   }
 done
+
+for path in "$PYTHON_BIN" "$MEDIAMTX" "$E2E_VIDEO"; do
+  if [[ ! -e "$path" ]]; then
+    echo "missing RTSP/ONVIF E2E dependency: $path" >&2
+    echo "set PYTHON_BIN, FG_MEDIAMTX or FG_E2E_VIDEO to override" >&2
+    exit 2
+  fi
+done
+if [[ ! -x "$PYTHON_BIN" || ! -x "$MEDIAMTX" ]]; then
+  echo "RTSP/ONVIF E2E dependencies must be executable" >&2
+  exit 2
+fi
 
 for module in factoryguard-supervisor fg-data fg-ops fg-device fg-media fg-egress fg-core; do
   if [[ ! -x "$ROOT/cpp/$module/build/$module" ]]; then
@@ -51,8 +83,14 @@ echo "building Vue production bundle"
   npm run build
 )
 
+tcp_open() {
+  local host="$1"
+  local port="$2"
+  (exec 3<>"/dev/tcp/$host/$port") >/dev/null 2>&1
+}
+
 port_open() {
-  (exec 3<>"/dev/tcp/$HOST/$PORT") >/dev/null 2>&1
+  tcp_open "$HOST" "$PORT"
 }
 
 for _ in $(seq 1 50); do
@@ -66,7 +104,8 @@ if (( PORT > 65535 )) || port_open; then
   exit 3
 fi
 
-mkdir -p "$TMP_ROOT/data" "$TMP_ROOT/run"
+mkdir -p "$TMP_ROOT/data" "$TMP_ROOT/run" "$TMP_ROOT/video" "$ROOT/logs/e2e"
+ln -s "$E2E_VIDEO" "$TMP_ROOT/video/source.mp4"
 : > "$TMP_ROOT/empty.env"
 
 bootstrap_key="$(openssl rand -hex 16)"
@@ -82,6 +121,40 @@ export FG_HOST="$HOST"
 export FG_PORT="$PORT"
 export FG_PUBLIC_ORIGIN="http://$(url_host "$HOST"):$PORT"
 export FG_COOKIE_SECURE=false
+
+if tcp_open 127.0.0.1 8554; then
+  echo "RTSP test port 8554 is already in use; stop the existing simulator first" >&2
+  exit 3
+fi
+
+echo "starting RTSP/ONVIF simulator with the 1080p25 test recording"
+export FG_MEDIAMTX="$MEDIAMTX"
+"$PYTHON_BIN" "$ROOT/simulators/rtsp_source.py" \
+  --headless --channels 1 --duration 1800 --video-dir "$TMP_ROOT/video" \
+  >"$TMP_ROOT/rtsp-source.log" 2>&1 &
+simulator_pid=$!
+
+rtsp_ready=0
+for _ in $(seq 1 100); do
+  if ! kill -0 "$simulator_pid" 2>/dev/null; then
+    echo "RTSP/ONVIF simulator exited during startup" >&2
+    cat "$TMP_ROOT/rtsp-source.log" >&2 || true
+    exit 5
+  fi
+  if probe="$(timeout 3 "$FFPROBE" -v error -rtsp_transport tcp \
+      -show_entries stream=codec_name,width,height -of csv=p=0 \
+      rtsp://127.0.0.1:8554/ch1 2>/dev/null)" && [[ "$probe" == *h264* && "$probe" == *1280* && "$probe" == *720* ]]; then
+    rtsp_ready=1
+    break
+  fi
+  sleep 0.2
+done
+if (( rtsp_ready == 0 )); then
+  echo "RTSP test stream did not become ready" >&2
+  cat "$TMP_ROOT/rtsp-source.log" >&2 || true
+  exit 5
+fi
+echo "RTSP test stream ready: rtsp://127.0.0.1:8554/ch1 ($probe)"
 
 echo "starting isolated seven-process runtime on $HOST:$PORT"
 started=1
@@ -106,6 +179,8 @@ export FG_E2E_USERNAME="e2e_root"
 export FG_E2E_DISPLAY_NAME="E2E 管理员"
 export FG_E2E_PASSWORD="$e2e_password"
 export FG_E2E_BOOTSTRAP_KEY="$bootstrap_key"
+export FG_E2E_SCREENSHOT_PATH="$ROOT/logs/e2e/factoryguard-playwright-live.png"
+rm -f -- "$FG_E2E_SCREENSHOT_PATH"
 
 echo "running Playwright Chromium against the real runtime"
 (
@@ -114,3 +189,4 @@ echo "running Playwright Chromium against the real runtime"
 )
 
 echo "FactoryGuard Playwright E2E passed"
+echo "live preview screenshot: $FG_E2E_SCREENSHOT_PATH"

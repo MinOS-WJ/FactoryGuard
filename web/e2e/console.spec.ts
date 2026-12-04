@@ -11,6 +11,7 @@ const displayName = requiredEnv('FG_E2E_DISPLAY_NAME')
 const password = requiredEnv('FG_E2E_PASSWORD')
 const bootstrapKey = requiredEnv('FG_E2E_BOOTSTRAP_KEY')
 const baseOrigin = new URL(requiredEnv('FG_E2E_BASE_URL')).origin
+const screenshotPath = process.env.FG_E2E_SCREENSHOT_PATH
 
 function monitorBrowser(page: Page): string[] {
   const failures: string[] = []
@@ -41,7 +42,53 @@ async function expectNavigation(page: Page, name: string, path: string) {
   await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0)
 }
 
-test('initializes, authorizes, navigates, logs out and logs back in', async ({ page }) => {
+async function videoTime(video: ReturnType<Page['locator']>): Promise<number> {
+  return video.evaluate((element) => (element as HTMLVideoElement).currentTime)
+}
+
+async function expectLiveVideo(page: Page) {
+  const video = page.locator('.hls-player video')
+  await expect(video).toBeVisible()
+
+  await expect.poll(async () => video.evaluate((element) => {
+    const media = element as HTMLVideoElement
+    return media.videoWidth === 1280
+      && media.videoHeight === 720
+      && media.readyState >= 2
+      && !media.paused
+      && media.currentTime > 0
+      && !media.error
+  }), {
+    message: 'HLS player should decode and advance the 720p H.264 test stream',
+    timeout: 40_000,
+    intervals: [250, 500, 1_000],
+  }).toBe(true)
+
+  const startedAt = await videoTime(video)
+  expect(startedAt).toBeGreaterThan(0)
+  let previous = startedAt
+
+  // The recording is 40 seconds and is published with -stream_loop -1. Sample
+  // for 50 seconds so playback crosses a source loop boundary even when HLS
+  // startup introduces a few seconds of live latency.
+  const sampleStartedAt = Date.now()
+  for (let index = 0; index < 10; index += 1) {
+    await page.waitForTimeout(5_000)
+    const current = await videoTime(video)
+    expect(current, `video stalled at sample ${index + 1}`).toBeGreaterThan(previous + 1)
+    previous = current
+  }
+  expect(Date.now() - sampleStartedAt).toBeGreaterThanOrEqual(50_000)
+  expect(previous - startedAt).toBeGreaterThan(40)
+
+  if (screenshotPath) {
+    await page.locator('.hls-player').screenshot({ path: screenshotPath })
+  }
+  return { startedAt, endedAt: previous }
+}
+
+test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back in', async ({ page }) => {
+  test.setTimeout(160_000)
   const failures = monitorBrowser(page)
 
   await page.goto('/')
@@ -72,10 +119,20 @@ test('initializes, authorizes, navigates, logs out and logs back in', async ({ p
   const userRow = page.locator('button.user-row').filter({ hasText: displayName })
   await expect(userRow).toContainText('root')
   await expectNavigation(page, '实时预览', '/preview')
-  await expect(page.locator('.channel-card').first()).toBeVisible()
-  await expect(page.locator('.hls-player, .video-placeholder')).toBeVisible()
+  const channelCard = page.locator('.channel-card').filter({ hasText: '东门-01' })
+  await expect(channelCard).toBeVisible()
+  await channelCard.click()
+  await expectLiveVideo(page)
+
   await expectNavigation(page, '设备管理', '/devices')
   await expect(page.getByText('已纳管设备')).toBeVisible()
+  await page.getByRole('button', { name: '发现设备' }).click()
+  const discoveryDialog = page.locator('.el-dialog:visible').filter({ hasText: '发现的设备' })
+  await expect(discoveryDialog).toBeVisible()
+  await expect(discoveryDialog.getByText('东门网络摄像机 01', { exact: true }))
+    .toBeVisible({ timeout: 30_000 })
+  await expect(discoveryDialog.getByText('已纳管', { exact: true })).toBeVisible()
+  await discoveryDialog.getByRole('button', { name: '取消' }).click()
   await expectNavigation(page, '险情处置', '/incidents')
   await expectNavigation(page, '安全态势', '/agent')
   await expectNavigation(page, '运维监控', '/ops')
