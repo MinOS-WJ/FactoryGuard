@@ -169,7 +169,7 @@ for file in scripts/start_linux.sh scripts/stop_linux.sh scripts/preflight_linux
             packaging/deb/factoryguard.env packaging/deb/factoryguard.service packaging/deb/factoryguard.sysusers \
             packaging/deb/factoryguardctl packaging/deb/README.md \
             packaging/deb/maintainer/factoryguard.postinst packaging/deb/maintainer/factoryguard.prerm \
-            packaging/deb/maintainer/factoryguard.postrm packaging/deb/tests/test_maintainer_scripts.sh \
+            packaging/deb/maintainer/factoryguard.postrm test/scripts/test_deb_maintainer_scripts.sh \
             LICENSE THIRD_PARTY_NOTICES.md; do
   [[ -f "$ROOT/$file" ]] || { echo "missing packaging input: $file" >&2; exit 4; }
 done
@@ -348,7 +348,7 @@ dpkg-deb --build --root-owner-group "$PKGROOT" "$DEB_PATH"
 sha256sum "$DEB_PATH" > "$DEB_PATH.sha256"
 
 if (( RUN_SMOKE == 1 )); then
-  "$ROOT/packaging/deb/tests/test_maintainer_scripts.sh"
+  "$ROOT/test/scripts/test_deb_maintainer_scripts.sh"
   SMOKE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-deb-smoke.XXXXXX")"
   dpkg-deb --extract "$DEB_PATH" "$SMOKE_ROOT"
   "$SMOKE_ROOT/usr/lib/factoryguard/scripts/smoke_test_linux.sh"

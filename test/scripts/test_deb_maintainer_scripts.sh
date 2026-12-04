@@ -2,6 +2,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$HERE/../.." && pwd)"
+DEB_ROOT="$REPO_ROOT/packaging/deb"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-maintainer-test.XXXXXX")"
 ROOT_PREFIX="$TEST_ROOT/root"
 UNINSTALL_STATE_DIR="$ROOT_PREFIX/var/lib/factoryguard-uninstall"
@@ -11,10 +13,10 @@ STATE_DIR="$TEST_ROOT/state"
 USER_STATE="$STATE_DIR/factoryguard-user"
 GROUP_STATE="$STATE_DIR/factoryguard-group"
 ACCOUNT_LOG="$STATE_DIR/account-commands.log"
-POSTINST="$HERE/../maintainer/factoryguard.postinst"
-PRERM="$HERE/../maintainer/factoryguard.prerm"
-POSTRM="$HERE/../maintainer/factoryguard.postrm"
-SYSUSERS_FILE="$HERE/../factoryguard.sysusers"
+POSTINST="$DEB_ROOT/maintainer/factoryguard.postinst"
+PRERM="$DEB_ROOT/maintainer/factoryguard.prerm"
+POSTRM="$DEB_ROOT/maintainer/factoryguard.postrm"
+SYSUSERS_FILE="$DEB_ROOT/factoryguard.sysusers"
 
 # Validate the real sysusers syntax when the host provides dry-run support.
 # Older distributions without --dry-run still exercise the shell flow below.

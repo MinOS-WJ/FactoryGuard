@@ -165,6 +165,10 @@ test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
 test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
+当前归档由 clean commit `0159c2e81a31` 构建，大小为 2,558,399 字节，
+SHA-256 为
+`b29a4f541d54459f62e0cb427fd2dbf788f79be00be4b0301981916e1e60d5ff`。
+
 打包中间目录为 `test/build/package/`，成功或失败后由脚本清理。包内包含七个
 C++ ELF、Vue 生产构建、预检/启停/smoke 脚本、安装器、卸载器、systemd unit、
 构建信息和动态依赖清单；不包含 Python、Node.js、Playwright、MediaMTX、

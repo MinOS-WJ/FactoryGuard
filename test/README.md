@@ -112,6 +112,10 @@ AI Provider，并用 Chromium 验证登录、实时预览、AI Provider 保存�
 
 这些脚本默认将中间结果放在 `test/build/quality/`。成功后可安全删除该目录。
 
+历史 `.deb` 维护脚本回归位于
+`test/scripts/test_deb_maintainer_scripts.sh`。该测试只作为内部迁移参考，
+不属于当前 tar.gz 正式交付链路。
+
 ## 测试素材
 
 静态测试图位于 `test/fixtures/assets/`。视频生成：
@@ -139,6 +143,11 @@ test/simulators/generate_test_videos.sh
 test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
 test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
+
+当前归档由 clean commit `0159c2e81a31` 构建，`BUILD-INFO.txt` 中
+`worktree=clean`、`built_at_utc=20261204T171601Z`。归档大小为
+2,558,399 字节，SHA-256 为
+`b29a4f541d54459f62e0cb427fd2dbf788f79be00be4b0301981916e1e60d5ff`。
 
 打包脚本使用 `test/build/package/`，成功后自动删除 staging 和构建输出。
 `--smoke` 会在 staging 载荷上启动七进程、检查 `/health` 和

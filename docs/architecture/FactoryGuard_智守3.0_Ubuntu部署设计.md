@@ -311,6 +311,7 @@ sudo factoryguard-uninstall
 历史已记录执行：
 
 - 七工程独立构建和 CTest。
+- 2026-12-05 由 clean commit `0159c2e81a31` 在 Ubuntu 26.04 LTS x86_64 重新构建并组装最终 tar.gz，大小为 2,558,399 字节，SHA-256 为 `b29a4f541d54459f62e0cb427fd2dbf788f79be00be4b0301981916e1e60d5ff`；归档、包内 `SHA256SUMS`、preflight、独立解压后的七进程 smoke 通过，包内恰好 7 个产品 ELF 且无符号链接。随后覆盖安装到现有 `/opt/factoryguard`，保留 `/var/lib/factoryguard` 数据，将监听设置为 `0.0.0.0:9995`、浏览器 origin 设置为 `http://192.168.110.130:9995`；systemd enabled/active、本机与局域网 `/health`、bootstrap status 和重启后 7/7 READY 均通过，覆盖安装及重启前后 bootstrap 密钥摘要不变。
 - 2026-12-03 当前工作树在 Ubuntu 26.04.1 x86_64 完成 `modules=7/7`、`ctest=13/13`；新增 `fg-data-crypto-selftest`，覆盖双密钥校验、信封隔离和错误密钥拒绝。
 - 七进程短时音视频全流程。
 - 四路合成源 30 分钟稳定性采样；健康/HLS 失败采样均为 0，证据、完整性、备份和资源回收通过。
