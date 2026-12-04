@@ -2,12 +2,12 @@ import { defineConfig } from '@playwright/test'
 
 const baseURL = process.env.FG_E2E_BASE_URL
 if (!baseURL) {
-  throw new Error('FG_E2E_BASE_URL is required; run scripts/test_web_e2e.sh')
+  throw new Error('FG_E2E_BASE_URL is required; run test/scripts/test_web_e2e.sh')
 }
 
 export default defineConfig({
-  testDir: './e2e',
-  outputDir: './test-results',
+  testDir: '.',
+  outputDir: '../artifacts/playwright-results',
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,

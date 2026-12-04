@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODULES=(factoryguard-supervisor fg-core fg-data fg-device fg-media fg-ops fg-egress)
 CMAKE="${CMAKE:-cmake}"
 CTEST="${CTEST:-ctest}"
 CXX="${CXX:-c++}"
-BUILD_ROOT="${FG_MATRIX_BUILD_ROOT:-$ROOT/testbuild-linux/linux-matrix}"
+BUILD_ROOT="${FG_MATRIX_BUILD_ROOT:-$ROOT/test/build/linux-matrix}"
 EXPECTED_CTEST_COUNT="${FG_EXPECTED_CTEST_COUNT:-13}"
 JOBS="${FG_JOBS:-}"
 CTEST_TIMEOUT="${FG_CTEST_TIMEOUT:-180}"
@@ -15,7 +15,7 @@ BUILD_ONLY=0
 
 usage() {
   cat <<'HERE'
-Usage: scripts/test_cpp_linux_matrix.sh [--build-only] [--keep-build]
+Usage: test/scripts/test_cpp_linux_matrix.sh [--build-only] [--keep-build]
 
 Build all seven independent C++ projects from scratch and print the detected
 distribution, compiler, CMake, Qt and FFmpeg versions. By default the script
@@ -29,7 +29,7 @@ Environment:
   CMAKE                     CMake command (default: cmake)
   CTEST                     CTest command (default: ctest)
   FG_JOBS                   parallel build jobs; defaults to CMake's choice
-  FG_MATRIX_BUILD_ROOT      build root (default: testbuild-linux/linux-matrix)
+  FG_MATRIX_BUILD_ROOT      build root (default: test/build/linux-matrix)
   FG_EXPECTED_CTEST_COUNT   required CTest count (default: 13)
   FG_CTEST_TIMEOUT          per-test timeout in seconds (default: 180)
 

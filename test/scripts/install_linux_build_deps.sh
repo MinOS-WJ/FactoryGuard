@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DRY_RUN=0
 
 usage() {
   cat <<'HERE'
-Usage: scripts/install_linux_build_deps.sh [--dry-run]
+Usage: test/scripts/install_linux_build_deps.sh [--dry-run]
 
 Install the native C++ build dependencies on Ubuntu 24.04 LTS or newer.
 The script uses only the distribution package manager and does not install or
@@ -89,5 +89,5 @@ run_root apt-get update
 run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
 
 if (( DRY_RUN == 0 )); then
-  CXX="${CXX:-c++}" "$ROOT/scripts/check_linux_build_deps.sh"
+  CXX="${CXX:-c++}" "$ROOT/test/scripts/check_linux_build_deps.sh"
 fi

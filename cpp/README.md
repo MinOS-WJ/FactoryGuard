@@ -52,7 +52,7 @@ done
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-.venv/bin/python simulators/full_flow_smoke.py
+test/runtime/python-venv/bin/python test/simulators/full_flow_smoke.py
 ```
 
 该命令要求七个工程已构建、`web/dist` 已生成，并准备 Linux MediaMTX 与系统 FFmpeg 测试工具；两者不属于产品运行时。

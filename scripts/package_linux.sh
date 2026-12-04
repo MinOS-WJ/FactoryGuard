@@ -21,11 +21,13 @@ if [[ "$(uname -m)" != "x86_64" ]]; then
   exit 2
 fi
 
-OUTPUT_DIR="${FG_PACKAGE_OUTPUT_DIR:-$ROOT/testbuild-linux/tarball/ubuntu-26.04}"
+OUTPUT_DIR="${FG_PACKAGE_OUTPUT_DIR:-$ROOT/test/artifacts}"
+BUILD_ROOT="${FG_PACKAGE_BUILD_ROOT:-$ROOT/test/build/package}"
 VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
 BUILD=1
 RUN_SMOKE=0
 ALLOW_DIRTY=0
+KEEP_BUILD=0
 MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress)
 
 usage() {
@@ -33,13 +35,16 @@ usage() {
 Usage: scripts/package_linux.sh [options]
 
 Build and assemble the precompiled FactoryGuard tar.gz for Ubuntu 26.04 LTS.
+Only the final archive and its .sha256 file are retained under test/artifacts by
+default; staging directories and package build outputs are removed.
 
 Options:
   --skip-build          Reuse existing C++ and Vue build outputs
   --smoke               Run the packaged runtime health/start/stop smoke test
-  --output-dir PATH     Package output root (default: testbuild-linux/tarball/ubuntu-26.04)
+  --output-dir PATH     Final artifact directory (default: test/artifacts)
   --version VERSION     Package version label (default: 3.0.0)
   --allow-dirty         Allow packaging an uncommitted worktree
+  --keep-build          Keep package build outputs under test/build/package
   -h, --help            Show this help
 USAGE
 }
@@ -59,6 +64,7 @@ while (( $# > 0 )); do
       shift
       ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
+    --keep-build) KEEP_BUILD=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -69,9 +75,13 @@ if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "invalid package version label: $VERSION" >&2
   exit 2
 fi
+if [[ -z "$OUTPUT_DIR" || "$OUTPUT_DIR" == "/" ]]; then
+  echo "package output directory must not be /" >&2
+  exit 2
+fi
 
 BASE_COMMANDS=(git date tar sha256sum ldd install find sort xargs sed awk readlink dpkg-query qmake6 pkg-config)
-BUILD_COMMANDS=(cmake ninja g++ npm pkg-config)
+BUILD_COMMANDS=(cmake ninja g++ pkg-config npm)
 for command in "${BASE_COMMANDS[@]}"; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "missing packaging command: $command" >&2
@@ -79,15 +89,15 @@ for command in "${BASE_COMMANDS[@]}"; do
   fi
 done
 if (( BUILD == 1 )); then
+  # Use the project-pinned Node.js and test dependency tree for the Vue build.
+  # shellcheck source=test/scripts/activate_toolchain.sh
+  source "$ROOT/test/scripts/activate_toolchain.sh"
   for command in "${BUILD_COMMANDS[@]}"; do
     if ! command -v "$command" >/dev/null 2>&1; then
       echo "missing build command: $command" >&2
       exit 2
     fi
   done
-  # The project pins Node.js for the Vue production build.
-  # shellcheck source=scripts/activate_toolchain.sh
-  source "$ROOT/scripts/activate_toolchain.sh"
 fi
 
 COMMIT="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
@@ -101,19 +111,35 @@ else
   WORKTREE_STATE="clean"
 fi
 
+STAGING_PARENT=""
+ARCHIVE_TMP=""
+CHECKSUM_TMP=""
+cleanup() {
+  if [[ -n "$STAGING_PARENT" && -d "$STAGING_PARENT" ]]; then
+    rm -rf -- "$STAGING_PARENT"
+  fi
+  [[ -z "$ARCHIVE_TMP" ]] || rm -f -- "$ARCHIVE_TMP"
+  [[ -z "$CHECKSUM_TMP" ]] || rm -f -- "$CHECKSUM_TMP"
+  if (( BUILD == 1 && KEEP_BUILD == 0 )); then
+    rm -rf -- "$BUILD_ROOT"
+  fi
+}
+trap cleanup EXIT
+
 if (( BUILD == 1 )); then
   for module in "${MODULES[@]}"; do
     echo "=== building $module ==="
-    cmake -S "$ROOT/cpp/$module" -B "$ROOT/cpp/$module/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build "$ROOT/cpp/$module/build"
+    build_dir="$BUILD_ROOT/$module"
+    cmake -S "$ROOT/cpp/$module" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$build_dir"
   done
   echo "=== building Vue ==="
   (cd "$ROOT/web" && npm run build)
 fi
 
 for module in "${MODULES[@]}"; do
-  if [[ ! -x "$ROOT/cpp/$module/build/$module" ]]; then
-    echo "missing build output: cpp/$module/build/$module" >&2
+  if [[ ! -x "$BUILD_ROOT/$module/$module" ]]; then
+    echo "missing build output: $BUILD_ROOT/$module/$module" >&2
     exit 4
   fi
 done
@@ -124,25 +150,20 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 PACKAGE_NAME="FactoryGuard-${VERSION}-ubuntu-26.04-x86_64"
-STAGING="$(mktemp -d "$OUTPUT_DIR/.factoryguard-package.XXXXXX")"
-DEST="$OUTPUT_DIR/$PACKAGE_NAME"
 ARCHIVE="$OUTPUT_DIR/$PACKAGE_NAME.tar.gz"
-
-cleanup_staging() {
-  if [[ -d "$STAGING" ]]; then
-    rm -rf -- "$STAGING"
-  fi
-}
-trap cleanup_staging EXIT
+CHECKSUM="$ARCHIVE.sha256"
+STAGING_PARENT="$(mktemp -d "$OUTPUT_DIR/.factoryguard-package.XXXXXX")"
+STAGING="$STAGING_PARENT/$PACKAGE_NAME"
 
 mkdir -p "$STAGING/bin" "$STAGING/web/dist" "$STAGING/scripts" "$STAGING/docs" "$STAGING/manifest"
 for module in "${MODULES[@]}"; do
-  install -m 0755 "$ROOT/cpp/$module/build/$module" "$STAGING/bin/$module"
+  install -m 0755 "$BUILD_ROOT/$module/$module" "$STAGING/bin/$module"
 done
 cp -a "$ROOT/web/dist/." "$STAGING/web/dist/"
-for script in start_linux.sh stop_linux.sh preflight_linux.sh smoke_test_linux.sh; do
+for script in start_linux.sh stop_linux.sh preflight_linux.sh; do
   install -m 0755 "$ROOT/scripts/$script" "$STAGING/scripts/$script"
 done
+install -m 0755 "$ROOT/test/scripts/package_smoke_test_linux.sh" "$STAGING/scripts/smoke_test_linux.sh"
 install -m 0755 "$ROOT/packaging/linux/install.sh" "$STAGING/install.sh"
 install -m 0755 "$ROOT/packaging/linux/uninstall.sh" "$STAGING/uninstall.sh"
 install -m 0755 "$ROOT/packaging/linux/factoryguardctl" "$STAGING/factoryguardctl"
@@ -273,31 +294,26 @@ if (( RUN_SMOKE == 1 )); then
   "$STAGING/scripts/smoke_test_linux.sh"
 fi
 
-if [[ -L "$DEST" ]]; then
-  echo "refusing to replace symlink package directory: $DEST" >&2
-  exit 5
-fi
-rm -rf -- "$DEST"
-mv "$STAGING" "$DEST"
-trap - EXIT
+ARCHIVE_TMP="$(mktemp "$OUTPUT_DIR/.factoryguard-archive.XXXXXX")"
+CHECKSUM_TMP="$(mktemp "$OUTPUT_DIR/.factoryguard-checksum.XXXXXX")"
+tar -C "$STAGING_PARENT" -czf "$ARCHIVE_TMP" "$PACKAGE_NAME"
+tar -tzf "$ARCHIVE_TMP" >/dev/null
 
-CURRENT_LINK="$OUTPUT_DIR/current"
-if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
-  echo "refusing to replace non-symlink path: $CURRENT_LINK" >&2
-  exit 5
-fi
-ln -sfn "$PACKAGE_NAME" "$CURRENT_LINK"
-
-rm -f -- "$ARCHIVE.tmp"
-tar -C "$OUTPUT_DIR" -czf "$ARCHIVE.tmp" "$PACKAGE_NAME"
-mv "$ARCHIVE.tmp" "$ARCHIVE"
+# A release directory intentionally contains one package version only.
+rm -f -- "$OUTPUT_DIR"/FactoryGuard-*-ubuntu-26.04-x86_64.tar.gz \
+  "$OUTPUT_DIR"/FactoryGuard-*-ubuntu-26.04-x86_64.tar.gz.sha256
+mv -- "$ARCHIVE_TMP" "$ARCHIVE"
+ARCHIVE_TMP=""
 (
   cd "$OUTPUT_DIR"
-  sha256sum "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256"
+  sha256sum "$(basename "$ARCHIVE")" > "$CHECKSUM_TMP"
 )
+mv -- "$CHECKSUM_TMP" "$CHECKSUM"
+CHECKSUM_TMP=""
+chmod 0644 "$ARCHIVE" "$CHECKSUM"
 
 echo "FactoryGuard precompiled tarball created"
-echo "directory=$DEST"
 echo "archive=$ARCHIVE"
-echo "checksum=$ARCHIVE.sha256"
-echo "install=sudo ./install.sh --install-runtime-deps"
+echo "checksum=$CHECKSUM"
+echo "sha256=$(cut -d' ' -f1 "$CHECKSUM")"
+echo "install=tar -xzf '$(basename "$ARCHIVE")' && sudo ./$PACKAGE_NAME/install.sh --install-runtime-deps"

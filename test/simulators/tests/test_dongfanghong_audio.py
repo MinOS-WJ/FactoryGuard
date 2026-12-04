@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 
 import pytest
-
 from simulators.generate_dongfanghong_audio import (
     BEAT_SECONDS,
     BEATS_PER_MINUTE,

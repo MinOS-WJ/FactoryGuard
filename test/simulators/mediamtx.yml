@@ -1,0 +1,13 @@
+# MediaMTX test-only configuration.
+# MediaMTX v1.21+ no longer accepts arbitrary RTSP paths by default.
+logLevel: info
+logDestinations: [stdout]
+api: no
+metrics: no
+pprof: no
+playback: no
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+paths:
+  all_others:

@@ -23,7 +23,7 @@ from typing import Any, TypeVar, cast
 
 import httpx
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_MODULES = (
     "fg-data",
     "fg-ops",
@@ -48,7 +48,7 @@ class SmokeConfig:
     repo_root: Path = REPO_ROOT
     ffmpeg: Path = Path("/usr/bin/ffmpeg")
     ffprobe: Path = Path("/usr/bin/ffprobe")
-    mediamtx: Path = Path("/home/fgdev/workspace/deps/mediamtx")
+    mediamtx: Path = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"
     channel_count: int = 4
     pre_roll_seconds: float = 50.0
     startup_timeout_seconds: float = 90.0
@@ -1049,8 +1049,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=os.environ.get("FG_FFPROBE") or shutil.which("ffprobe") or "/usr/bin/ffprobe",
         help="ffprobe executable used only by the external black-box test",
     )
-    local_mediamtx = Path("/home/fgdev/workspace/deps/mediamtx")
-    bundled_mediamtx = REPO_ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64"
+    local_mediamtx = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"
+    bundled_mediamtx = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"
     mediamtx_default = (
         os.environ.get("FG_MEDIAMTX")
         or str(local_mediamtx if local_mediamtx.exists() else bundled_mediamtx)
@@ -1075,7 +1075,7 @@ def main(argv: list[str] | None = None) -> int:
         ffprobe=_resolve_path(args.ffprobe, Path("/usr/bin/ffprobe")),
         mediamtx=_resolve_path(
             args.mediamtx,
-            REPO_ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64",
+            REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx",
         ),
         pre_roll_seconds=args.pre_roll_seconds,
         startup_timeout_seconds=args.startup_timeout_seconds,

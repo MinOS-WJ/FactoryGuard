@@ -42,8 +42,8 @@ CI 入口：`.github/workflows/linux-build-matrix.yml`。
 本地最低构建检查：
 
 ```bash
-./scripts/install_linux_build_deps.sh
-FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --build-only
+./test/scripts/install_linux_build_deps.sh
+FG_JOBS=4 ./test/scripts/test_cpp_linux_matrix.sh --build-only
 ```
 
 本阶段只要求编译通过；完整 CTest、sanitizer、Valgrind、安装、升级和卸载验收属于后续发布门禁，不能用历史测试结果替代目标版本的新验证。
@@ -62,7 +62,7 @@ Ubuntu 24.04.5 / GCC 13.3.0 / Qt 6.4.2  / libav 60.16.100 / 7/7 modules / ctest=
 在 Ubuntu 26.04 LTS x86_64 构建机执行：
 
 ```bash
-./scripts/package_linux.sh
+./scripts/package_linux.sh --smoke
 ```
 
 未提交工作区用于内部验证时必须显式允许：
@@ -74,16 +74,14 @@ Ubuntu 24.04.5 / GCC 13.3.0 / Qt 6.4.2  / libav 60.16.100 / 7/7 modules / ctest=
 输出：
 
 ```text
-testbuild-linux/tarball/ubuntu-26.04/current/
-testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64/
-testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
-testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 包内包含七个 C++ ELF、Vue 生产构建、预检/启停/smoke 脚本、
 `install.sh`、`uninstall.sh`、systemd unit、运维入口、依赖清单和版本信息；
-不包含 Python 产品运行时、数据库、密钥、日志、媒体、证据、FFmpeg CLI、
-MediaMTX 或构建目录。
+不包含 Python/Node.js 产品运行时、Playwright、数据库、密钥、日志、媒体、
+证据、FFmpeg CLI、MediaMTX 或构建目录。
 
 ## 5. 后续扩展条件
 

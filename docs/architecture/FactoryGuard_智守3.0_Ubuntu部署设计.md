@@ -1,7 +1,7 @@
 # FactoryGuard 智守 3.0 Ubuntu 部署设计
 
-> 文档版本：V3.3
-> 修订日期：2026-12-03
+> 文档版本：V3.4
+> 修订日期：2026-12-05
 > 文档职责：Ubuntu 26.04 工具链、预编译 tar.gz、systemd、备份卸载和部署边界
 > 当前实现状态：见 [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)
 > 架构决策：见 [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)
@@ -44,8 +44,8 @@
 | OpenSSL | 3.5.5 |
 | libav/FFmpeg | 系统 FFmpeg 8.0.1，经 `pkg-config` 链接 |
 | SQLite | 3.54.1 amalgamation，仓库内固定，只由 `fg-data` 编译 |
-| Node/npm | 项目 `.tools` 中便携 Node.js 26.14.0 LTS/npm 11.21.3，仅构建 Vue，不进入部署包 |
-| Python | 项目 `.tools` 中便携 Python 3.14.10，仅用于模拟器和开发测试，不进入部署包 |
+| Node/npm | 项目 `test/runtime/node/` 中便携 Node.js 26.14.0 LTS/npm 11.21.3，仅构建 Vue，不进入部署包 |
+| Python | 项目 `test/runtime/python/` 中便携 Python 3.14.10，仅用于模拟器和开发测试，不进入部署包 |
 
 包内 ELF 是动态链接二进制，依赖目标机系统 Qt、OpenSSL 和 libav。`DEPENDENCIES.txt` 和 `runtime-packages.txt` 来自构建主机实际 `ldd` 与 `dpkg-query` 结果；不能用其他发行版或 Windows 动态库替代。
 
@@ -112,13 +112,13 @@ factoryguard-egress.sock
 
 ## 5. 源码构建
 
-七个 C++ 工程统一使用 `cpp/<module>/build`：
+七个 C++ 工程统一输出到 `test/build/linux/<module>`：
 
 本阶段在 Ubuntu 26.04.1 x86_64 的全新构建目录完成七模块编译和 CTest：
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --keep-build
+FG_JOBS=4 ./test/scripts/test_cpp_linux_matrix.sh --keep-build
 ```
 
 2026-12-03 当前工作树结果为 `modules=7/7`、`ctest=13/13`。Ubuntu 24.04 当前工作树只保留纯编译结果，不能把 Ubuntu 26.04 的 CTest 结果外推到 Ubuntu 24.04。
@@ -142,7 +142,7 @@ pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
 
 ```bash
 pkg-config --modversion libavformat libavcodec libavutil libswscale libswresample
-ldd cpp/fg-media/build/fg-media | rg 'libav(format|codec|util)|libsw(scale|resample)'
+ldd test/build/linux/fg-media/fg-media | rg 'libav(format|codec|util)|libsw(scale|resample)'
 ```
 
 FFmpeg CLI 只用于模拟器、测试素材生成和人工排障，不是产品媒体主链路。`libswscale` 可能因 `--as-needed` 未出现在最终 `ldd` 中，报告必须按实际结果记录。
@@ -171,8 +171,12 @@ cd /home/fgdev/workspace/FactoryGuard
 组装后执行包内 smoke：
 
 ```bash
-./testbuild-linux/tarball/ubuntu-26.04/current/scripts/preflight_linux.sh
-./testbuild-linux/tarball/ubuntu-26.04/current/scripts/smoke_test_linux.sh
+cd test/artifacts
+sha256sum -c FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+tar -xzf FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+cd FactoryGuard-3.0.0-ubuntu-26.04-x86_64
+./scripts/preflight_linux.sh
+./scripts/smoke_test_linux.sh
 ```
 
 也可以一步完成组装和包内 smoke：
@@ -181,39 +185,17 @@ cd /home/fgdev/workspace/FactoryGuard
 ./scripts/package_linux.sh --skip-build --smoke
 ```
 
-输出结构：
+最终输出结构只保留一版安装包和校验和：
 
 ```text
-testbuild-linux/tarball/ubuntu-26.04/
-├── current -> FactoryGuard-3.0.0-ubuntu-26.04-x86_64
-├── FactoryGuard-3.0.0-ubuntu-26.04-x86_64/
-│   ├── bin/
-│   │   ├── factoryguard-supervisor
-│   │   ├── fg-core
-│   │   ├── fg-data
-│   │   ├── fg-device
-│   │   ├── fg-media
-│   │   ├── fg-ops
-│   │   └── fg-egress
-│   ├── web/dist/
-│   ├── scripts/
-│   ├── docs/Ubuntu部署设计.md
-│   ├── manifest/cpp-stack.json
-│   ├── BUILD-INFO.txt
-│   ├── DEPENDENCIES.txt
-│   ├── runtime-packages.txt
-│   ├── SHA256SUMS
-│   ├── README.md
-│   ├── THIRD_PARTY_NOTICES.md
-│   ├── LICENSE
-│   ├── install.sh
-│   ├── uninstall.sh
-│   ├── factoryguardctl
-│   ├── factoryguard.env
-│   └── factoryguard.service
+test/artifacts/
 ├── FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
 └── FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
+
+`test/build/package/` 中的七模块构建输出、Vue 产物和 staging 只是打包中间状态，
+脚本成功或失败退出时都会清理。tar.gz 解压后的载荷包含七个 ELF、Vue 生产构建、
+预检/启停/smoke 脚本、安装/卸载器、systemd unit、构建信息和依赖清单。
 
 约束：
 

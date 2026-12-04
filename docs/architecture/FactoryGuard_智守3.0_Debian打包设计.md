@@ -222,16 +222,16 @@ FG_UNINSTALL_BACKUP_ROOT=/home/<用户>/factoryguard-backups
 输出目录按目标 Ubuntu 版本隔离：
 
 ```text
-testbuild-linux/deb/ubuntu-26.04/
-testbuild-linux/deb/ubuntu-24.04/
+test/build/deb/ubuntu-26.04/
+test/build/deb/ubuntu-24.04/
 ```
 
-构建产物进入已忽略的 `testbuild-linux/`，不得提交到 Git。
+构建产物进入已忽略的 `test/build/deb/`，不得提交到 Git。
 
 2026-12-03 已在 Ubuntu 26.04.1 宿主完成一次 `3.0.0-6` 包组装和静态结构检查：
 
 ```text
-testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+test/build/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
 SHA-256 15c57eedb735e8c935e0a06f3bc8fa022f7766f6d7dfabd1d3ca8c5e98460908
 commit 9ed1ea91bfd5
 worktree dirty
@@ -250,8 +250,8 @@ bash -n scripts/stop_linux.sh
 shellcheck scripts/package_deb.sh  # 若主机已安装
 systemd-analyze verify packaging/deb/factoryguard.service
 FG_DEB_REVISION=6 ./scripts/package_deb.sh --skip-build
-dpkg-deb --info testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
-dpkg-deb --contents testbuild-linux/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+dpkg-deb --info test/build/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+dpkg-deb --contents test/build/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
 ```
 
 包内 smoke 只证明安装布局下七个 C++ 进程可以短时启动、访问 health/bootstrap 并停止回收。以下仍必须单独验收：

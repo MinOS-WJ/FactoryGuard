@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=scripts/activate_toolchain.sh
-source "$ROOT/scripts/activate_toolchain.sh"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=test/scripts/activate_toolchain.sh
+source "$ROOT/test/scripts/activate_toolchain.sh"
 
 HOST="${FG_E2E_HOST:-127.0.0.2}"
 PORT="${FG_E2E_PORT:-19995}"
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-web-e2e.XXXXXX")"
-PYTHON_BIN="${PYTHON_BIN:-$ROOT/.venv/bin/python}"
-MEDIAMTX="${FG_MEDIAMTX:-$ROOT/.tools/mediamtx/mediamtx-linux-x86_64}"
-E2E_VIDEO="${FG_E2E_VIDEO:-$ROOT/videos-for-test/synthetic-uhd-chart-h264-aac-1080p25.mp4}"
+PYTHON_BIN="${PYTHON_BIN:-$ROOT/test/runtime/python-venv/bin/python}"
+MEDIAMTX="${FG_MEDIAMTX:-$ROOT/test/runtime/mediamtx/mediamtx}"
+E2E_VIDEO="${FG_E2E_VIDEO:-$ROOT/test/fixtures/videos/synthetic-uhd-chart-h264-aac-1080p25.mp4}"
 FFPROBE="${FFPROBE:-ffprobe}"
+BIN_ROOT="${FG_BIN_DIR:-$ROOT/test/build/linux}"
 started=0
 simulator_pid=""
 provider_pid=""
@@ -77,15 +78,16 @@ if [[ ! -x "$PYTHON_BIN" || ! -x "$MEDIAMTX" ]]; then
 fi
 
 for module in factoryguard-supervisor fg-data fg-ops fg-device fg-media fg-egress fg-core; do
-  if [[ ! -x "$ROOT/cpp/$module/build/$module" ]]; then
-    echo "missing executable: $ROOT/cpp/$module/build/$module" >&2
-    echo "run ./scripts/verify_linux.sh before the Playwright gate" >&2
+  if [[ ! -x "$BIN_ROOT/$module" ]]; then
+    echo "missing executable: $BIN_ROOT/$module" >&2
+    echo "run ./test/scripts/verify_linux.sh before the Playwright gate" >&2
     exit 2
   fi
 done
+export FG_BIN_DIR="$BIN_ROOT"
 
 if [[ ! -d "$PLAYWRIGHT_BROWSERS_PATH" ]]; then
-  echo "Playwright browser cache is missing; run ./scripts/setup_toolchain.sh" >&2
+  echo "Playwright browser cache is missing; run ./test/scripts/setup_toolchain.sh" >&2
   exit 2
 fi
 
@@ -116,14 +118,14 @@ if (( PORT > 65535 )) || port_open; then
   exit 3
 fi
 
-mkdir -p "$TMP_ROOT/data" "$TMP_ROOT/run" "$TMP_ROOT/video" "$ROOT/logs/e2e"
+mkdir -p "$TMP_ROOT/data" "$TMP_ROOT/run" "$TMP_ROOT/video" "$ROOT/test/artifacts/e2e"
 ln -s "$E2E_VIDEO" "$TMP_ROOT/video/source.mp4"
 : > "$TMP_ROOT/empty.env"
 
 mock_provider_key="$(openssl rand -hex 24)"
 mock_ready_file="$TMP_ROOT/mock-provider.json"
 echo "starting loopback-only mock AI Provider"
-"$PYTHON_BIN" "$ROOT/simulators/mock_llm_provider.py" \
+"$PYTHON_BIN" "$ROOT/test/simulators/mock_llm_provider.py" \
   --secret "$mock_provider_key" --ready-file "$mock_ready_file" \
   >"$TMP_ROOT/mock-provider.log" 2>&1 &
 provider_pid=$!
@@ -175,7 +177,7 @@ fi
 
 echo "starting RTSP/ONVIF simulator with the 1080p25 test recording"
 export FG_MEDIAMTX="$MEDIAMTX"
-"$PYTHON_BIN" "$ROOT/simulators/rtsp_source.py" \
+"$PYTHON_BIN" "$ROOT/test/simulators/rtsp_source.py" \
   --headless --channels 1 --duration 1800 --video-dir "$TMP_ROOT/video" \
   >"$TMP_ROOT/rtsp-source.log" 2>&1 &
 simulator_pid=$!
@@ -225,8 +227,8 @@ export FG_E2E_USERNAME="e2e_root"
 export FG_E2E_DISPLAY_NAME="E2E 管理员"
 export FG_E2E_PASSWORD="$e2e_password"
 export FG_E2E_BOOTSTRAP_KEY="$bootstrap_key"
-export FG_E2E_SCREENSHOT_PATH="$ROOT/logs/e2e/factoryguard-playwright-live.png"
-export FG_E2E_AGENT_SCREENSHOT_PATH="$ROOT/logs/e2e/factoryguard-playwright-agent.png"
+export FG_E2E_SCREENSHOT_PATH="$ROOT/test/artifacts/e2e/factoryguard-playwright-live.png"
+export FG_E2E_AGENT_SCREENSHOT_PATH="$ROOT/test/artifacts/e2e/factoryguard-playwright-agent.png"
 export FG_E2E_PROVIDER_BASE_URL="$provider_base_url"
 export FG_E2E_PROVIDER_MODEL="mock-agent-v1"
 export FG_E2E_PROVIDER_API_KEY="$mock_provider_key"
@@ -234,8 +236,8 @@ rm -f -- "$FG_E2E_SCREENSHOT_PATH" "$FG_E2E_AGENT_SCREENSHOT_PATH"
 
 echo "running Playwright Chromium against the real runtime"
 (
-  cd "$ROOT/web"
-  ./node_modules/.bin/playwright test
+  cd "$ROOT/test"
+  ./node_modules/.bin/playwright test --config e2e/playwright.config.ts
 )
 
 if find "$TMP_ROOT/data" "$TMP_ROOT/run" -type f -print0 \

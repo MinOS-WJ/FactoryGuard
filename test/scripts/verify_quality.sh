@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 run_sanitizers=0
 run_valgrind=0
 run_tidy=0
@@ -10,7 +10,7 @@ selected=0
 
 usage() {
   cat <<'EOF'
-Usage: scripts/verify_quality.sh [--sanitizers] [--valgrind] [--tidy] [--e2e] [--all]
+Usage: test/scripts/verify_quality.sh [--sanitizers] [--valgrind] [--tidy] [--e2e] [--all]
 
 Runs the heavyweight FactoryGuard quality gates. With no selection flags all
 gates run in the order sanitizers, Valgrind, clang-tidy, Playwright.
@@ -47,10 +47,10 @@ run_gate() {
   "$@"
 }
 
-(( run_sanitizers == 0 )) || run_gate "C++ ASan/UBSan/LSan" "$ROOT/scripts/test_cpp_sanitizers.sh"
-(( run_valgrind == 0 )) || run_gate "C++ Valgrind Memcheck" "$ROOT/scripts/test_cpp_valgrind.sh"
-(( run_tidy == 0 )) || run_gate "C++ clang-tidy" "$ROOT/scripts/test_cpp_tidy.sh"
-(( run_e2e == 0 )) || run_gate "Playwright frontend E2E" "$ROOT/scripts/test_web_e2e.sh"
+(( run_sanitizers == 0 )) || run_gate "C++ ASan/UBSan/LSan" "$ROOT/test/scripts/test_cpp_sanitizers.sh"
+(( run_valgrind == 0 )) || run_gate "C++ Valgrind Memcheck" "$ROOT/test/scripts/test_cpp_valgrind.sh"
+(( run_tidy == 0 )) || run_gate "C++ clang-tidy" "$ROOT/test/scripts/test_cpp_tidy.sh"
+(( run_e2e == 0 )) || run_gate "Playwright frontend E2E" "$ROOT/test/scripts/test_web_e2e.sh"
 
 echo
 echo "FactoryGuard quality gates passed"

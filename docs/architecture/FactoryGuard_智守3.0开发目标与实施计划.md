@@ -144,8 +144,8 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 交付：
 
 - `scripts/package_linux.sh` 组装七个 C++ ELF、Vue 生产构建、启停脚本、预检、smoke、构建信息和依赖清单。
-- `testbuild-linux/current` 指向最新包。
-- 生成 tar.gz 和 SHA-256。
+- 最终只保留 `test/artifacts/` 下的一版 tar.gz 和 SHA-256。
+- 打包 staging、七模块构建和 Vue 构建中间产物统一在成功后清理。
 
 门禁：
 
@@ -174,8 +174,8 @@ FactoryGuard 智守 3.0 是面向 Ubuntu x64 的 NVR、险情处置和安全态�
 | 单元/契约 | 协议、解析、权限、错误码 | 各模块 `ctest` |
 | 静态检查 | Python 测试工具质量 | `ruff`、`mypy` |
 | 前端构建 | Vue 可生产构建 | `npm run build` |
-| 模块构建 | Ubuntu 24.04/26.04 七工程独立编译；测试另行执行 | `scripts/test_cpp_linux_matrix.sh --build-only` |
-| 短时全流程 | 模拟源、事件、证据、权限、Agent、回收 | `simulators/full_flow_smoke.py` |
+| 模块构建 | Ubuntu 24.04/26.04 七工程独立编译；测试另行执行 | `test/scripts/test_cpp_linux_matrix.sh --build-only` |
+| 短时全流程 | 模拟源、事件、证据、权限、Agent、回收 | `test/simulators/full_flow_smoke.py` |
 | 二进制包 | 无源码构建依赖的启动/停止自检 | `scripts/package_linux.sh --smoke` |
 
 任何单层通过都不能替代其他层。夹具通过不等于真实媒体通过，正常停止不等于异常恢复通过，健康检查不等于完整业务验收。

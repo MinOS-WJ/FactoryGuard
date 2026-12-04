@@ -63,7 +63,13 @@ done
 bin_for() {
   local module="$1"
   if [[ -n "$BIN_DIR" ]]; then
-    printf '%s/%s\n' "$BIN_DIR" "$module"
+    # Accept both the installed flat bin/ layout and the nested development
+    # layout produced by test/scripts/verify_linux.sh.
+    if [[ -f "$BIN_DIR/$module" && -x "$BIN_DIR/$module" ]]; then
+      printf '%s/%s\n' "$BIN_DIR" "$module"
+    else
+      printf '%s/%s/%s\n' "$BIN_DIR" "$module" "$module"
+    fi
   elif [[ -d "$ROOT/bin" ]]; then
     printf '%s/bin/%s\n' "$ROOT" "$module"
   else
@@ -79,7 +85,7 @@ fi
 missing=()
 for module in "${MODULES[@]}"; do
   executable="$(bin_for "$module")"
-  if [[ ! -x "$executable" ]]; then
+  if [[ ! -f "$executable" || ! -x "$executable" ]]; then
     echo "missing executable: $executable" >&2
     exit 2
   fi

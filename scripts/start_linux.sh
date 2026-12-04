@@ -118,7 +118,13 @@ export FG_TICKET_KEY_FILE="$TICKET_KEY_FILE"
 bin_for() {
   local module="$1"
   if [[ -n "$BIN_DIR" ]]; then
-    printf '%s/%s\n' "$BIN_DIR" "$module"
+    # The installed package has a flat bin/ directory. The development build
+    # keeps each CMake project in its own subdirectory, so accept both forms.
+    if [[ -f "$BIN_DIR/$module" && -x "$BIN_DIR/$module" ]]; then
+      printf '%s/%s\n' "$BIN_DIR" "$module"
+    else
+      printf '%s/%s/%s\n' "$BIN_DIR" "$module" "$module"
+    fi
   elif [[ -d "$ROOT/bin" ]]; then
     printf '%s/bin/%s\n' "$ROOT" "$module"
   else

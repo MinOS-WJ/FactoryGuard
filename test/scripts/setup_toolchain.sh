@@ -1,29 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=../toolchains.lock
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=../../toolchains.lock
 source "$ROOT/toolchains.lock"
 
-TOOLS="$ROOT/.tools"
+TEST_ROOT="$ROOT/test"
+RUNTIME="$TEST_ROOT/runtime"
+CACHE="$RUNTIME/cache"
+NODE_HOME="$RUNTIME/node"
+PYTHON_HOME="$RUNTIME/python"
+VENV="$RUNTIME/python-venv"
+WEB_RUNTIME="$RUNTIME/web"
+PLAYWRIGHT_BROWSERS_PATH="$RUNTIME/playwright"
 FORCE=0
-NODE_HOME="$TOOLS/node-v${FG_NODE_VERSION}-linux-x64"
-PYTHON_HOME="$TOOLS/python-${FG_PYTHON_VERSION}+${FG_PYTHON_RELEASE}"
-PLAYWRIGHT_BROWSERS_PATH="$TOOLS/playwright-browsers"
 NODE_URL="https://nodejs.org/dist/v${FG_NODE_VERSION}/node-v${FG_NODE_VERSION}-linux-x64.tar.xz"
 PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${FG_PYTHON_RELEASE}/cpython-${FG_PYTHON_VERSION}%2B${FG_PYTHON_RELEASE}-x86_64-unknown-linux-gnu-install_only.tar.gz"
 
 usage() {
-  cat <<'EOF'
-Usage: scripts/setup_toolchain.sh [--force]
+  cat <<'USAGE'
+Usage: test/scripts/setup_toolchain.sh [--force]
 
-Install the project-local Node.js LTS and Python runtimes, verify their official
-SHA-256 values, create .venv and install the locked Python and npm dependencies.
+Install the pinned Node.js and Python runtimes under test/runtime, verify their
+official SHA-256 values, create the Python test environment, install locked npm
+dependencies, link them into web/node_modules, and install Playwright Chromium.
 
 Options:
-  --force   Replace existing .tools runtimes of the pinned versions
+  --force   Replace existing Node.js/Python runtime directories
   -h, --help
-EOF
+USAGE
 }
 
 while (( $# > 0 )); do
@@ -39,12 +44,12 @@ if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
   echo "portable Node.js/Python bootstrap currently supports Linux x86_64 only" >&2
   exit 2
 fi
-for command in curl tar sha256sum; do
+for command in curl tar sha256sum ln; do
   command -v "$command" >/dev/null 2>&1 || { echo "missing command: $command" >&2; exit 2; }
 done
 
-mkdir -p "$TOOLS" "$TOOLS/cache/npm" "$TOOLS/cache/pip"
-TMP_DIR="$(mktemp -d "$TOOLS/.bootstrap.XXXXXX")"
+mkdir -p "$RUNTIME" "$CACHE/npm" "$CACHE/pip" "$WEB_RUNTIME"
+TMP_DIR="$(mktemp -d "$RUNTIME/.bootstrap.XXXXXX")"
 trap 'rm -rf -- "$TMP_DIR"' EXIT
 
 verify_archive() {
@@ -74,12 +79,11 @@ install_node() {
   local archive="$TMP_DIR/node.tar.xz"
   download "$NODE_URL" "$archive"
   verify_archive "$archive" "$FG_NODE_LINUX_X64_SHA256"
-
   local stage="$TMP_DIR/node-stage"
   mkdir -p "$stage"
   tar -xJf "$archive" -C "$stage"
   mv "$stage/node-v${FG_NODE_VERSION}-linux-x64" "$NODE_HOME"
-  echo "Node.js v${FG_NODE_VERSION}: installed"
+  echo "Node.js v${FG_NODE_VERSION}: installed at $NODE_HOME"
 }
 
 install_python() {
@@ -98,47 +102,53 @@ install_python() {
   local archive="$TMP_DIR/python.tar.gz"
   download "$PYTHON_URL" "$archive"
   verify_archive "$archive" "$FG_PYTHON_LINUX_X64_SHA256"
-
   local stage="$TMP_DIR/python-stage"
   mkdir -p "$stage"
   tar -xzf "$archive" -C "$stage" --strip-components=1
   mv "$stage" "$PYTHON_HOME"
-  echo "Python ${FG_PYTHON_VERSION}: installed"
+  echo "Python ${FG_PYTHON_VERSION}: installed at $PYTHON_HOME"
 }
 
 install_node
 install_python
 
 export PATH="$NODE_HOME/bin:$PATH"
-export npm_config_cache="$TOOLS/cache/npm"
-export PIP_CACHE_DIR="$TOOLS/cache/pip"
+command -v npm >/dev/null 2>&1 || { echo "portable Node.js npm is missing" >&2; exit 2; }
+export npm_config_cache="$CACHE/npm"
+export PIP_CACHE_DIR="$CACHE/pip"
 export PYTHONNOUSERSITE=1
 export PLAYWRIGHT_BROWSERS_PATH
 
-if [[ ! -x "$ROOT/.venv/bin/python" ]] || ! grep -Fqx "home = $PYTHON_HOME/bin" "$ROOT/.venv/pyvenv.cfg" 2>/dev/null; then
-  rm -rf -- "$ROOT/.venv"
-  "$PYTHON_HOME/bin/python3" -m venv "$ROOT/.venv"
+if [[ ! -x "$VENV/bin/python" ]] || ! grep -Fqx "home = $PYTHON_HOME/bin" "$VENV/pyvenv.cfg" 2>/dev/null; then
+  rm -rf -- "$VENV"
+  "$PYTHON_HOME/bin/python3" -m venv "$VENV"
 fi
 
-echo "installing locked Python development dependencies"
-"$ROOT/.venv/bin/python" -m pip install --disable-pip-version-check --no-input -r "$ROOT/requirements-test.lock"
+echo "installing locked Python test dependencies"
+"$VENV/bin/python" -m pip install --disable-pip-version-check --no-input -r "$ROOT/requirements-test.lock"
 
-echo "installing locked npm dependencies"
+echo "installing locked frontend/test dependencies under test/runtime/web"
+cp "$ROOT/web/package.json" "$ROOT/web/package-lock.json" "$WEB_RUNTIME/"
 (
-  cd "$ROOT/web"
+  cd "$WEB_RUNTIME"
   npm ci --no-audit --no-fund
 )
 
-echo "installing Playwright Chromium into the project-local browser cache"
+rm -f -- "$ROOT/web/node_modules" "$TEST_ROOT/node_modules"
+ln -s ../test/runtime/web/node_modules "$ROOT/web/node_modules"
+ln -s runtime/web/node_modules "$TEST_ROOT/node_modules"
+
+echo "installing Playwright Chromium into test/runtime/playwright"
 (
-  cd "$ROOT/web"
+  cd "$WEB_RUNTIME"
   ./node_modules/.bin/playwright install chromium
 )
 
 echo
-echo "project toolchain ready"
-echo "  node:   $(node --version)"
-echo "  npm:    $(npm --version)"
-echo "  python: $("$ROOT/.venv/bin/python" --version 2>&1)"
+echo "project test toolchain ready"
+echo "  node:    $(node --version)"
+echo "  npm:     $(npm --version)"
+echo "  python:  $("$VENV/bin/python" --version 2>&1)"
+echo "  venv:    $VENV"
 echo "  browser: $PLAYWRIGHT_BROWSERS_PATH"
-echo "activate with: source scripts/activate_toolchain.sh"
+echo "activate with: source test/scripts/activate_toolchain.sh"

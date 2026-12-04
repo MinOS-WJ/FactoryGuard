@@ -14,14 +14,18 @@ ROOT="${FG_REPO_ROOT:-$SCRIPT_ROOT}"
 RUN_DIR="${FG_RUN_DIR:-$ROOT/.run}"
 BIN_DIR="${FG_BIN_DIR:-${FG_BUILD_DIR:-}}"
 if [[ -n "$BIN_DIR" ]]; then
-  SUPERVISOR="$BIN_DIR/factoryguard-supervisor"
+  if [[ -f "$BIN_DIR/factoryguard-supervisor" && -x "$BIN_DIR/factoryguard-supervisor" ]]; then
+    SUPERVISOR="$BIN_DIR/factoryguard-supervisor"
+  else
+    SUPERVISOR="$BIN_DIR/factoryguard-supervisor/factoryguard-supervisor"
+  fi
 elif [[ -d "$ROOT/bin" ]]; then
   SUPERVISOR="$ROOT/bin/factoryguard-supervisor"
 else
   SUPERVISOR="$ROOT/cpp/factoryguard-supervisor/build/factoryguard-supervisor"
 fi
 
-if [[ ! -x "$SUPERVISOR" ]]; then
+if [[ ! -f "$SUPERVISOR" || ! -x "$SUPERVISOR" ]]; then
   echo "missing executable: $SUPERVISOR" >&2
   exit 2
 fi

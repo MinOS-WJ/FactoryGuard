@@ -34,7 +34,7 @@
 16. 证据下载使用 `evidence.view + evidence.export`。
 17. LLM/Webhook/SMTP/短信密钥由 `fg-data` 使用 AES-256-GCM 与权限为 `0600` 的本地主密钥文件加密保存；`fg-core` 仅在单次流程中按最小权限请求 `fg-egress`。
 18. 禁止在日志、前端、IPC 事件或提交中写入密钥、密码、令牌和设备凭据。
-19. 不提交 `reference/`、`vendor/downloads/`、FFmpeg 解压目录、数据库、媒体文件、日志、测试账号和构建产物。
+19. 不提交 `reference/`、`vendor/downloads/`、FFmpeg 解压目录、数据库、媒体文件、日志、测试账号、`test/runtime/`、`test/build/`、`test/artifacts/` 和构建产物。
 20. 不保留 Windows 运行时、PowerShell 主链、Windows DLL/import library、Named Pipe、Job Object 或 Windows 安装包分支。
 
 ## 3. 目录职责
@@ -49,8 +49,9 @@
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
 | `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list、Provider LLM、SMTP 传输和短信固定 HTTP JSON 传输已实现并有本地 CTest；真实企业 Provider/SMTP/短信网关联调、STARTTLS 过程夹具、AUTH LOGIN/OAuth2 和现场投递未验收 |
 | `web/` | Vue 3 控制台，只访问 `fg-core` | 已存在 |
-| `simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留；不属于产品运行时 |
+| `test/simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留；不属于产品运行时 |
 | `contracts/` | 当前 v2 契约 + 明确标注的历史兼容契约 | 已分版本 |
+| `test/` | 测试脚本、模拟器、夹具、便携运行时、测试产物和最终 tar.gz | 测试材料统一归档；运行时、构建、媒体和安装包二进制不提交 Git |
 | `docs/` | 架构、契约、审核、测试和迁移计划 | 保留 |
 
 ## 4. Git 工作流

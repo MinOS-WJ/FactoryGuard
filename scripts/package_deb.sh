@@ -22,8 +22,8 @@ if [[ ! "$OS_MAJOR" =~ ^[0-9]+$ ]] || (( OS_MAJOR < 24 )); then
   echo "Ubuntu 24.04 LTS or newer is required; found $OS_NAME" >&2
   exit 2
 fi
-OUTPUT_DIR="${FG_DEB_OUTPUT_DIR:-$ROOT/testbuild-linux/deb/${OS_ID}-${OS_VERSION}}"
-BUILD_ROOT="${FG_DEB_BUILD_ROOT:-}"
+OUTPUT_DIR="${FG_DEB_OUTPUT_DIR:-$ROOT/test/build/deb/${OS_ID}-${OS_VERSION}}"
+BUILD_ROOT="${FG_DEB_BUILD_ROOT:-$ROOT/test/build/linux}"
 VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
 REVISION="${FG_DEB_REVISION:-6}"
 MAINTAINER="${FG_DEB_MAINTAINER:-FactoryGuard Maintainers <factoryguard@localhost>}"
@@ -42,7 +42,7 @@ Build and assemble a local FactoryGuard Ubuntu .deb installation package.
 Options:
   --skip-build          Reuse existing C++ and Vue build outputs
   --smoke               Extract the built deb and run the packaged smoke test
-  --output-dir PATH     Package output root (default: <repo>/testbuild-linux/deb/<distro-version>)
+  --output-dir PATH     Package output root (default: <repo>/test/build/deb/<distro-version>)
   --version VERSION     Component version (default: 3.0.0)
   --revision REVISION   Debian package revision (default: 6)
   --maintainer VALUE    Debian Maintainer field
@@ -110,8 +110,8 @@ fi
 
 if (( BUILD == 1 )); then
   # Use the repository-pinned Node.js instead of a user or system node.
-  # shellcheck source=scripts/activate_toolchain.sh
-  source "$ROOT/scripts/activate_toolchain.sh"
+  # shellcheck source=test/scripts/activate_toolchain.sh
+  source "$ROOT/test/scripts/activate_toolchain.sh"
 fi
 
 BASE_COMMANDS=(git dpkg-deb dpkg-shlibdeps dpkg install find sort xargs sed awk date sha256sum md5sum du mktemp)
@@ -164,7 +164,8 @@ if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
   echo "missing Vue build output: web/dist/index.html" >&2
   exit 4
 fi
-for file in scripts/start_linux.sh scripts/stop_linux.sh scripts/preflight_linux.sh scripts/smoke_test_linux.sh \
+for file in scripts/start_linux.sh scripts/stop_linux.sh scripts/preflight_linux.sh \
+            test/scripts/package_smoke_test_linux.sh \
             packaging/deb/factoryguard.env packaging/deb/factoryguard.service packaging/deb/factoryguard.sysusers \
             packaging/deb/factoryguardctl packaging/deb/README.md \
             packaging/deb/maintainer/factoryguard.postinst packaging/deb/maintainer/factoryguard.prerm \
@@ -207,9 +208,11 @@ for module in "${MODULES[@]}"; do
   install -m 0755 "$build_dir/$module" "$PKGROOT/usr/lib/factoryguard/bin/$module"
 done
 cp -a "$ROOT/web/dist/." "$PKGROOT/usr/lib/factoryguard/web/dist/"
-for script in start_linux.sh stop_linux.sh preflight_linux.sh smoke_test_linux.sh; do
+for script in start_linux.sh stop_linux.sh preflight_linux.sh; do
   install -m 0755 "$ROOT/scripts/$script" "$PKGROOT/usr/lib/factoryguard/scripts/$script"
 done
+install -m 0755 "$ROOT/test/scripts/package_smoke_test_linux.sh" \
+  "$PKGROOT/usr/lib/factoryguard/scripts/smoke_test_linux.sh"
 install -m 0644 "$ROOT/packaging/deb/factoryguard.env" "$PKGROOT/etc/factoryguard/factoryguard.env"
 install -m 0644 "$ROOT/packaging/deb/factoryguard.service" "$PKGROOT/lib/systemd/system/factoryguard.service"
 install -m 0644 "$ROOT/packaging/deb/factoryguard.sysusers" "$PKGROOT/usr/lib/sysusers.d/factoryguard.conf"

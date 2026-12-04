@@ -18,7 +18,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 if FROZEN:
     ROOT = Path(sys.executable).resolve().parent
 else:
-    ROOT = Path(os.environ.get("FG_REPO_ROOT", Path(__file__).resolve().parents[1])).resolve()
+    ROOT = Path(os.environ.get("FG_REPO_ROOT", Path(__file__).resolve().parents[2])).resolve()
 
 
 def _configured_path(name: str, default: Path) -> Path:
@@ -28,9 +28,10 @@ def _configured_path(name: str, default: Path) -> Path:
 
 
 FFMPEG = _configured_path("FG_FFMPEG", Path(shutil.which("ffmpeg") or "/usr/bin/ffmpeg"))
-MEDIAMTX = _configured_path("FG_MEDIAMTX", ROOT / ".tools" / "mediamtx" / "mediamtx-linux-x86_64")
-DEFAULT_VIDEO_DIR = _configured_path("FG_VIDEO_DIR", ROOT / "videos-for-test")
-LOG_DIR = ROOT / "logs"
+MEDIAMTX = _configured_path("FG_MEDIAMTX", ROOT / "test" / "runtime" / "mediamtx" / "mediamtx")
+MEDIAMTX_CONFIG = _configured_path("FG_MEDIAMTX_CONFIG", ROOT / "test" / "simulators" / "mediamtx.yml")
+DEFAULT_VIDEO_DIR = _configured_path("FG_VIDEO_DIR", ROOT / "test" / "fixtures" / "videos")
+LOG_DIR = ROOT / "test" / "artifacts" / "logs"
 
 
 def discover_videos(video_dir: Path, synthetic: bool) -> list[Path]:
@@ -174,8 +175,12 @@ class SimulatorRuntime:
             return 3, "RTSP simulator is already running."
         if not 1 <= self.channels <= 4:
             return 2, "channels must be between 1 and 4"
-        if not FFMPEG.exists() or not MEDIAMTX.exists():
-            return 2, f"missing test dependency; ffmpeg={FFMPEG.exists()} mediamtx={MEDIAMTX.exists()}"
+        if not FFMPEG.exists() or not MEDIAMTX.exists() or not MEDIAMTX_CONFIG.exists():
+            return 2, (
+                "missing test dependency; "
+                f"ffmpeg={FFMPEG.exists()} mediamtx={MEDIAMTX.exists()} "
+                f"mediamtx_config={MEDIAMTX_CONFIG.exists()}"
+            )
         if _port_in_use(8554):
             return 3, (
                 "FactoryGuard RTSP simulator cannot start: TCP port 8554 is already in use. "
@@ -187,7 +192,7 @@ class SimulatorRuntime:
             self.discovery_stop = start_onvif_discovery(self.channels)
             self.server_log = open(LOG_DIR / "mediamtx.log", "wb")
             self.server = subprocess.Popen(
-                [str(MEDIAMTX)],
+                [str(MEDIAMTX), str(MEDIAMTX_CONFIG)],
                 cwd=str(MEDIAMTX.parent),
                 stdout=subprocess.DEVNULL,
                 stderr=self.server_log,

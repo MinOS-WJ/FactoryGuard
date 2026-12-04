@@ -6,11 +6,11 @@
 
 | 门禁 | 工具 | 主要覆盖 | 入口 |
 | --- | --- | --- | --- |
-| 编译警告 + AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | GCC/Clang | 警告即错误；越界、use-after-free、double-free、未定义行为、直接/间接泄漏 | `scripts/test_cpp_sanitizers.sh` |
-| Valgrind Memcheck | Valgrind | 非法读写、未初始化值、definite/indirect leak | `scripts/test_cpp_valgrind.sh` |
-| C++ 静态分析 | clang-tidy | Clang analyzer、悬垂句柄、未检查 optional、use-after-move 等高信号缺陷 | `scripts/test_cpp_tidy.sh` |
-| 全量编排 | `verify_quality.sh` | 依次运行上述三项和 Playwright | `scripts/verify_quality.sh --all` |
-| Ubuntu 原生编译兼容性 | Ubuntu GCC + CMake/Ninja | Ubuntu 24.04/26.04 七个独立工程从零 Release 编译，以及编译器/Qt/libav 版本记录 | `scripts/test_cpp_linux_matrix.sh --build-only` |
+| 编译警告 + AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | GCC/Clang | 警告即错误；越界、use-after-free、double-free、未定义行为、直接/间接泄漏 | `test/scripts/test_cpp_sanitizers.sh` |
+| Valgrind Memcheck | Valgrind | 非法读写、未初始化值、definite/indirect leak | `test/scripts/test_cpp_valgrind.sh` |
+| C++ 静态分析 | clang-tidy | Clang analyzer、悬垂句柄、未检查 optional、use-after-move 等高信号缺陷 | `test/scripts/test_cpp_tidy.sh` |
+| 全量编排 | `verify_quality.sh` | 依次运行上述三项和 Playwright | `test/scripts/verify_quality.sh --all` |
+| Ubuntu 原生编译兼容性 | Ubuntu GCC + CMake/Ninja | Ubuntu 24.04/26.04 七个独立工程从零 Release 编译，以及编译器/Qt/libav 版本记录 | `test/scripts/test_cpp_linux_matrix.sh --build-only` |
 
 这些门禁使用七个模块各自的独立 CMake 工程和现有 CTest，不新增产品进程，不改变 supervisor 与模块之间的 IPC 边界。本阶段 Linux 发布门禁只要求 Ubuntu 24.04/26.04 编译通过；CTest、sanitizer、Valgrind 和 clang-tidy 需要单独执行，不能用编译结果替代。
 
@@ -20,8 +20,8 @@
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-./scripts/install_linux_build_deps.sh
-./scripts/check_linux_build_deps.sh
+./test/scripts/install_linux_build_deps.sh
+./test/scripts/check_linux_build_deps.sh
 ```
 
 质量门禁额外需要：
@@ -38,27 +38,27 @@ sudo apt install -y clang-tidy valgrind
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --build-only
-FG_JOBS=4 ./scripts/test_cpp_sanitizers.sh
-FG_JOBS=4 ./scripts/test_cpp_valgrind.sh
-FG_JOBS=4 ./scripts/test_cpp_tidy.sh
+FG_JOBS=4 ./test/scripts/test_cpp_linux_matrix.sh --build-only
+FG_JOBS=4 ./test/scripts/test_cpp_sanitizers.sh
+FG_JOBS=4 ./test/scripts/test_cpp_valgrind.sh
+FG_JOBS=4 ./test/scripts/test_cpp_tidy.sh
 ```
 
 运行全部质量门禁：
 
 ```bash
-./scripts/verify_quality.sh --all
+./test/scripts/verify_quality.sh --all
 ```
 
 也可以只运行指定门禁：
 
 ```bash
-./scripts/verify_quality.sh --sanitizers
-./scripts/verify_quality.sh --valgrind
-./scripts/verify_quality.sh --tidy
+./test/scripts/verify_quality.sh --sanitizers
+./test/scripts/verify_quality.sh --valgrind
+./test/scripts/verify_quality.sh --tidy
 ```
 
-构建目录默认位于 `testbuild-linux/quality/`，该目录已被 `.gitignore` 排除。`FG_QUALITY_BUILD_ROOT` 可以覆盖构建根目录，`FG_JOBS` 控制并行度。
+构建目录默认位于 `test/build/quality/`，该目录已被 `.gitignore` 排除。`FG_QUALITY_BUILD_ROOT` 可以覆盖构建根目录，`FG_JOBS` 控制并行度。
 
 ## 4. 通过标准
 
@@ -78,17 +78,17 @@ Valgrind 运行时显式设置 `QT_ENABLE_REGEXP_JIT=0`。Qt 内嵌 PCRE2 的 JI
 在 Ubuntu 26.04.1 x86_64 工作区执行：
 
 ```text
-./scripts/test_cpp_sanitizers.sh
+./test/scripts/test_cpp_sanitizers.sh
   -> 7 modules built with warnings-as-errors
   -> 12/12 CTest passed
   -> ASan/UBSan/LSan passed
 
-./scripts/test_cpp_valgrind.sh
+./test/scripts/test_cpp_valgrind.sh
   -> 7 modules built
   -> 12/12 memcheck tests passed
   -> 0 definite/indirect leaks
 
-./scripts/test_cpp_tidy.sh
+./test/scripts/test_cpp_tidy.sh
   -> all module sources passed
   -> no enabled clang-tidy findings
 ```
@@ -100,7 +100,7 @@ Valgrind 运行时显式设置 `QT_ENABLE_REGEXP_JIT=0`。Qt 内嵌 PCRE2 的 JI
 2026-12-03 在 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Qt 6.10.2、libav 62.3.100 环境执行：
 
 ```text
-./scripts/test_cpp_linux_matrix.sh --keep-build
+./test/scripts/test_cpp_linux_matrix.sh --keep-build
   -> modules=7/7
   -> ctest=13/13
 ```
@@ -125,7 +125,7 @@ Debian 12 + GCC 12.2 + Qt 6.4.2 + libav 5.1.9
 
 ### 5.3 历史 Linux 发行版兼容构建矩阵
 
-以下结果只作为历史兼容证据保留。当前发布矩阵已收窄为 Ubuntu 24.04/26.04，且本阶段只要求编译。历史上 `scripts/test_cpp_linux_matrix.sh` 不依赖 Node.js、Python、Vue 或已有构建目录，在全新目录中依次配置、构建并测试七个独立 CMake 工程，同时校验 CTest 总数。Ubuntu 26.04.1 历史复跑结果：
+以下结果只作为历史兼容证据保留。当前发布矩阵已收窄为 Ubuntu 24.04/26.04，且本阶段只要求编译。历史上 `test/scripts/test_cpp_linux_matrix.sh` 不依赖 Node.js、Python、Vue 或已有构建目录，在全新目录中依次配置、构建并测试七个独立 CMake 工程，同时校验 CTest 总数。Ubuntu 26.04.1 历史复跑结果：
 
 ```text
 Ubuntu 26.04.1 + GCC 15.2.0 + CMake 4.2.3 + Qt 6.10.2 + libav 62.3.100
@@ -133,7 +133,7 @@ Ubuntu 26.04.1 + GCC 15.2.0 + CMake 4.2.3 + Qt 6.10.2 + libav 62.3.100
   -> 12/12 CTest passed
 ```
 
-Ubuntu 24.04 与 Debian 12 历史上也完成过同口径的七模块从零构建和 12/12 CTest。以下其他发行版的记录仅用于历史兼容性归档，不再由当前 `install_linux_build_deps.sh` 或 CI 矩阵支持：
+Ubuntu 24.04 与 Debian 12 历史上也完成过同口径的七模块从零构建和 12/12 CTest。以下其他发行版的记录仅用于历史兼容性归档，不再由当前 `test/scripts/install_linux_build_deps.sh` 或 CI 矩阵支持：
 
 ```text
 Fedora 43 x86_64      + GCC 15.3.1 + Qt 6.10.3 + libav 61.7.103
@@ -150,7 +150,7 @@ AlmaLinux 10.3 x86_64 + GCC 14.4.1 + CMake 3.31.8 + Qt 6.10.1 + libav 61.7.103
 本轮在 Ubuntu 24.04.5 和 Ubuntu 26.04.1 隔离容器中使用只读源码挂载执行：
 
 ```bash
-FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --build-only
+FG_JOBS=4 ./test/scripts/test_cpp_linux_matrix.sh --build-only
 ```
 
 结果：
@@ -165,7 +165,7 @@ Ubuntu 24.04.5 + GCC 13.3.0 + CMake 3.28.3 + Ninja 1.11.1 + Qt 6.4.2 + libav 60.
   -> ctest=skipped
 ```
 
-Ubuntu 26.04 随后已用 `./scripts/test_cpp_linux_matrix.sh --keep-build` 在当前工作树完成 13/13 CTest；Ubuntu 24.04 本轮仍只执行编译门禁，不得用 Ubuntu 26.04 的测试结果替代 Ubuntu 24.04 的完整 CTest 结论。
+Ubuntu 26.04 随后已用 `./test/scripts/test_cpp_linux_matrix.sh --keep-build` 在当前工作树完成 13/13 CTest；Ubuntu 24.04 本轮仍只执行编译门禁，不得用 Ubuntu 26.04 的测试结果替代 Ubuntu 24.04 的完整 CTest 结论。
 
 ## 6. 尚未覆盖
 

@@ -13,7 +13,7 @@
 - `contracts/ipc-v2-draft.md`
 - `contracts/http-api-v2-draft.md`
 - `contracts/agent-snapshot-v1.md`
-- 历史兼容参考：`contracts/ipc-v1.md`、`contracts/http-api-v1.md`；Python 仅保留在 `simulators/`，不属于产品运行时
+- 历史兼容参考：`contracts/ipc-v1.md`、`contracts/http-api-v1.md`；Python 仅保留在 `test/simulators/`，不属于产品运行时
 
 ## 重点审核
 
@@ -36,28 +36,25 @@
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-for m in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
-  cmake -S "cpp/$m" -B "cpp/$m/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
-  cmake --build "cpp/$m/build"
-  ctest --test-dir "cpp/$m/build" --output-on-failure
-done
+source test/scripts/activate_toolchain.sh
+./test/scripts/verify_linux.sh
 ```
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-.venv/bin/python -m ruff check simulators
-.venv/bin/python -m mypy simulators
-.venv/bin/python -m pytest -q simulators/tests
+python -m ruff check test/simulators
+python -m mypy test/simulators
+python -m pytest -q test/simulators/tests
 ```
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
-rg -n "fg-integration|role_template|agent\.tool_|agent\.context\." cpp simulators contracts docs
+rg -n "fg-integration|role_template|agent\.tool_|agent\.context\." cpp test/simulators contracts docs
 rg -n "FG_RUN_DIR|FG_IPC_DIR|XDG_RUNTIME_DIR|SO_PEERCRED" cpp contracts docs
-rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-supervisor cpp/fg-egress simulators
+rg -n "sqlite3|sqlalchemy|alembic|avformat|ffmpeg" cpp/fg-core cpp/factoryguard-supervisor cpp/fg-egress test/simulators
 ```
 
-注意：Python 只允许用于模拟器、黑盒测试和开发验证；可以运行黑盒流程，但不得进入产品进程树或产品网络路径。当前产品链路只以七个 C++ 进程和 `simulators/full_flow_smoke.py` 的可复现结果为准。两小时稳定性测试本阶段未执行。
+注意：Python 只允许用于模拟器、黑盒测试和开发验证；可以运行黑盒流程，但不得进入产品进程树或产品网络路径。当前产品链路只以七个 C++ 进程和 `test/simulators/full_flow_smoke.py` 的可复现结果为准。两小时稳定性测试本阶段未执行。
 
 ## 审核结论
 

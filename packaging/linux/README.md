@@ -2,26 +2,28 @@
 
 该目录提供面向 **Ubuntu 26.04 LTS x86_64** 的预编译安装载荷。tar.gz
 包含七个 C++ 产品进程、Vue 生产构建、启停脚本、systemd unit、安装器和
-卸载器；不包含 Python、Node.js、数据库、密钥、日志、媒体、证据、FFmpeg
-CLI、MediaMTX 或构建目录。
+卸载器；不包含 Python、Node.js、Playwright、数据库、密钥、日志、媒体、
+证据、FFmpeg CLI、MediaMTX 或构建目录。测试运行时统一位于仓库
+`test/runtime/`，不会进入安装包。
 
 二进制动态链接 Ubuntu 26.04 系统提供的 Qt 6、OpenSSL 和 libav。该包不是
 跨发行版通用包，不得安装到 Ubuntu 24.04、其他发行版或其他 CPU 架构。
 
 ## 构建产物
 
-在 Ubuntu 26.04 构建机执行：
+在 Ubuntu 26.04 clean worktree 构建机执行：
 
 ```bash
-./scripts/package_linux.sh
+./scripts/package_linux.sh --smoke
 ```
+
+打包 staging 和七模块构建输出位于 `test/build/package/`，成功后自动删除。
 
 输出：
 
 ```text
-testbuild-linux/tarball/ubuntu-26.04/current/
-testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
-testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 `BUILD-INFO.txt` 记录构建主机、GCC、Qt 和 libav 版本；`DEPENDENCIES.txt`

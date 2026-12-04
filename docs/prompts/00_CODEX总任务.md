@@ -45,7 +45,7 @@ factoryguard-supervisor
 7. 唯一 root 逐用户、逐条授权，无角色模板。
 8. `ops.server.view` 不授予预览；证据下载需要 `evidence.view + evidence.export`。
 9. 不在日志、前端、IPC、测试输出或提交中写入密码、令牌、密钥、设备凭据和完整媒体路径。
-10. 不提交数据库、媒体、日志、账号、构建产物、`testbuild-linux/` 和第三方下载目录。
+10. 不提交数据库、媒体、日志、账号、构建产物、`test/build/`、`test/artifacts/`、`test/runtime/` 和第三方下载目录。
 
 ## 迁移顺序
 

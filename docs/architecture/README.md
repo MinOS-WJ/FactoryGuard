@@ -63,7 +63,7 @@ factoryguard-supervisor
 - 只有 `fg-data` 打开 SQLite；只有 `fg-media` 读取媒体/证据文件并直接链接系统 libav。
 - 只有 `fg-device` 接摄像头协议和设备凭据；只有 `fg-egress` 发起 LLM、Webhook、SMTP 和短信出站请求。
 - 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
-- Python 只允许用于 `simulators/`、黑盒测试和开发验证，不属于产品进程树或产品网络路径。
+- Python 只允许用于 `test/simulators/`、黑盒测试和开发验证，不属于产品进程树或产品网络路径。
 - Agent 是一次固定状态快照驱动的固定 JSON 报告或固定意图解释；不提供 tool-call、自主查询、历史提示词拼接或自动处置。自然语言问询仍是设计目标；邮件后端组件链已实现并有本地 CTest，但前端操作页和真实企业 SMTP 投递未验收。
 
 详细决策见 ADR；实现状态见状态文档，不在本索引重复维护。
@@ -72,22 +72,26 @@ factoryguard-supervisor
 
 产品运行时当前只支持 **Ubuntu 26.04 LTS x86_64**。Ubuntu 24.04 LTS 只作为最低源码兼容构建基线，正式预编译 tar.gz 和现场部署不再推荐；Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在本阶段发布范围内。详细规则见 [`Linux 平台支持基线`](FactoryGuard_智守3.0_Linux平台支持基线.md)。
 
-兼容构建可通过 `scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由 `scripts/test_cpp_linux_matrix.sh --build-only` 在全新目录配置并编译七个独立工程。本轮不把 CTest 作为编译通过的同义词；需要测试时必须另跑目标版本测试门禁。日常构建仍可输出到 `cpp/<module>/build/`。正式预编译 tar.gz 由 `scripts/package_linux.sh` 组装到：
+兼容构建通过 `test/scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由
+`test/scripts/test_cpp_linux_matrix.sh --build-only` 在全新目录配置并编译七个独立
+工程。该矩阵命令只验证编译，不替代原生 CTest；完整测试统一运行
+`test/scripts/verify_linux.sh`。
+常规验证统一输出到 `test/build/linux/`，不由产品源码目录承载构建垃圾。正式
+预编译 tar.gz 由 `scripts/package_linux.sh` 组装，最终只保留：
 
 ```text
-testbuild-linux/tarball/ubuntu-26.04/current/
-testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64/
-testbuild-linux/tarball/ubuntu-26.04/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 该产物是**可安装的预编译 tar.gz**。它包含七个 C++ ELF、Vue 生产构建、启停/预检/smoke 脚本、安装/卸载器、systemd unit、构建信息和动态依赖清单；不包含 Python 产品运行时、SQLite 数据库、密钥、日志、媒体、证据、FFmpeg CLI、MediaMTX 或构建目录。包内二进制动态依赖目标机的 Qt 6、OpenSSL 和 libav，因此目标 ABI 必须与 Ubuntu 26.04.x x86_64 兼容。
 
 ```bash
-./scripts/install_linux_build_deps.sh
-FG_JOBS=4 ./scripts/test_cpp_linux_matrix.sh --build-only
-./scripts/package_linux.sh --skip-build --smoke
-./testbuild-linux/tarball/ubuntu-26.04/current/scripts/preflight_linux.sh
-./testbuild-linux/tarball/ubuntu-26.04/current/scripts/smoke_test_linux.sh
+./test/scripts/install_linux_build_deps.sh
+FG_JOBS=4 ./test/scripts/test_cpp_linux_matrix.sh --build-only
+./scripts/package_linux.sh --smoke
+cd test/artifacts
+sha256sum -c FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 正式交付脚本为 `packaging/linux/install.sh` 和 `packaging/linux/uninstall.sh`。安装器支持设置监听地址、端口和浏览器 origin，写入并启用 `factoryguard.service`；卸载器先把数据、日志和配置备份到安装用户 home，备份校验成功后才清理安装内容。`.deb` 脚本只保留为内部测试和历史迁移参考，不再作为正式交付方式。

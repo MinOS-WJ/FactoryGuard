@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from simulators.mock_llm_provider import (
     MockProviderError,
     build_mock_report,

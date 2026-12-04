@@ -1,0 +1,160 @@
+# FactoryGuard 测试与交付材料
+
+`test/` 是开发验证、自动化测试和可交付预编译包的唯一归档目录。它不属于
+产品运行时：安装后的七个 C++ 进程不会读取本目录，Python、Node.js、
+Playwright、MediaMTX、合成视频和测试账号也不会进入 tar.gz 安装载荷。
+
+## 目录约定
+
+```text
+test/
+├── README.md                    本目录总说明
+├── scripts/                     测试、质量门禁、工具链和打包辅助脚本
+├── simulators/                  Python 模拟器、黑盒工具及其单元测试
+├── e2e/                         Playwright 配置和浏览器端测试
+├── fixtures/
+│   ├── assets/                  静态综合测试图等可提交夹具
+│   └── videos/                  本地生成的视频（默认忽略，保留 README/SHA256SUMS）
+├── runtime/                     本地便携运行时和缓存（Git 忽略）
+│   ├── node/                    Node.js 26.14.0 LTS
+│   ├── python/                  Python 3.14.10
+│   ├── python-venv/             锁定的 Python 测试环境
+│   ├── web/node_modules/        前端构建和 Playwright 依赖
+│   ├── playwright/              Chromium 浏览器缓存
+│   ├── mediamtx/                RTSP/ONVIF 测试服务
+│   └── cache/                   npm/pip 缓存
+├── build/                       所有测试构建输出（Git 忽略）
+└── artifacts/                   最终 tar.gz 和 .sha256（Git 忽略；其余临时产物清理）
+```
+
+`test/runtime/` 可以在开发机上保留完整便携运行时，但不得提交。新工作区执行
+`test/scripts/setup_toolchain.sh` 按 `toolchains.lock` 下载并校验固定版本。
+仓库根目录的 `.node-version`、`.python-version`、`requirements-test.lock` 和
+`toolchains.lock` 是版本事实来源。
+
+## 首次准备
+
+系统只安装 Linux 原生构建依赖；Node.js、Python 和 Playwright 使用项目内工具链：
+
+```bash
+cd /home/fgdev/workspace/FactoryGuard
+./test/scripts/check_linux_build_deps.sh
+./test/scripts/install_linux_build_deps.sh  # 需要 sudo/apt
+./test/scripts/setup_toolchain.sh
+source test/scripts/activate_toolchain.sh
+```
+
+`setup_toolchain.sh` 会：
+
+- 下载并校验 Node.js 和 Python 官方归档；
+- 在 `test/runtime/python-venv/` 安装 `requirements-test.lock`；
+- 在 `test/runtime/web/node_modules/` 安装锁定的 npm 依赖；
+- 建立 `web/node_modules -> ../test/runtime/web/node_modules`；
+- 在 `test/runtime/playwright/` 安装 Playwright Chromium。
+
+运行时目录不进入版本库。若旧运行时损坏，可执行
+`test/scripts/setup_toolchain.sh --force` 重建 Node.js/Python；该选项不会删除
+生成视频、产品数据或安装包。
+
+## 基础门禁
+
+```bash
+source test/scripts/activate_toolchain.sh
+./test/scripts/verify_linux.sh
+```
+
+门禁内容：
+
+1. 七个 C++ 工程在 `test/build/linux/` 独立 Release 构建并运行 CTest。
+2. Ruff 检查 `test/simulators/`。
+3. mypy 检查 14 个 Python 源文件。
+4. pytest 运行模拟器和黑盒工具单元测试。
+5. Vue/TypeScript 生产构建。
+
+期望当前基线：7/7 模块构建、13/13 CTest、Ruff 通过、mypy 14 个源文件通过、
+pytest 31 项通过、Vue 构建通过。
+
+## 黑盒与浏览器测试
+
+短时七进程全流程：
+
+```bash
+source test/scripts/activate_toolchain.sh
+test/runtime/python-venv/bin/python test/simulators/full_flow_smoke.py
+```
+
+Playwright 浏览器 E2E：
+
+```bash
+./test/scripts/test_web_e2e.sh
+```
+
+E2E 会构建 Vue、启动隔离的七个 C++ 进程、MediaMTX、合成 RTSP、本地 mock
+AI Provider，并用 Chromium 验证登录、实时预览、AI Provider 保存、Agent 报告、
+规则降级和截图。mock Provider 使用测试内随机生成的密钥，只验证确定性代码链路，
+不代表真实企业 AI 服务。若要单独执行真实 Provider smoke，使用环境变量传递密钥，
+不要把密钥写入 `.env`、脚本、日志或 Git；需要外部密钥时会明确说明。
+
+重型质量门禁：
+
+```bash
+./test/scripts/verify_quality.sh --all
+```
+
+可单独运行：
+
+```bash
+./test/scripts/test_cpp_sanitizers.sh
+./test/scripts/test_cpp_valgrind.sh
+./test/scripts/test_cpp_tidy.sh
+./test/scripts/test_web_e2e.sh
+```
+
+这些脚本默认将中间结果放在 `test/build/quality/`。成功后可安全删除该目录。
+
+## 测试素材
+
+静态测试图位于 `test/fixtures/assets/`。视频生成：
+
+```bash
+source test/scripts/activate_toolchain.sh
+test/simulators/generate_test_videos.sh
+```
+
+视频默认写入 `test/fixtures/videos/`，只保留生成说明和 `SHA256SUMS` 入库。
+需要系统 FFmpeg（含 H.264/H.265/AAC/G.711 编码能力）和 MediaMTX 测试二进制；
+二者只属于测试环境。
+
+## 预编译包
+
+在 Ubuntu 26.04 LTS x86_64 clean worktree 上执行：
+
+```bash
+./scripts/package_linux.sh --smoke
+```
+
+最终只保留：
+
+```text
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
+test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+```
+
+打包脚本使用 `test/build/package/`，成功后自动删除 staging 和构建输出。
+`--smoke` 会在 staging 载荷上启动七进程、检查 `/health` 和
+`/api/bootstrap/status`，再验证停止后的 PID/socket 回收。
+
+安装、监听地址修改、卸载备份与恢复说明见
+`packaging/linux/README.md` 和
+`docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md`。
+
+## 结果边界
+
+当前已覆盖合成媒体、自动化 CTest、Python 单测、Vue 构建、Playwright 和包内
+smoke。仍不能替代以下验收：
+
+- 两小时稳定性；
+- 真实摄像头和厂商 ONVIF/GB/T 28181 矩阵；
+- 真实企业 AI Provider、SMTP 和短信网关；
+- 另一台干净 Ubuntu 26.04 主机上的安装、监听变更、卸载备份和恢复；
+- 磁盘满、WAL 写满、模块服务端半关闭、慢客户端背压和 supervisor 自身故障。

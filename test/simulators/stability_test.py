@@ -12,8 +12,8 @@ from typing import Any
 
 import httpx
 
-ROOT = Path(__file__).resolve().parents[1]
-LOG_DIR = ROOT / "logs"
+ROOT = Path(__file__).resolve().parents[2]
+LOG_DIR = ROOT / "test" / "artifacts" / "stability"
 PROC_ROOT = Path("/proc")
 PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
 

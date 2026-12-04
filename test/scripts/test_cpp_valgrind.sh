@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_ROOT="${FG_QUALITY_BUILD_ROOT:-$ROOT/testbuild-linux/quality}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUILD_ROOT="${FG_QUALITY_BUILD_ROOT:-$ROOT/test/build/quality}"
 VALGRIND_ROOT="$BUILD_ROOT/valgrind"
 JOBS="${FG_JOBS:-$(nproc)}"
 CMAKE="${CMAKE:-cmake}"

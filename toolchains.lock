@@ -1,7 +1,7 @@
 # Project-local development runtime pins.
-# Runtime archives are downloaded by scripts/setup_toolchain.sh and verified
+# Runtime archives are downloaded by test/scripts/setup_toolchain.sh and verified
 # before extraction. The extracted toolchains and web dependencies stay under
-# the git-ignored .tools/ directory.
+# the git-ignored test/runtime/ directory.
 FG_NODE_LTS_NAME=Lithium
 FG_NODE_VERSION=26.14.0
 FG_NODE_LINUX_X64_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1

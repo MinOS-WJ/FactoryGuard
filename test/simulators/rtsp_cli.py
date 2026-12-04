@@ -10,7 +10,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 FROZEN = bool(getattr(sys, "frozen", False))
-ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[1]
+ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[2]
 if FROZEN:
     # Avoid the Conda Tcl library override issue in PyInstaller windowed mode.
     os.environ.pop("TCL_LIBRARY", None)
@@ -20,7 +20,7 @@ load_dotenv(ROOT / ".env")
 
 def _write_fatal(exc_type, exc_value, exc_tb) -> None:
     try:
-        logs = ROOT / "logs"
+        logs = ROOT / "test" / "artifacts" / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         with (logs / "gui.fatal.log").open("a", encoding="utf-8") as handle:
             traceback.print_exception(exc_type, exc_value, exc_tb, file=handle)
@@ -180,7 +180,7 @@ class SimulatorWindow:
 
 
 def smoke_test() -> int:
-    logs = ROOT / "logs"
+    logs = ROOT / "test" / "artifacts" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     result = logs / "gui-smoke.log"
     window = SimulatorWindow(ROOT)

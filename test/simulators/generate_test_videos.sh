@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUTPUT_DIR="${ROOT}/videos-for-test"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+OUTPUT_DIR="${ROOT}/test/fixtures/videos"
 DURATION=40
 
 usage() {
     cat <<'EOF'
-Usage: simulators/generate_test_videos.sh [--duration SECONDS] [--output-dir DIR]
+Usage: test/simulators/generate_test_videos.sh [--duration SECONDS] [--output-dir DIR]
 
 Generate static GY/T 413 UHD test-chart recordings for local RTSP and media
 pipeline testing. Output is ignored by Git.
@@ -46,7 +46,7 @@ if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; 
     exit 1
 fi
 
-PYTHON="${FG_PYTHON:-${ROOT}/.venv/bin/python}"
+PYTHON="${FG_PYTHON:-${ROOT}/test/runtime/python-venv/bin/python}"
 if [[ ! -x "${PYTHON}" ]]; then
     PYTHON="$(command -v python3 || true)"
 fi
@@ -64,8 +64,8 @@ done
 
 mkdir -p "${OUTPUT_DIR}"
 OUTPUT_DIR="$(cd "${OUTPUT_DIR}" && pwd)"
-TEST_CHART_4K="${ROOT}/simulators/assets/uhd-test-chart-4k.png"
-TEST_CHART_8K="${ROOT}/simulators/assets/uhd-test-chart-8k.png"
+TEST_CHART_4K="${ROOT}/test/fixtures/assets/uhd-test-chart-4k.png"
+TEST_CHART_8K="${ROOT}/test/fixtures/assets/uhd-test-chart-8k.png"
 for chart in "${TEST_CHART_4K}" "${TEST_CHART_8K}"; do
     if [[ ! -s "${chart}" ]]; then
         echo "missing GY/T 413 test chart asset: ${chart}" >&2
@@ -109,9 +109,9 @@ AUDIO_STEREO="${WORK_DIR}/dongfanghong-electronic-stereo.wav"
 AUDIO_MONO="${WORK_DIR}/dongfanghong-electronic-mono.wav"
 
 echo "[audio] F-major Dongfanghong engineering loop: two 20-second song passes"
-"${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
+"${PYTHON}" "${ROOT}/test/simulators/generate_dongfanghong_audio.py" \
     --output "${AUDIO_STEREO}" --duration "${DURATION}" --sample-rate 48000
-"${PYTHON}" "${ROOT}/simulators/generate_dongfanghong_audio.py" \
+"${PYTHON}" "${ROOT}/test/simulators/generate_dongfanghong_audio.py" \
     --output "${AUDIO_MONO}" --duration "${DURATION}" --sample-rate 8000 --mono
 cp -- "${AUDIO_STEREO}" "${OUTPUT_DIR}/synthetic-dongfanghong-electronic.wav"
 

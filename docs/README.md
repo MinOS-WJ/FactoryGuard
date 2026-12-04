@@ -32,6 +32,7 @@
 
 ## 测试与审核
 
+- `../test/README.md`：测试脚本、模拟器、便携 Node.js/Python/Playwright 运行时、素材和最终 tar.gz 的统一入口。
 - `testing/验收报告.md`：当前 Ubuntu 工作区实际执行结果、未执行项和已知风险。
 - `testing/已知问题.md`：当前 P1 风险和未完成能力。
 - `testing/C++质量门禁.md`：ASan/UBSan/LSan、Valgrind Memcheck 和 clang-tidy 的规则、命令与实测边界。
