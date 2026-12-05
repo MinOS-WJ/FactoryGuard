@@ -9,6 +9,12 @@ Playwright、MediaMTX、合成视频和测试账号也不会进入 tar.gz 安装
 ```text
 test/
 ├── README.md                    本目录总说明
+├── .node-version                Node.js 版本标记
+├── .python-version              Python 版本标记
+├── pyproject.toml               Python 测试、Ruff、mypy、pytest 配置
+├── requirements-test.txt        测试工具直接依赖
+├── requirements-test.lock       测试工具完整锁定依赖
+├── toolchains.lock              Node.js/Python 归档版本和 SHA-256
 ├── scripts/                     测试、质量门禁、工具链和打包辅助脚本
 ├── simulators/                  Python 模拟器、黑盒工具及其单元测试
 ├── e2e/                         Playwright 配置和浏览器端测试
@@ -28,9 +34,9 @@ test/
 ```
 
 `test/runtime/` 可以在开发机上保留完整便携运行时，但不得提交。新工作区执行
-`test/scripts/setup_toolchain.sh` 按 `toolchains.lock` 下载并校验固定版本。
-仓库根目录的 `.node-version`、`.python-version`、`requirements-test.lock` 和
-`toolchains.lock` 是版本事实来源。
+`test/scripts/setup_toolchain.sh` 按 `test/toolchains.lock` 下载并校验固定版本。
+`test/.node-version`、`test/.python-version`、`test/requirements-test.lock`、
+`test/pyproject.toml` 和 `test/toolchains.lock` 是本目录的版本与测试配置事实来源。
 
 ## 首次准备
 
@@ -47,7 +53,7 @@ source test/scripts/activate_toolchain.sh
 `setup_toolchain.sh` 会：
 
 - 下载并校验 Node.js 和 Python 官方归档；
-- 在 `test/runtime/python-venv/` 安装 `requirements-test.lock`；
+- 在 `test/runtime/python-venv/` 安装 `test/requirements-test.lock`；
 - 在 `test/runtime/web/node_modules/` 安装锁定的 npm 依赖；
 - 建立 `web/node_modules -> ../test/runtime/web/node_modules`；
 - 在 `test/runtime/playwright/` 安装 Playwright Chromium。
@@ -70,6 +76,15 @@ source test/scripts/activate_toolchain.sh
 3. mypy 检查 14 个 Python 源文件。
 4. pytest 运行模拟器和黑盒工具单元测试。
 5. Vue/TypeScript 生产构建。
+
+Python 配置和依赖清单均在 `test/` 内；单独执行静态检查时先进入该目录：
+
+```bash
+cd test
+runtime/python-venv/bin/python -m ruff check simulators
+runtime/python-venv/bin/python -m mypy simulators
+runtime/python-venv/bin/python -m pytest -q simulators/tests
+```
 
 期望当前基线：7/7 模块构建、13/13 CTest、Ruff 通过、mypy 14 个源文件通过、
 pytest 31 项通过、Vue 构建通过。

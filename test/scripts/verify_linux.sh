@@ -24,10 +24,10 @@ for module in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media 
 done
 
 echo "=== Python test tools ==="
-cd "$ROOT"
-"$PYTHON" -m ruff check test/simulators
-"$PYTHON" -m mypy test/simulators
-"$PYTHON" -m pytest -q test/simulators/tests
+cd "$ROOT/test"
+"$PYTHON" -m ruff check simulators
+"$PYTHON" -m mypy simulators
+"$PYTHON" -m pytest -q simulators/tests
 
 echo "=== Frontend ==="
 cd "$ROOT/web"

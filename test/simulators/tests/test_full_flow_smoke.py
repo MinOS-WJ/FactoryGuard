@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+
 from simulators.full_flow_smoke import (
     SmokeError,
     SmokeSummary,

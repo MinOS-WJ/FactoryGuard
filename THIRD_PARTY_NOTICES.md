@@ -58,7 +58,7 @@ Linux 发行或重新打包前必须复核最终分发组合，并随附许可�
 - mypy 2.4.1 — MIT
 - Ruff 0.17.6 — MIT
 
-这些依赖只用于模拟器、黑盒测试和开发验证，不属于七个 C++ 产品进程；不得直接访问产品 SQLite、媒体/证据文件或设备协议。测试依赖版本固定在 `requirements-test.txt` 和 `pyproject.toml`。
+这些依赖只用于模拟器、黑盒测试和开发验证，不属于七个 C++ 产品进程；不得直接访问产品 SQLite、媒体/证据文件或设备协议。测试依赖版本固定在 `test/requirements-test.txt`、`test/requirements-test.lock` 和 `test/pyproject.toml`。
 
 ## Frontend
 

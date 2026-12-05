@@ -81,8 +81,8 @@ cd /home/fgdev/workspace/FactoryGuard
 ## 固定测试工具链
 
 Node.js、Python、Playwright 和前端依赖固定在 `test/runtime/`，版本事实来源为
-`toolchains.lock`、`.node-version`、`.python-version`、`requirements-test.lock`
-和 `web/package-lock.json`。
+`test/toolchains.lock`、`test/.node-version`、`test/.python-version`、
+`test/requirements-test.lock` 和 `web/package-lock.json`。
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
@@ -116,9 +116,10 @@ source test/scripts/activate_toolchain.sh
 
 ```bash
 source test/scripts/activate_toolchain.sh
-python -m ruff check test/simulators
-python -m mypy test/simulators
-python -m pytest -q test/simulators/tests
+cd test
+python -m ruff check simulators
+python -m mypy simulators
+python -m pytest -q simulators/tests
 ```
 
 ## 短时全流程与 Playwright

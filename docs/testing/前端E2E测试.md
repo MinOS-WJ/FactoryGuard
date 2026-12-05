@@ -7,7 +7,7 @@
 - Node.js `26.14.0` Lithium LTS、npm `11.21.3`。
 - `@playwright/test` `1.65.2`。
 - Chromium 安装在 `test/runtime/playwright/`。
-- Node 版本和 npm 依赖由 `toolchains.lock`、`.node-version`、`web/package-lock.json` 固定。
+- Node 版本和 npm 依赖由 `test/toolchains.lock`、`test/.node-version`、`web/package-lock.json` 固定。
 - 测试运行时使用临时数据目录、临时 UDS 目录和随机生成的 bootstrap key/root 口令；秘密不会写入报告、日志或提交。
 - RTSP/ONVIF 模拟器使用仓库外部的 MediaMTX 和系统 FFmpeg；`FG_MEDIAMTX` 可覆盖 MediaMTX 路径，默认是 `test/runtime/mediamtx/mediamtx`。
 - 默认测试素材是 `test/fixtures/videos/synthetic-uhd-chart-h264-aac-1080p25.mp4`，可通过 `FG_E2E_VIDEO` 覆盖。

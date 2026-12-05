@@ -1,5 +1,5 @@
-# Generated from requirements-test.txt on CPython 3.14.10 (Linux x86_64).
-# Install with: test/runtime/python-venv/bin/python -m pip install -r requirements-test.lock
+# Generated from test/requirements-test.txt on CPython 3.14.10 (Linux x86_64).
+# Install with: test/runtime/python-venv/bin/python -m pip install -r test/requirements-test.lock
 Pygments==2.21.0
 anyio==4.16.0
 ast_serialize==0.13.1

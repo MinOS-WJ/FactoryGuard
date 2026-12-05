@@ -11,8 +11,8 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 fi
 
 _FG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# shellcheck source=../../toolchains.lock
-source "$_FG_ROOT/toolchains.lock"
+# shellcheck source=../toolchains.lock
+source "$_FG_ROOT/test/toolchains.lock"
 
 _FG_NODE_HOME="$_FG_ROOT/test/runtime/node"
 _FG_PYTHON_HOME="$_FG_ROOT/test/runtime/python"

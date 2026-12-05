@@ -28,8 +28,8 @@ AAC 与 G.711 音轨由 `test/simulators/generate_dongfanghong_audio.py` 在本�
 
 ## 依赖
 
-- Python 3.14.10，由仓库 `.python-version`、`toolchains.lock` 和 `test/runtime/python/` 便携运行时固定。
-- 测试依赖由 `requirements-test.lock` 完整固定；直接依赖清单为 `requirements-test.txt`。
+- Python 3.14.10，由 `test/.python-version`、`test/toolchains.lock` 和 `test/runtime/python/` 便携运行时固定。
+- 测试依赖由 `test/requirements-test.lock` 完整固定；直接依赖清单为 `test/requirements-test.txt`。
 - 系统 FFmpeg（需启用 libx264/libx265/AAC/PCM A-law 编码器）与 Linux MediaMTX 可执行文件。
 - 七个 C++ 工程默认构建到 `test/build/linux/<module>/`，Vue 已生成 `web/dist/`。
 

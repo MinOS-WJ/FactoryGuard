@@ -2,10 +2,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# shellcheck source=../../toolchains.lock
-source "$ROOT/toolchains.lock"
-
 TEST_ROOT="$ROOT/test"
+# shellcheck source=../toolchains.lock
+source "$TEST_ROOT/toolchains.lock"
+
 RUNTIME="$TEST_ROOT/runtime"
 CACHE="$RUNTIME/cache"
 NODE_HOME="$RUNTIME/node"
@@ -125,7 +125,7 @@ if [[ ! -x "$VENV/bin/python" ]] || ! grep -Fqx "home = $PYTHON_HOME/bin" "$VENV
 fi
 
 echo "installing locked Python test dependencies"
-"$VENV/bin/python" -m pip install --disable-pip-version-check --no-input -r "$ROOT/requirements-test.lock"
+"$VENV/bin/python" -m pip install --disable-pip-version-check --no-input -r "$TEST_ROOT/requirements-test.lock"
 
 echo "installing locked frontend/test dependencies under test/runtime/web"
 cp "$ROOT/web/package.json" "$ROOT/web/package-lock.json" "$WEB_RUNTIME/"
