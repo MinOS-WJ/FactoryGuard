@@ -8,6 +8,8 @@ import json
 import os
 import re
 import secrets
+import sqlite3
+import stat
 import sys
 import time
 from pathlib import Path
@@ -128,6 +130,44 @@ def _scan_runtime_files(paths: list[Path], secret: bytes) -> int:
                 raise ProviderSmokeError(f"provider API key leaked into runtime file {path.name}")
             scanned += 1
     return scanned
+
+
+def _assert_provider_secret_at_rest(data_dir: Path, secret: bytes) -> int:
+    db_path = data_dir / "factoryguard.db"
+    key_path = data_dir / ".factoryguard.key"
+    if not db_path.is_file():
+        raise ProviderSmokeError("provider database is missing")
+    if not key_path.is_file():
+        raise ProviderSmokeError("provider master key is missing")
+
+    key_status = key_path.stat()
+    if not stat.S_ISREG(key_status.st_mode):
+        raise ProviderSmokeError("provider master key is not a regular file")
+    if stat.S_IMODE(key_status.st_mode) != 0o600:
+        raise ProviderSmokeError("provider master key does not have mode 0600")
+    if key_status.st_size != 32:
+        raise ProviderSmokeError("provider master key does not contain exactly 32 bytes")
+
+    try:
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            row = connection.execute(
+                "SELECT secret_cipher FROM provider_config WHERE id='provider-default'"
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise ProviderSmokeError("provider database cannot be inspected") from exc
+    if row is None or not isinstance(row[0], (bytes, bytearray, memoryview)):
+        raise ProviderSmokeError("provider secret ciphertext is missing")
+    ciphertext = bytes(row[0])
+    if not ciphertext.startswith(b"FGA1"):
+        raise ProviderSmokeError("provider secret is not stored in an FGA1 envelope")
+    if secret in ciphertext:
+        raise ProviderSmokeError("provider secret ciphertext contains the plaintext key")
+    if secret in db_path.read_bytes():
+        raise ProviderSmokeError("provider database file contains the plaintext API key")
+    return 5
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -311,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for index, body in enumerate(responses):
         _assert_no_secret(body, secret_bytes, f"HTTP response {index + 1}")
+    at_rest_checks = _assert_provider_secret_at_rest(cast(Path, args.data_dir), secret_bytes)
     scanned = _scan_runtime_files([cast(Path, args.data_dir), cast(Path, args.run_dir)], secret_bytes)
 
     summary = {
@@ -322,7 +363,8 @@ def main(argv: list[str] | None = None) -> int:
         "riskLevel": payload.get("riskLevel"),
         "failurePath": failure_path,
         "recoveryPath": recovery_path,
-        "secretLeakChecks": len(responses) + scanned,
+        "secretAtRestChecks": at_rest_checks,
+        "secretLeakChecks": len(responses) + scanned + at_rest_checks,
     }
     if bool(args.json):
         print(json.dumps(summary, ensure_ascii=False))

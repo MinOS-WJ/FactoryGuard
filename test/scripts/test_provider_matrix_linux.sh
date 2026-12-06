@@ -163,6 +163,7 @@ assert metrics.get("completionRequests") == 4, metrics
 assert smoke.get("providerMode") == mode, smoke
 assert smoke.get("failurePath") is True, smoke
 assert smoke.get("recoveryPath") is True, smoke
+assert smoke.get("secretAtRestChecks") == 5, smoke
 print(
     "Provider matrix passed: "
     f"mode={mode} postRequests={metrics['postRequests']} "
