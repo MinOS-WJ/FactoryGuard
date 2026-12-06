@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
@@ -126,6 +127,25 @@ class MockProviderServer(ThreadingHTTPServer):
         super().__init__(address, MockProviderHandler)
         self.secret = secret
         self.ready_file = ready_file
+        self.completion_requests = 0
+        self.post_requests = 0
+        self.metrics_lock = threading.Lock()
+
+    def record_post(self) -> None:
+        with self.metrics_lock:
+            self.post_requests += 1
+
+    def record_completion(self) -> None:
+        with self.metrics_lock:
+            self.completion_requests += 1
+
+    def post_count(self) -> int:
+        with self.metrics_lock:
+            return self.post_requests
+
+    def completion_count(self) -> int:
+        with self.metrics_lock:
+            return self.completion_requests
 
     def publish_ready(self) -> None:
         if self.ready_file is None:
@@ -160,7 +180,14 @@ class MockProviderHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         if self.path == "/healthz":
-            self._send_json(200, {"status": "ok"})
+            self._send_json(
+                200,
+                {
+                    "status": "ok",
+                    "postRequests": self.server.post_count(),
+                    "completionRequests": self.server.completion_count(),
+                },
+            )
             return
         self._send_error(404, "not_found", "unknown mock Provider route")
 
@@ -168,6 +195,7 @@ class MockProviderHandler(BaseHTTPRequestHandler):
         if self.path.rstrip("/") not in {"/v1/chat/completions", "/v1/responses"}:
             self._send_error(404, "not_found", "unknown mock Provider route")
             return
+        self.server.record_post()
 
         authorization = self.headers.get("Authorization", "")
         if authorization != f"Bearer {self.server.secret}":
@@ -187,12 +215,13 @@ class MockProviderHandler(BaseHTTPRequestHandler):
             request_body = _json_object(json.loads(self.rfile.read(length)), "request body")
             prompt = extract_prompt(request_body, self.path.rstrip("/"))
             response = completion_payload(self.path.rstrip("/"), prompt)
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except json.JSONDecodeError, UnicodeDecodeError:
             self._send_error(400, "bad_request", "request body is not valid JSON")
             return
         except MockProviderError as exc:
             self._send_error(400, "invalid_fixture_request", str(exc))
             return
+        self.server.record_completion()
         self._send_json(200, response)
 
 
