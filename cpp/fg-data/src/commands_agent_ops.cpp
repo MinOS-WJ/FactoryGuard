@@ -15,6 +15,10 @@ static bool agentId(const QString& value,int maxLength=128){
     static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9:._-]{1,128}$"));
     return !value.isEmpty()&&value.size()<=maxLength&&pattern.match(value).hasMatch();
 }
+static bool sha256Hex(const QString& value){
+    static const QRegularExpression pattern(QStringLiteral("^[0-9a-f]{64}$"));
+    return pattern.match(value).hasMatch();
+}
 static bool normalizeFactIds(const QJsonValue& value,QJsonArray& output,QString& reason){
     if(!value.isArray()){reason="factIds must be an array";return false;}
     QSet<QString> seen;
@@ -96,27 +100,123 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
     if(method=="agent.run.begin"){
         const QString site=p.value("siteId").toString(),snapshotId=p.value("snapshotId").toString();
         const QString reportType=p.value("reportType").toString("situation"),requester=p.value("requesterUserId").toString();
+        const QString idempotencyKey=p.value("idempotencyKey").toString(),requestHash=p.value("requestHash").toString();
         if(!agentId(site)||!agentId(snapshotId,128)||reportType!="situation"){oerr(e,"BAD_REQUEST","siteId, snapshotId and fixed reportType are required");return {};}
         if(requester.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
         if(!agentId(requester)){oerr(e,"BAD_REQUEST","invalid requesterUserId");return {};}
+        if(idempotencyKey.isEmpty()!=requestHash.isEmpty()||(!idempotencyKey.isEmpty()&&(!agentId(idempotencyKey)||idempotencyKey.size()<8||!sha256Hex(requestHash)))){
+            oerr(e,"BAD_REQUEST","idempotencyKey and requestHash must be supplied together and be valid");return {};
+        }
         if(!authorize(requester,"agent.view",site,e))return {};
+        if(!idempotencyKey.isEmpty()){
+            if(!exec(agentDb_,"BEGIN IMMEDIATE;",nullptr)){oerr(e,"INTERNAL","agent run transaction failed");return {};}
+            sqlite3_stmt* existing=nullptr;
+            if(!prepare(agentDb_,"SELECT request_hash,site_id,report_type,status,run_id,report_id,mode FROM agent_run_idempotency WHERE requester_user_id=? AND idempotency_key=?",&existing,nullptr)){
+                exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","idempotency lookup failed");return {};
+            }
+            sqlite3_bind_text(existing,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(existing,2,idempotencyKey.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            const bool found=sqlite3_step(existing)==SQLITE_ROW;
+            const QString storedHash=found?text(existing,0):QString();
+            const QString storedSite=found?text(existing,1):QString();
+            const QString storedType=found?text(existing,2):QString();
+            const QString storedStatus=found?text(existing,3):QString();
+            const QString storedRunId=found?text(existing,4):QString();
+            const QString storedReportId=found?text(existing,5):QString();
+            const QString storedMode=found?text(existing,6):QString();
+            sqlite3_finalize(existing);
+            if(found){
+                exec(agentDb_,"ROLLBACK;",nullptr);
+                if(storedHash!=requestHash||storedSite!=site||storedType!=reportType){oerr(e,"CONFLICT","idempotency key was reused for a different request");return {};}
+                if(storedStatus=="RUNNING"){oerr(e,"CONFLICT","agent run is still in progress",true);return {};}
+                if(storedStatus=="FAILED"||storedReportId.isEmpty()){oerr(e,"CONFLICT","idempotency key belongs to a failed agent run; use a new key");return {};}
+                if(storedStatus!="COMPLETED"||storedRunId.isEmpty()||(storedMode!="llm"&&storedMode!="rules")){oerr(e,"INTERNAL","stored agent idempotency record is invalid");return {};}
+                ProjectError replayError;
+                const QJsonObject replayReport=loadReportWithPermission(requester,storedReportId,"agent.view",replayError);
+                if(replayError.isError()||replayReport.value("runId").toString()!=storedRunId||
+                   replayReport.value("siteId").toString()!=site||
+                   replayReport.value("reportType").toString()!=reportType||
+                   replayReport.value("generatedBy").toString()!=storedMode){
+                    oerr(e,"INTERNAL","stored agent idempotency replay is inconsistent");return {};
+                }
+                return QJsonObject{{"runId",storedRunId},{"reportId",storedReportId},{"mode",storedMode},
+                                   {"report",replayReport},{"replayed",true}};
+            }
+            const QString id=newId(),ts=now();sqlite3_stmt* s=nullptr;
+            if(!prepare(agentDb_,"INSERT INTO agent_run_idempotency(requester_user_id,idempotency_key,request_hash,site_id,report_type,status,run_id,created_at,updated_at) VALUES(?,?,?,?,?,'RUNNING',?,?,?)",&s,nullptr)){
+                exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","idempotency insert failed");return {};
+            }
+            sqlite3_bind_text(s,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,idempotencyKey.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,requestHash.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","idempotency insert failed");return {};}sqlite3_finalize(s);
+            if(!prepare(agentDb_,"INSERT INTO agent_run(id,schedule_id,trigger_type,status,site_id,snapshot_id,report_type,requester_user_id,started_at) VALUES(?,?,?,'RUNNING',?,?,?,?,?)",&s,nullptr)){
+                exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run insert failed");return {};
+            }
+            sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("scheduleId").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("triggerType").toString("MANUAL").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,snapshotId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run insert failed");return {};}sqlite3_finalize(s);
+            if(!exec(agentDb_,"COMMIT;",nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run commit failed");return {};}
+            return QJsonObject{{"runId",id},{"siteId",site},{"snapshotId",snapshotId},{"reportType",reportType},{"startedAt",ts},{"replayed",false}};
+        }
         const QString id=newId(),ts=now();sqlite3_stmt* s=nullptr;
         if(!prepare(agentDb_,"INSERT INTO agent_run(id,schedule_id,trigger_type,status,site_id,snapshot_id,report_type,requester_user_id,started_at) VALUES(?,?,?,'RUNNING',?,?,?,?,?)",&s,nullptr)){oerr(e,"INTERNAL","agent run insert failed");return {};}
         sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("scheduleId").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("triggerType").toString("SCHEDULED").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,snapshotId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
         const bool inserted=sqlite3_step(s)==SQLITE_DONE;sqlite3_finalize(s);
         if(!inserted){oerr(e,"INTERNAL","agent run insert failed");return {};}
-        return QJsonObject{{"runId",id},{"siteId",site},{"snapshotId",snapshotId},{"reportType",reportType},{"startedAt",ts}};
+        return QJsonObject{{"runId",id},{"siteId",site},{"snapshotId",snapshotId},{"reportType",reportType},{"startedAt",ts},{"replayed",false}};
     }
     if(method=="agent.run.finish"){
         const QString runId=p.value("runId").toString(),status=p.value("status").toString("DONE"),error=p.value("error").toString();
         const QString requester=p.value("requesterUserId").toString();
+        const QString idempotencyKey=p.value("idempotencyKey").toString(),requestHash=p.value("requestHash").toString();
+        const QString reportId=p.value("reportId").toString(),mode=p.value("mode").toString();
         if(requester.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
         if(!agentId(runId)||!agentId(requester)||!QSet<QString>{"DONE","DEGRADED","FAILED"}.contains(status)||!textField(error,256,false)){oerr(e,"BAD_REQUEST","invalid run finish payload");return {};}
+        if(idempotencyKey.isEmpty()!=requestHash.isEmpty()||(!idempotencyKey.isEmpty()&&(!agentId(idempotencyKey)||idempotencyKey.size()<8||!sha256Hex(requestHash)))){
+            oerr(e,"BAD_REQUEST","idempotencyKey and requestHash must be supplied together and be valid");return {};
+        }
+        if(idempotencyKey.isEmpty()&&(!reportId.isEmpty()||!mode.isEmpty())){oerr(e,"BAD_REQUEST","reportId and mode require an idempotency key");return {};}
+        if(!idempotencyKey.isEmpty()){
+            if(status=="FAILED"?( !reportId.isEmpty()||!mode.isEmpty()):( !agentId(reportId)||(mode!="llm"&&mode!="rules"))){
+                oerr(e,"BAD_REQUEST","completed runs require a reportId and llm/rules mode");return {};
+            }
+        }
         sqlite3_stmt* owner=nullptr;
         if(!prepare(agentDb_,"SELECT requester_user_id FROM agent_run WHERE id=?",&owner,nullptr)){oerr(e,"INTERNAL","agent run owner query failed");return {};}
         sqlite3_bind_text(owner,1,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
         const bool owned=sqlite3_step(owner)==SQLITE_ROW&&text(owner,0)==requester;sqlite3_finalize(owner);
         if(!owned){oerr(e,"FORBIDDEN","only the run requester may finish the run");return {};}
+        if(!idempotencyKey.isEmpty()){
+            if(!exec(agentDb_,"BEGIN IMMEDIATE;",nullptr)){oerr(e,"INTERNAL","agent run finish transaction failed");return {};}
+            sqlite3_stmt* s=nullptr;
+            if(!prepare(agentDb_,"SELECT request_hash,status,run_id,report_id,mode FROM agent_run_idempotency WHERE requester_user_id=? AND idempotency_key=?",&s,nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","idempotency lookup failed");return {};}
+            sqlite3_bind_text(s,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,idempotencyKey.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            const bool found=sqlite3_step(s)==SQLITE_ROW;
+            const QString storedHash=found?text(s,0):QString(),storedStatus=found?text(s,1):QString();
+            const QString storedRunId=found?text(s,2):QString(),storedReportId=found?text(s,3):QString(),storedMode=found?text(s,4):QString();
+            sqlite3_finalize(s);
+            if(!found||storedRunId!=runId||storedHash!=requestHash){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"CONFLICT","idempotency key does not match this agent run");return {};}
+            if(storedStatus=="COMPLETED"){exec(agentDb_,"ROLLBACK;",nullptr);return QJsonObject{{"runId",storedRunId},{"reportId",storedReportId},{"mode",storedMode},{"finished",true},{"status","COMPLETED"}};}
+            if(storedStatus!="RUNNING"){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"CONFLICT","agent run is already finished by another outcome");return {};}
+            if(status!="FAILED"){
+                sqlite3_stmt* report=nullptr;
+                if(!prepare(agentDb_,"SELECT agent_run_id,generated_by FROM agent_report_v2 WHERE id=?",&report,nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","report lookup failed");return {};}
+                sqlite3_bind_text(report,1,reportId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                const bool reportFound=sqlite3_step(report)==SQLITE_ROW;
+                const QString reportRun=reportFound?text(report,0):QString(),generatedBy=reportFound?text(report,1):QString();
+                sqlite3_finalize(report);
+                if(!reportFound||reportRun!=runId||generatedBy!=mode){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"BAD_REQUEST","reportId and mode do not match the agent run");return {};}
+            }
+            s=nullptr;
+            if(!prepare(agentDb_,"UPDATE agent_run SET status=?,finished_at=?,error=? WHERE id=? AND requester_user_id=?",&s,nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run finish failed");return {};}
+            sqlite3_bind_text(s,1,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,error.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(s)!=SQLITE_DONE||sqlite3_changes(agentDb_)!=1){sqlite3_finalize(s);exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"NOT_FOUND","agent run not found");return {};}sqlite3_finalize(s);
+            const QString idempotencyStatus=status=="FAILED"?"FAILED":"COMPLETED";
+            s=nullptr;
+            if(!prepare(agentDb_,"UPDATE agent_run_idempotency SET status=?,report_id=?,mode=?,error=?,updated_at=? WHERE requester_user_id=? AND idempotency_key=? AND run_id=? AND status='RUNNING'",&s,nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","idempotency finish failed");return {};}
+            sqlite3_bind_text(s,1,idempotencyStatus.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,reportId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,mode.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,error.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,idempotencyKey.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(s)!=SQLITE_DONE||sqlite3_changes(agentDb_)!=1){sqlite3_finalize(s);exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"CONFLICT","agent run idempotency state changed concurrently",true);return {};}sqlite3_finalize(s);
+            if(!exec(agentDb_,"COMMIT;",nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run finish commit failed");return {};}
+            return QJsonObject{{"runId",runId},{"reportId",reportId},{"mode",mode},{"finished",true},{"status",idempotencyStatus}};
+        }
         sqlite3_stmt* s=nullptr;if(!prepare(agentDb_,"UPDATE agent_run SET status=?,finished_at=?,error=? WHERE id=? AND requester_user_id=?",&s,nullptr)){oerr(e,"INTERNAL","agent run finish failed");return {};}
         sqlite3_bind_text(s,1,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,error.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,runId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
         const bool updated=sqlite3_step(s)==SQLITE_DONE;sqlite3_finalize(s);
@@ -221,7 +321,16 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         if(!exec(agentDb_,"COMMIT;",nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent report commit failed");return {};}
         const QString auditActor=runRequester.isEmpty()?"factoryguard-agent":runRequester;
         audit(auditActor,"AGENT_REPORT_CREATE","AGENT_REPORT",reportId,"SUCCESS",QString("run=%1 snapshot=%2 risk=%3 findings=%4 citations=%5").arg(runId,snapshotId,risk).arg(findings.size()).arg(citations.size()));
-        return QJsonObject{{"reportId",reportId},{"runId",runId},{"snapshotId",snapshotId},{"status","PUBLISHED"},{"publishedAt",publishedAt}};
+        QJsonObject persistedReport=report;
+        persistedReport["id"]=reportId;
+        persistedReport["runId"]=runId;
+        persistedReport["siteId"]=site;
+        persistedReport["status"]="PUBLISHED";
+        persistedReport["dataStartedAt"]=dataStartedAt;
+        persistedReport["dataEndedAt"]=dataEndedAt;
+        persistedReport["publishedAt"]=publishedAt;
+        persistedReport["coverage"]=coverage;
+        return QJsonObject{{"reportId",reportId},{"runId",runId},{"snapshotId",snapshotId},{"status","PUBLISHED"},{"publishedAt",publishedAt},{"report",persistedReport}};
     }
     if(method=="agent.situation"){
         const QString uid=p.value("requesterUserId").toString();

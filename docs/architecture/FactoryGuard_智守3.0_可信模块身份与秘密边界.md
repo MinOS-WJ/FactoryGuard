@@ -77,8 +77,8 @@ Agent 不是独立网络服务，不拥有 tool-call、自主查询、历史会�
 
 `fg-data` 必须校验：
 
-- `agent.run.begin`：调用者必须是 `fg-core`；requester 必填；requester 具有 `agent.view`，且对请求 `siteId` 有场所范围。
-- `agent.run.finish`：requester 必须是该 run 的创建者，或由明确授权的内部调度流程以同一身份完成。
+- `agent.run.begin`：调用者必须是 `fg-core`；requester 必填；requester 具有 `agent.view`，且对请求 `siteId` 有场所范围。浏览器发起的人工运行还必须携带安全 `idempotencyKey` 与规范化请求的 SHA-256；同键不能创建第二个 run。
+- `agent.run.finish`：requester 必须是该 run 的创建者，或由明确授权的内部调度流程以同一身份完成；成功完成必须提交匹配的 `reportId` 与 `mode`，并与幂等记录在同一事务更新。
 - `agent.report_create`：requester 必须是该 run 的创建者；run 的 site、snapshot、report type 必须与报告一致；报告 citations 只能引用快照事实。
 - `agent.task_upsert`：只允许 `fg-core` 的固定 Agent 逻辑调用；任务所有者固定为 `factoryguard-agent`；run 必须属于同一 site 和同一 requester。
 - Agent 不得写入险情、设备、证据、用户、权限或其他业务表。

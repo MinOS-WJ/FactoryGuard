@@ -2257,15 +2257,20 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
     bool runStarted = false;
     QString runId;
     QString requesterId;
+    QString idempotencyKey;
+    QString requestHash;
 
-    const auto finishFailedRun = [this, &runStarted, &runId, &requesterId](const QString& error) {
+    const auto finishFailedRun = [this, &runStarted, &runId, &requesterId,
+                                  &idempotencyKey, &requestHash](const QString& error) {
         if (!runStarted) return;
         try {
             callData(QStringLiteral("agent.run.finish"),
                      QJsonObject{{"requesterUserId", requesterId},
                                  {"runId", runId},
                                  {"status", QStringLiteral("FAILED")},
-                                 {"error", error.left(256)}});
+                                 {"error", error.left(256)},
+                                 {"idempotencyKey", idempotencyKey},
+                                 {"requestHash", requestHash}});
         } catch (const IpcClientError& finishError) {
             qWarning() << "failed to finish agent run" << runId << finishError.code;
         }
@@ -2296,6 +2301,18 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
             throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
                               "reportType must be situation and siteId is required"};
         }
+        const QString rawIdempotencyKey = QString::fromLatin1(
+            requestHeader(request, QByteArrayLiteral("Idempotency-Key")));
+        idempotencyKey = rawIdempotencyKey.trimmed();
+        if (rawIdempotencyKey != idempotencyKey || idempotencyKey.size() < 8
+            || !notificationIdentifier(idempotencyKey)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "Idempotency-Key must be 8 to 128 safe ASCII characters"};
+        }
+        const QJsonObject canonicalRequest{{"reportType", reportType}, {"siteId", siteId}};
+        requestHash = QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(canonicalRequest).toJson(QJsonDocument::Compact),
+            QCryptographicHash::Sha256).toHex());
         requirePermission(context, QStringLiteral("agent.view"), siteId);
 
         requesterId = context.value(QStringLiteral("user")).toObject()
@@ -2311,7 +2328,29 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
                         {"siteId", siteId},
                         {"snapshotId", snapshotId},
                         {"reportType", reportType},
-                        {"triggerType", QStringLiteral("MANUAL")}}).result;
+                        {"triggerType", QStringLiteral("MANUAL")},
+                        {"idempotencyKey", idempotencyKey},
+                        {"requestHash", requestHash}}).result;
+        if (begin.value(QStringLiteral("replayed")).toBool()) {
+            const QString reportId = begin.value(QStringLiteral("reportId")).toString();
+            const QString mode = begin.value(QStringLiteral("mode")).toString();
+            const QJsonObject replayReport = begin.value(QStringLiteral("report")).toObject();
+            if (reportId.isEmpty() || (mode != QStringLiteral("llm") && mode != QStringLiteral("rules"))
+                || replayReport.value(QStringLiteral("id")).toString() != reportId
+                || replayReport.value(QStringLiteral("runId")).toString()
+                       != begin.value(QStringLiteral("runId")).toString()
+                || replayReport.value(QStringLiteral("siteId")).toString() != siteId
+                || replayReport.value(QStringLiteral("reportType")).toString() != reportType
+                || replayReport.value(QStringLiteral("generatedBy")).toString() != mode) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                                  "replayed agent run is incomplete"};
+            }
+            return jsonResponse(QJsonObject{{"runId", begin.value(QStringLiteral("runId")).toString()},
+                                            {"reportId", reportId},
+                                            {"mode", mode},
+                                            {"report", replayReport},
+                                            {"replayed", true}});
+        }
         runId = begin.value(QStringLiteral("runId")).toString();
         if (runId.isEmpty()) {
             throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
@@ -2404,9 +2443,18 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
         const QJsonObject created =
             callData(QStringLiteral("agent.report_create"), createParams).result;
         const QString reportId = created.value(QStringLiteral("reportId")).toString();
-        if (reportId.isEmpty()) {
+        const QJsonObject persistedReport = created.value(QStringLiteral("report")).toObject();
+        if (reportId.isEmpty() || persistedReport.value(QStringLiteral("id")).toString() != reportId
+            || persistedReport.value(QStringLiteral("runId")).toString() != runId
+            || persistedReport.value(QStringLiteral("siteId")).toString() != siteId
+            || persistedReport.value(QStringLiteral("snapshotId")).toString()
+                   != snapshot.value(QStringLiteral("snapshotId")).toString()
+            || persistedReport.value(QStringLiteral("reportType")).toString() != reportType
+            || persistedReport.value(QStringLiteral("generatedBy")).toString() != reportMode
+            || persistedReport.value(QStringLiteral("status")).toString()
+                   != QStringLiteral("PUBLISHED")) {
             throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent report was not persisted"};
+                              "agent report persistence returned an incomplete view"};
         }
 
         const bool complete = snapshot.value(QStringLiteral("coverage")).toObject()
@@ -2417,6 +2465,10 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
                  QJsonObject{{"requesterUserId", requesterId},
                              {"runId", runId},
                              {"status", runStatus},
+                             {"idempotencyKey", idempotencyKey},
+                             {"requestHash", requestHash},
+                             {"reportId", reportId},
+                             {"mode", reportMode},
                              {"error", llmPathFailed
                                            ? QStringLiteral("LLM provider unavailable or report rejected")
                                            : QString()}});
@@ -2431,7 +2483,8 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
         return jsonResponse(QJsonObject{{"runId", runId},
                                         {"reportId", reportId},
                                         {"mode", reportMode},
-                                        {"report", reportResult.report}});
+                                        {"report", persistedReport},
+                                        {"replayed", false}});
     } catch (const HttpFailure& failure) {
         if (runStarted) {
             finishFailedRun(QStringLiteral("%1: %2")

@@ -95,7 +95,7 @@ POST /api/ops/modules/{name}/restart
 GET  /api/system/integrity
 POST /api/system/backup
 GET  /api/agent/situation
-POST /api/agent/reports/run
+POST /api/agent/reports/run  # 必须携带 Idempotency-Key；支持同键重放
 GET  /api/agent/reports
 GET  /api/agent/reports/{id}
 GET  /api/agent/findings

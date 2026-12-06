@@ -1149,7 +1149,7 @@ SnapshotBuilder
 - 固定计划巡检：每 5 分钟或由 root 配置的间隔。
 - 高危事件：险情创建后触发一次固定态势报告。
 - 设备/录像异常：按固定规则触发。
-- 人工运行：`POST /api/agent/reports/run`，只接受 `reportType` 和 `siteId`。
+- 人工运行：`POST /api/agent/reports/run`，请求体只接受 `reportType` 和 `siteId`，并必须携带 8–128 字符的 `Idempotency-Key` HTTP 头。
 
 产品不提供 `/api/agent/query`。Agent 不读取用户历史对话。
 
@@ -1263,8 +1263,8 @@ root 或获 `agent.provider.manage` 的账号可以配置 Responses 或 Chat Com
 | `evidence.update` | 证据状态、审计、必要时重试 | IPC 推送 `evidence.ready/failed` |
 | `recording.segment.complete` | `recording_segment`、分段审计 | IPC 推送时间轴变化 |
 | `outbox.claim / complete` | Outbox 租约与投递状态 | `fg-core` 派发，`fg-egress` 执行 LLM/Webhook/SMTP/短信 |
-| `agent.run.begin` | 记录快照哈希、报告类型和请求者 | 返回 run id |
-| `agent.run.finish` | 记录成功、降级或失败及耗时 | 不保存完整提示词或秘密 |
+| `agent.run.begin` | 幂等记录、run id、快照标识、报告类型和请求者 | 返回 run id；同键完成重放返回原报告，不重复调用 Provider |
+| `agent.run.finish` | 运行状态、幂等记录、报告 ID 和生成模式 | 不保存完整提示词或秘密 |
 | `agent.report_create` | `agent_run`、`agent_finding`、`agent_report`、`agent_report_citation`、审计 | IPC 推送报告事件 |
 | `agent.task_upsert` | 写 Agent 自身任务、置顶、优先级和运行状态 | Schema、字段白名单、状态机、范围和幂等校验 |
 | `provider.config.get / set` | 读取/保存 LLM Provider 非敏感配置 | 写审计；密钥单独管理 |
@@ -1311,7 +1311,7 @@ root 或获 `agent.provider.manage` 的账号可以配置 Responses 或 Chat Com
 - 事件合并按 `channel_id + event_type` 建立短时锁或数据库约束，避免并发创建两条险情。
 - 证据切片按 `idempotency_key` 唯一约束保证只生成一份主证据。
 - 通知按 `incident_id + event_id + channel + message_type` 建立幂等键。
-- `fg-core` 对 IPC 命令设置超时、重试和幂等键；服务端对重复命令返回缓存结果。
+- `fg-core` 对 IPC 命令设置超时、重试和幂等键；服务端对重复命令返回缓存结果。浏览器报告运行以请求者身份和 `Idempotency-Key` 为唯一键，在 `fg-data` 中原子创建幂等记录与 run；同键并发只允许一个执行者，完成后重放原 `runId/reportId/report`，不同请求哈希返回冲突。
 - 播放和下载不修改险情状态，但 C++ 必须写审计和访问计数。
 
 ### 10.4 失败矩阵

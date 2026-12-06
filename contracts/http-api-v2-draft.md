@@ -139,9 +139,18 @@ HLS 响应：
 {"reportType":"situation","siteId":"site-demo"}
 ```
 
-`reportType` 只能是 `situation`。请求对象只允许 `reportType`、`siteId` 两个字段；出现任意额外字段（包括 history、tool、query、SQL、URL、requesterUserId、userId 或其他身份字段）一律返回 `400`。请求者身份只能由 `fg-core` 根据当前会话注入，浏览器不得覆盖。
+`POST /api/agent/reports/run` 必须携带 HTTP 头 `Idempotency-Key`。键长度为 8–128，且只能包含 `[A-Za-z0-9:._-]`；缺失或含非法字符均返回 `400`。HTTP 解析器按协议去除头值外围可选空白后，应用仍校验规范化值的长度和字符集。`reportType` 只能是 `situation`。请求对象只允许 `reportType`、`siteId` 两个字段；出现任意额外字段（包括 history、tool、query、SQL、URL、requesterUserId、userId 或其他身份字段）一律返回 `400`。请求者身份只能由 `fg-core` 根据当前会话注入，浏览器不得覆盖。
 
-一次运行只生成一个 `snapshotId`，并贯穿 `agent.run.begin`、快照、报告、`agent.report_create` 和 `agent.run.finish`。`fg-core` 在 `agent.run.begin` 成功后必须保证所有退出路径都尝试调用 `agent.run.finish` 并写入 `FAILED`，包括快照构建、持久化和内部异常。
+`fg-core` 对规范化后的 `{reportType,siteId}` 计算 SHA-256 `requestHash`，并把键、哈希和请求者身份一并传给 `fg-data`。同一请求者、同一 `Idempotency-Key` 的语义固定如下：
+
+- 相同键、相同 `requestHash`、运行仍为 `RUNNING`：返回 `409 CONFLICT`，`retryable=true`，不得启动第二次快照、Provider 调用或 `agent.run`。
+- 相同键、相同 `requestHash`、运行已成功完成：返回原 `runId`、`reportId`、`mode` 和嵌入 `report`，并标记 `replayed=true`；不得再次调用 Provider 或创建报告。
+- 相同键、不同 `requestHash`、场所或报告类型：返回 `409 CONFLICT`，不得把旧结果用于新请求。
+- 同键运行已失败：返回 `409 CONFLICT`，客户端必须使用新键；失败键不得自动重启。
+
+成功响应固定包含 `replayed` 布尔值。首次执行返回 `false`，持久化成功后的重放返回 `true`。重放仍要求当前会话拥有 `agent.view` 和对目标场所的范围，但使用幂等记录中嵌入的已持久化报告，不额外要求普通报告查询的 `agent.report.view`；普通 `GET /api/agent/reports/{id}` 权限不变。
+
+一次运行只生成一个 `snapshotId`，并贯穿 `agent.run.begin`、快照、报告、`agent.report_create` 和 `agent.run.finish`。`fg-core` 在 `agent.run.begin` 成功后必须保证所有退出路径都尝试调用 `agent.run.finish` 并写入 `FAILED`，包括快照构建、持久化和内部异常。成功完成时 `agent.run.finish` 必须同时提交 `reportId` 和 `mode`，由 `fg-data` 原子更新运行状态与幂等记录。
 
 运行接口同步完成一次快照、固定提示词调用/规则降级、校验和持久化，并返回：
 
@@ -150,7 +159,8 @@ HLS 响应：
   "runId": "uuid",
   "reportId": "uuid",
   "mode": "rules",
-  "report": {}
+  "report": {},
+  "replayed": false
 }
 ```
 

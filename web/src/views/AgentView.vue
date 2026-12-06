@@ -11,6 +11,8 @@ interface RunResponse {
   runId: string
   reportId: string
   mode: 'llm' | 'rules'
+  report: AgentReport
+  replayed: boolean
 }
 
 interface SituationResponse {
@@ -41,6 +43,13 @@ const chatQuestion = ref('')
 const chatEntries = ref<ChatEntry[]>([])
 const chatting = ref(false)
 const chatPendingQuestion = ref('')
+
+function newIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `report:${crypto.randomUUID()}`
+  }
+  return `report:${Date.now()}:${Math.random().toString(36).slice(2, 14)}`
+}
 
 const canListReports = computed(() => auth.can('agent.report.view'))
 const canChat = computed(() => auth.can('agent.view') && auth.can('agent.chat.use'))
@@ -223,9 +232,10 @@ async function runReport() {
     const result = await api<RunResponse>('/api/agent/reports/run', {
       method: 'post',
       data: { reportType: 'situation', siteId: siteId.value },
+      headers: { 'Idempotency-Key': newIdempotencyKey() },
       timeout: 120_000,
     })
-    report.value = await api<AgentReport>(`/api/agent/reports/${encodeURIComponent(result.reportId)}`)
+    report.value = result.report
     await loadReports()
     ElMessage.success(result.mode === 'llm' ? 'AI 增强态势报告已生成' : '规则态势报告已生成')
   } catch (error) {

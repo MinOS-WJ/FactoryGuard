@@ -228,6 +228,13 @@ CREATE TABLE IF NOT EXISTS agent_run (
   id TEXT PRIMARY KEY, schedule_id TEXT, trigger_type TEXT NOT NULL, status TEXT NOT NULL,
   site_id TEXT NOT NULL, snapshot_id TEXT NOT NULL DEFAULT '', report_type TEXT NOT NULL DEFAULT '',
   requester_user_id TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, finished_at TEXT, error TEXT);
+CREATE TABLE IF NOT EXISTS agent_run_idempotency (
+  requester_user_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+  site_id TEXT NOT NULL, report_type TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('RUNNING','COMPLETED','FAILED')),
+  run_id TEXT NOT NULL UNIQUE, report_id TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY(requester_user_id,idempotency_key));
 CREATE TABLE IF NOT EXISTS agent_task (
   id TEXT PRIMARY KEY, agent_run_id TEXT NOT NULL, owner_service_id TEXT NOT NULL, task_type TEXT NOT NULL,
   status TEXT NOT NULL CHECK(status IN ('QUEUED','RUNNING','DONE','FAILED','CANCELLED')),
@@ -256,6 +263,7 @@ CREATE INDEX IF NOT EXISTS ix_agent_schedule_due ON agent_schedule(enabled,next_
 CREATE INDEX IF NOT EXISTS ix_agent_report_v2_site ON agent_report_v2(site_id,report_type,published_at);
 CREATE INDEX IF NOT EXISTS ix_agent_report_v2_run ON agent_report_v2(agent_run_id);
 CREATE INDEX IF NOT EXISTS ix_agent_report_v2_finding_site ON agent_report_v2_finding(site_id,created_at);
+CREATE INDEX IF NOT EXISTS ix_agent_run_idempotency_report ON agent_run_idempotency(report_id);
 )SQL";
     if (!exec(agentDb_, sql, error)) return false;
     // Old installations may predate the fixed-snapshot metadata columns on

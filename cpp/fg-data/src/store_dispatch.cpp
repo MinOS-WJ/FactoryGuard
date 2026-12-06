@@ -280,9 +280,23 @@ bool DataStore::selftest(QString* error){
     ProjectError outsiderRunError;
     methodAgent("agent.run.begin",QJsonObject{{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},{"requesterUserId",outsiderId}},outsiderRunError);
     if(outsiderRunError.code!="FORBIDDEN"){if(error)*error="out-of-scope agent run was accepted";return false;}
+    const QString runIdempotencyKey=QStringLiteral("agent-run-selftest:1");
+    const QString runRequestHash=QString(64,'a');
+    const QJsonObject idempotentRunRequest{
+        {"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},
+        {"requesterUserId","user-root"},{"idempotencyKey",runIdempotencyKey},{"requestHash",runRequestHash}
+    };
     ProjectError runError;
-    const QJsonObject run=methodAgent("agent.run.begin",QJsonObject{{"siteId","site-demo"},{"snapshotId","snapshot-selftest"},{"reportType","situation"},{"requesterUserId","user-root"}},runError);
+    const QJsonObject run=methodAgent("agent.run.begin",idempotentRunRequest,runError);
     if(runError.isError()||run.value("runId").toString().isEmpty()){if(error)*error="agent run begin failed: "+runError.message;return false;}
+    ProjectError inFlightRunError;
+    methodAgent("agent.run.begin",idempotentRunRequest,inFlightRunError);
+    if(inFlightRunError.code!="CONFLICT"||!inFlightRunError.retryable){if(error)*error="in-flight idempotent agent run was duplicated";return false;}
+    QJsonObject changedRunRequest=idempotentRunRequest;
+    changedRunRequest.insert("requestHash",QString(64,'b'));
+    ProjectError changedRunError;
+    methodAgent("agent.run.begin",changedRunRequest,changedRunError);
+    if(changedRunError.code!="CONFLICT"){if(error)*error="idempotency key was reused for a different agent request";return false;}
     ProjectError nonOwnerFinishError;
     methodAgent("agent.run.finish",QJsonObject{{"runId",run.value("runId")},{"status","DONE"},{"requesterUserId",operatorId}},nonOwnerFinishError);
     if(nonOwnerFinishError.code!="FORBIDDEN"){if(error)*error="non-owner agent run finish was accepted";return false;}
@@ -591,8 +605,66 @@ bool DataStore::selftest(QString* error){
     methodAgent("agent.tool_query",QJsonObject{{"tool","incident.list"}},legacyError);
     if(legacyError.code!="BAD_REQUEST"){if(error)*error="legacy agent tool method was not rejected";return false;}
     ProjectError finishError;
-    methodAgent("agent.run.finish",QJsonObject{{"runId",run.value("runId")},{"status","DONE"},{"requesterUserId","user-root"}},finishError);
+    methodAgent("agent.run.finish",QJsonObject{
+        {"runId",run.value("runId")},{"status","DONE"},{"requesterUserId","user-root"},
+        {"idempotencyKey",runIdempotencyKey},{"requestHash",runRequestHash},
+        {"reportId",createdReport.value("reportId")},{"mode","rules"}
+    },finishError);
     if(finishError.isError()){if(error)*error="agent run finish failed: "+finishError.message;return false;}
+    ProjectError replayRunError;
+    const QJsonObject replayedRun=methodAgent("agent.run.begin",idempotentRunRequest,replayRunError);
+    if(replayRunError.isError()||!replayedRun.value("replayed").toBool()||
+       replayedRun.value("runId").toString()!=run.value("runId").toString()||
+       replayedRun.value("reportId").toString()!=createdReport.value("reportId").toString()||
+       replayedRun.value("mode").toString()!="rules"||
+       replayedRun.value("report").toObject().value("id").toString()!=createdReport.value("reportId").toString()||
+       replayedRun.value("report").toObject().value("runId").toString()!=run.value("runId").toString()||
+       replayedRun.value("report").toObject().value("generatedBy").toString()!="rules"){
+        if(error)*error="completed agent idempotency replay failed: "+replayRunError.message;return false;
+    }
+    ProjectError replayPermissionResetError;
+    methodUsers("user.permission.set",QJsonObject{
+        {"requesterUserId","user-root"},{"userId",operatorId},{"permissionKeys",QJsonArray{"agent.view"}}
+    },replayPermissionResetError);
+    if(replayPermissionResetError.isError()){
+        if(error)*error="agent.view-only replay permission reset failed: "+replayPermissionResetError.message;return false;
+    }
+    const QString operatorRunKey=QStringLiteral("agent-run-selftest:operator");
+    const QString operatorRequestHash=QString(64,'c');
+    const QJsonObject operatorRunRequest{
+        {"siteId","site-demo"},{"snapshotId","snapshot-operator"},{"reportType","situation"},
+        {"requesterUserId",operatorId},{"idempotencyKey",operatorRunKey},{"requestHash",operatorRequestHash}
+    };
+    ProjectError operatorRunError;
+    const QJsonObject operatorRun=methodAgent("agent.run.begin",operatorRunRequest,operatorRunError);
+    if(operatorRunError.isError()||operatorRun.value("runId").toString().isEmpty()){
+        if(error)*error="agent.view-only replay fixture run failed: "+operatorRunError.message;return false;
+    }
+    QJsonObject operatorReportRequest=reportPayload;
+    operatorReportRequest.insert("runId",operatorRun.value("runId"));
+    operatorReportRequest.insert("requesterUserId",operatorId);
+    operatorReportRequest.insert("snapshotId","snapshot-operator");
+    ProjectError operatorReportError;
+    const QJsonObject operatorReport=methodAgent("agent.report_create",operatorReportRequest,operatorReportError);
+    if(operatorReportError.isError()||operatorReport.value("reportId").toString().isEmpty()){
+        if(error)*error="agent.view-only replay report create failed: "+operatorReportError.message;return false;
+    }
+    ProjectError operatorFinishError;
+    methodAgent("agent.run.finish",QJsonObject{
+        {"runId",operatorRun.value("runId")},{"status","DONE"},{"requesterUserId",operatorId},
+        {"idempotencyKey",operatorRunKey},{"requestHash",operatorRequestHash},
+        {"reportId",operatorReport.value("reportId")},{"mode","rules"}
+    },operatorFinishError);
+    if(operatorFinishError.isError()){if(error)*error="agent.view-only replay finish failed: "+operatorFinishError.message;return false;}
+    ProjectError operatorReplayError;
+    const QJsonObject operatorReplay=methodAgent("agent.run.begin",operatorRunRequest,operatorReplayError);
+    if(operatorReplayError.isError()||!operatorReplay.value("replayed").toBool()||
+       operatorReplay.value("report").toObject().value("id").toString()!=operatorReport.value("reportId").toString()){
+        if(error)*error="agent.view-only owner could not replay its report";return false;
+    }
+    ProjectError operatorReportReadError;
+    methodAgent("agent.report.get",QJsonObject{{"requesterUserId",operatorId},{"reportId",operatorReport.value("reportId")}},operatorReportReadError);
+    if(operatorReportReadError.code!="FORBIDDEN"){if(error)*error="agent.view-only replay widened ordinary report read permission";return false;}
     PeerIdentity coreIdentity;coreIdentity.module="fg-core";coreIdentity.trusted=true;
     ProjectError backupError;
     const QJsonObject backup=dispatch("system.backup",QJsonObject{{"requesterUserId","user-root"}},{},coreIdentity,backupError);

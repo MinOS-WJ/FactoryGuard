@@ -17,6 +17,7 @@ const providerBaseUrl = requiredEnv('FG_E2E_PROVIDER_BASE_URL')
 const providerModel = requiredEnv('FG_E2E_PROVIDER_MODEL')
 const providerApiKey = requiredEnv('FG_E2E_PROVIDER_API_KEY')
 const simulatorToken = requiredEnv('FG_E2E_SIMULATOR_TOKEN')
+const providerHealthUrl = new URL('/healthz', providerBaseUrl).toString()
 const limitedUsername = `${username}-limited`
 const limitedPassword = `${password}Aa1!`
 
@@ -28,7 +29,12 @@ function monitorBrowser(page: Page): string[] {
     // race. The response listener below still rejects any other 4xx/5xx.
     if (message.type() === 'error'
       && message.text() !== 'Failed to load resource: the server responded with a status of 409 (Conflict)') {
-      failures.push(`console error: ${message.text()}`)
+      // The dedicated wrong-password assertion below intentionally triggers one
+      // login 401. Chromium reports it without the request URL, so allow only
+      // that exact generic resource error in this monitored journey.
+      if (message.text() !== 'Failed to load resource: the server responded with a status of 401 (Unauthorized)') {
+        failures.push(`console error: ${message.text()}`)
+      }
     }
   })
   page.on('response', (response) => {
@@ -37,9 +43,40 @@ function monitorBrowser(page: Page): string[] {
     // fg-media returns retryable 409 until the first HLS segment exists.
     // HlsPlayer handles this as a transient startup state.
     if (response.status() === 409 && path.startsWith('/api/hls/')) return
+    // The explicit wrong-password UI check below verifies this expected 401.
+    if (response.status() === 401 && path === '/api/auth/login') return
     failures.push(`HTTP ${response.status()} ${response.request().method()} ${path}`)
   })
   return failures
+}
+
+async function expectSetupValidation(page: Page) {
+  const submit = page.getByRole('button', { name: '创建并进入控制台' })
+  const message = (text: string) => page.locator('.el-message').filter({ hasText: text }).last()
+
+  await page.getByPlaceholder('自定义 root 账号').fill('bad username')
+  await submit.click()
+  await expect(message('账号需为 3-32 位字母、数字、点、下划线或短横线')).toBeVisible()
+
+  await page.getByPlaceholder('自定义 root 账号').fill(username)
+  await submit.click()
+  await expect(message('请输入显示名称')).toBeVisible()
+
+  await page.getByPlaceholder('例如：系统管理员').fill(displayName)
+  await page.getByPlaceholder('32 位十六进制，由系统管理员分发').fill('not-a-hex-key')
+  await submit.click()
+  await expect(message('请输入 32 位十六进制初始化密钥')).toBeVisible()
+
+  await page.getByPlaceholder('32 位十六进制，由系统管理员分发').fill(bootstrapKey)
+  await page.getByPlaceholder('至少 12 位').fill('short')
+  await page.getByPlaceholder('再次输入密码').fill('short')
+  await submit.click()
+  await expect(message('密码至少需要 12 位')).toBeVisible()
+
+  await page.getByPlaceholder('至少 12 位').fill(password)
+  await page.getByPlaceholder('再次输入密码').fill(`${password}-mismatch`)
+  await submit.click()
+  await expect(message('两次输入的密码不一致')).toBeVisible()
 }
 
 async function expectNavigation(page: Page, name: string, path: string) {
@@ -92,6 +129,25 @@ async function expectLiveVideo(page: Page) {
     await page.locator('.hls-player').screenshot({ path: screenshotPath })
   }
   return { startedAt, endedAt: previous }
+}
+
+interface AgentReportPayload {
+  id: string
+  runId: string
+  siteId: string
+  snapshotId: string
+  reportType: string
+  status: string
+  generatedBy: string
+  coverage: { complete: boolean; missingSources: string[]; notes: string[] }
+}
+
+interface AgentRunPayload {
+  runId: string
+  reportId: string
+  mode: string
+  report: AgentReportPayload
+  replayed: boolean
 }
 
 interface AgentDialoguePayload {
@@ -243,14 +299,90 @@ async function generateReport(page: Page, expectedMode: 'AI 增强 · 固定快�
   await expect(page.locator('.agent-report-meta')).toContainText(expectedMode)
 }
 
+async function providerCompletionCount(page: Page): Promise<number> {
+  const response = await page.context().request.get(providerHealthUrl)
+  expect(response.status()).toBe(200)
+  const payload = await response.json() as { completionRequests?: number }
+  expect(payload.completionRequests).toEqual(expect.any(Number))
+  return payload.completionRequests as number
+}
+
+async function runReportWithKey(page: Page, idempotencyKey: string) {
+  const csrfCookie = (await page.context().cookies(baseOrigin))
+    .find((cookie) => cookie.name === 'fg_csrf')
+  expect(csrfCookie).toBeDefined()
+  return page.evaluate(async ({ key, csrfToken }) => {
+    const response = await fetch('/api/agent/reports/run', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': key,
+        'X-CSRF-Token': csrfToken,
+      },
+      body: JSON.stringify({ reportType: 'situation', siteId: 'site-demo' }),
+    })
+    return { status: response.status, body: await response.text() }
+  }, { key: idempotencyKey, csrfToken: decodeURIComponent(csrfCookie?.value || '') })
+}
+
+async function runReportsConcurrentlyWithSameKey(page: Page, idempotencyKey: string) {
+  const csrfCookie = (await page.context().cookies(baseOrigin))
+    .find((cookie) => cookie.name === 'fg_csrf')
+  expect(csrfCookie).toBeDefined()
+  const send = () => page.context().request.post(`${baseOrigin}/api/agent/reports/run`, {
+    failOnStatusCode: false,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+      'X-CSRF-Token': decodeURIComponent(csrfCookie?.value || ''),
+    },
+    data: { reportType: 'situation', siteId: 'site-demo' },
+  })
+  return Promise.all([send(), send()])
+}
+
+async function breakMockProviderCredential(page: Page) {
+  const apiKeyInput = page.getByPlaceholder('密钥已加密保存；留空表示不修改')
+  await apiKeyInput.fill(`${providerApiKey}-invalid`)
+  const saveResponse = page.waitForResponse((response) => (
+    response.request().method() === 'PUT'
+    && new URL(response.url()).pathname === '/api/agent/provider'
+  ))
+  await page.getByRole('button', { name: '保存配置', exact: true }).click()
+  expect((await saveResponse).status()).toBe(200)
+  await expect(page.getByText(`已启用 · ${providerModel}`)).toBeVisible()
+  await expect(page.getByText('密钥已加密保存', { exact: true })).toBeVisible()
+}
+
+async function setProviderEnabled(page: Page, enabled: boolean) {
+  const providerSwitch = page.locator('.provider-enable-row .el-switch')
+  const providerSwitchInput = providerSwitch.getByRole('switch')
+  if ((await providerSwitchInput.isChecked()) !== enabled) {
+    await providerSwitch.click()
+  }
+  await expect(providerSwitchInput).toBeChecked({ checked: enabled })
+  const saveResponse = page.waitForResponse((response) => (
+    response.request().method() === 'PUT'
+    && new URL(response.url()).pathname === '/api/agent/provider'
+  ))
+  await page.getByRole('button', { name: '保存配置', exact: true }).click()
+  expect((await saveResponse).status()).toBe(200)
+  if (enabled) {
+    await expect(page.getByText(`已启用 · ${providerModel}`)).toBeVisible()
+  } else {
+    await expect(page.getByText('已配置但未启用，当前使用规则报告')).toBeVisible()
+  }
+}
+
 test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back in', async ({ page }) => {
   test.setTimeout(220_000)
   const failures = monitorBrowser(page)
-
   await page.goto('/')
   await expect(page).toHaveURL(/\/setup$/)
   await expect(page.getByRole('heading', { name: '创建 root 管理员' })).toBeVisible()
 
+  await expectSetupValidation(page)
   await page.getByPlaceholder('例如：系统管理员').fill(displayName)
   await page.getByPlaceholder('32 位十六进制，由系统管理员分发').fill(bootstrapKey)
   await page.getByPlaceholder('自定义 root 账号').fill(username)
@@ -277,6 +409,69 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.locator('.agent-summary-copy')).toContainText('AI 自动化测试生成的态势摘要。')
   await expect(page.getByText('自动化测试事实', { exact: false })).toBeVisible()
   await expect(page.locator('.agent-finding').filter({ hasText: '自动化测试发现' })).toBeVisible()
+  const completionCountBeforeReplay = await providerCompletionCount(page)
+  const replayKey = `report:replay:${Date.now()}`
+  const firstRun = await runReportWithKey(page, replayKey)
+  const replayRun = await runReportWithKey(page, replayKey)
+  expect(firstRun.status).toBe(200)
+  expect(replayRun.status).toBe(200)
+  const firstRunBody = JSON.parse(firstRun.body) as AgentRunPayload
+  const replayRunBody = JSON.parse(replayRun.body) as AgentRunPayload
+  expect(firstRunBody.runId).toBeTruthy()
+  expect(firstRunBody.reportId).toBeTruthy()
+  expect(firstRunBody.replayed).toBe(false)
+  expect(firstRunBody.report.id).toBe(firstRunBody.reportId)
+  expect(firstRunBody.report.runId).toBe(firstRunBody.runId)
+  expect(firstRunBody.report.siteId).toBe('site-demo')
+  expect(firstRunBody.report.status).toBe('PUBLISHED')
+  expect(firstRunBody.report.generatedBy).toBe(firstRunBody.mode)
+  expect(firstRunBody.report.snapshotId).toBeTruthy()
+  expect(firstRunBody.report.coverage).toEqual({
+    complete: expect.any(Boolean),
+    missingSources: expect.any(Array),
+    notes: expect.any(Array),
+  })
+  expect(replayRunBody.runId).toBe(firstRunBody.runId)
+  expect(replayRunBody.reportId).toBe(firstRunBody.reportId)
+  expect(replayRunBody.mode).toBe(firstRunBody.mode)
+  expect(replayRunBody.replayed).toBe(true)
+  expect(replayRunBody.report).toEqual(firstRunBody.report)
+  expect(await providerCompletionCount(page) - completionCountBeforeReplay).toBe(1)
+
+  const completionCountBeforeConcurrent = await providerCompletionCount(page)
+  const concurrentKey = `report:concurrent:${Date.now()}`
+  const concurrentResponses = await runReportsConcurrentlyWithSameKey(page, concurrentKey)
+  const successfulConcurrent = concurrentResponses.filter((response) => response.status() === 200)
+  const conflictConcurrent = concurrentResponses.filter((response) => response.status() === 409)
+  expect(successfulConcurrent.length).toBeGreaterThanOrEqual(1)
+  expect(successfulConcurrent.length + conflictConcurrent.length).toBe(2)
+  const successfulBodies = await Promise.all(successfulConcurrent.map(async (response) => (
+    JSON.parse(await response.text()) as AgentRunPayload
+  )))
+  const executed = successfulBodies.find((body) => !body.replayed)
+  expect(executed).toBeDefined()
+  for (const body of successfulBodies) {
+    expect(body.runId).toBe(executed?.runId)
+    expect(body.reportId).toBe(executed?.reportId)
+    expect(body.mode).toBe(executed?.mode)
+    expect(body.report).toEqual(executed?.report)
+  }
+  if (conflictConcurrent.length > 0) {
+    const conflictBody = JSON.parse(await conflictConcurrent[0].text()) as {
+      error?: { code?: string; retryable?: boolean }
+    }
+    expect(conflictBody.error?.code).toBe('CONFLICT')
+    expect(conflictBody.error?.retryable).toBe(true)
+    const recovered = await runReportWithKey(page, concurrentKey)
+    expect(recovered.status).toBe(200)
+    const recoveredBody = JSON.parse(recovered.body) as AgentRunPayload
+    expect(recoveredBody.replayed).toBe(true)
+    expect(recoveredBody.runId).toBe(executed?.runId)
+    expect(recoveredBody.reportId).toBe(executed?.reportId)
+    expect(recoveredBody.report).toEqual(executed?.report)
+  }
+  expect(await providerCompletionCount(page) - completionCountBeforeConcurrent).toBe(1)
+
   const incidentId = await ingestIncident(page)
   expect(incidentId).not.toBe('')
   await expect(page.getByTestId('agent-chat-panel')).toBeVisible()
@@ -326,17 +521,28 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   }
 
   await expectNavigation(page, '系统设置', '/settings')
-  const providerSwitch = page.locator('.provider-enable-row .el-switch')
-  const providerSwitchInput = page.getByRole('switch')
-  await expect(page.getByText('已启用 · mock-agent-v1')).toBeVisible()
-  await expect(providerSwitchInput).toBeChecked()
-  await providerSwitch.click()
-  await expect(providerSwitchInput).toBeChecked({ checked: false })
-  await page.getByRole('button', { name: '保存配置', exact: true }).click()
-  await expect(page.getByText('已配置但未启用，当前使用规则报告')).toBeVisible()
+  await expect(page.getByText(`已启用 · ${providerModel}`)).toBeVisible()
+  await expect(page.getByRole('switch')).toBeChecked()
+
+  await setProviderEnabled(page, false)
+  await expectNavigation(page, '安全态势', '/agent')
+  await generateReport(page, '规则降级报告')
+
+  await expectNavigation(page, '系统设置', '/settings')
+  await setProviderEnabled(page, true)
+  await page.getByRole('button', { name: '测试已保存配置' }).click()
+  await expect(page.getByText('连接测试通过')).toBeVisible({ timeout: 30_000 })
+  await breakMockProviderCredential(page)
 
   await expectNavigation(page, '安全态势', '/agent')
-  await expect(page.getByText('规则引擎，LLM 未启用')).toBeVisible()
+  const providerState = await page.evaluate(async () => {
+    const response = await fetch('/api/agent/provider', { credentials: 'include' })
+    return { status: response.status, body: await response.text() }
+  })
+  expect(providerState.status).toBe(200)
+  const providerConfig = JSON.parse(providerState.body) as { enabled?: boolean; hasApiKey?: boolean }
+  expect(providerConfig.enabled).toBe(true)
+  expect(providerConfig.hasApiKey).toBe(true)
   await generateReport(page, '规则降级报告')
 
   await expectNavigation(page, '用户权限', '/users')
@@ -366,6 +572,11 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await page.locator('.user-chip').click()
   await page.getByRole('menuitem', { name: '退出登录' }).click()
   await expect(page).toHaveURL(/\/login$/)
+
+  await page.getByPlaceholder('请输入账号').fill(username)
+  await page.getByPlaceholder('请输入密码').fill(`${password}-wrong`)
+  await page.getByRole('button', { name: '进入安全控制台' }).click()
+  await expect(page.getByText('invalid credentials', { exact: true })).toBeVisible()
 
   await page.getByPlaceholder('请输入账号').fill(limitedUsername)
   await page.getByPlaceholder('请输入密码').fill(limitedPassword)

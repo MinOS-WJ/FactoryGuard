@@ -345,6 +345,12 @@ Agent 固定快照持久化：
 - `agent.schedule_due`
 - `agent.task_upsert`
 
+浏览器发起的 `agent.run.begin` 必须同时携带 `requesterUserId`、`siteId`、`snapshotId`、`reportType`、`triggerType=MANUAL`、`idempotencyKey` 和 `requestHash`。`idempotencyKey` 为 8–128 个安全 ASCII 字符；`requestHash` 是 `fg-core` 对规范化请求体计算的 64 位小写十六进制 SHA-256。`fg-data` 在同一个 `agent_scheduler.db` `BEGIN IMMEDIATE` 事务中插入幂等记录和 `agent_run`，并以 `(requester_user_id,idempotency_key)` 唯一约束保证并发请求只产生一个 run。
+
+`agent.run.begin` 的重放语义固定为：`RUNNING` 返回 `CONFLICT` 且 `retryable=true`；`COMPLETED` 返回原 `runId`、`reportId`、`mode`、嵌入报告和 `replayed=true`；`FAILED` 返回 `CONFLICT` 并要求新键；同键不同 `requestHash` 返回 `CONFLICT`。完成重放只要求请求者对目标报告仍有 `agent.view` 和场所范围，不得扩大普通 `agent.report.get` 的 `agent.report.view` 权限。
+
+`agent.run.finish` 只能由 run 创建者调用。带幂等键的完成必须同时提交与 run 匹配的 `reportId`、`mode` 和 `requestHash`；`fg-data` 在同一事务中更新 `agent_run` 与幂等记录。相同完成请求重放返回原完成状态，竞争性或冲突的完成结果返回 `CONFLICT`，不得覆盖首次结果。`FAILED` 不生成报告，幂等记录标记为 `FAILED`。
+
 外发邮件草稿与一次性确认：
 
 - `notification.draft.create`

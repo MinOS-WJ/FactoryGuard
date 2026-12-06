@@ -40,6 +40,35 @@ using factoryguard::core::buildRuleReport;
 
 namespace {
 
+QJsonObject persistedAgentReportFixture(const QString& reportId, const QJsonObject& params) {
+    const QString snapshotId = params.value(QStringLiteral("snapshotId")).toString();
+    const QString runId = params.value(QStringLiteral("runId")).toString();
+    const QJsonObject report{
+        {"schemaVersion", QStringLiteral("agent-report/v1")},
+        {"id", reportId},
+        {"runId", runId},
+        {"siteId", params.value(QStringLiteral("siteId")).toString()},
+        {"snapshotId", snapshotId},
+        {"reportType", params.value(QStringLiteral("reportType")).toString()},
+        {"riskLevel", params.value(QStringLiteral("riskLevel"))},
+        {"summary", params.value(QStringLiteral("summary"))},
+        {"status", QStringLiteral("PUBLISHED")},
+        {"dataStartedAt", QStringLiteral("2026-12-07T00:00:00.000Z")},
+        {"dataEndedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+        {"publishedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+        {"generatedBy", params.value(QStringLiteral("generatedBy"))},
+        {"findings", params.value(QStringLiteral("findings"))},
+        {"recommendations", params.value(QStringLiteral("recommendations"))},
+        {"citations", params.value(QStringLiteral("citations"))},
+        {"coverage", params.value(QStringLiteral("coverage"))}};
+    return QJsonObject{{"reportId", reportId},
+                       {"runId", runId},
+                       {"snapshotId", snapshotId},
+                       {"status", QStringLiteral("PUBLISHED")},
+                       {"publishedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+                       {"report", report}};
+}
+
 class TestHttpHeaders {
 public:
     enum class WellKnownHeader {
@@ -1829,7 +1858,11 @@ void CoreSelftest::agentRunRejectsExtraFieldsBeforeBegin() {
                               {"authzVersion", 1}};
     ScriptedIpcServer dataServer(
         QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
-        {{QStringLiteral("auth.validate"), context, {}, {}}});
+        {{QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("auth.validate"), context, {}, {}}});
     dataServer.start();
     QVERIFY(dataServer.waitUntilReady());
 
@@ -1839,22 +1872,47 @@ void CoreSelftest::agentRunRejectsExtraFieldsBeforeBegin() {
     QString error;
     QVERIFY2(agentServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
 
-    const HttpResult response = request(
+    const HttpResult missingKeyResponse = request(
         "POST", QStringLiteral("/api/agent/reports/run"),
         {{"Content-Type", "application/json"},
          {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
          {"X-CSRF-Token", "csrf-token"}},
-        QByteArray(R"({"reportType":"situation","siteId":"site-demo","requesterUserId":"user-root"})"),
+        QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
         agentServer.port());
-    QCOMPARE(response.status, 400);
-    QCOMPARE(QJsonDocument::fromJson(response.body).object()
+    QCOMPARE(missingKeyResponse.status, 400);
+    QCOMPARE(QJsonDocument::fromJson(missingKeyResponse.body).object()
                  .value(QStringLiteral("error")).toObject()
                  .value(QStringLiteral("code")).toString(),
              QStringLiteral("BAD_REQUEST"));
 
+    const QList<QPair<QByteArray, QByteArray>> invalidKeys{
+        {"agent", QByteArray(R"({"reportType":"situation","siteId":"site-demo"})")},
+        {"agent run 1", QByteArray(R"({"reportType":"situation","siteId":"site-demo"})")},
+        {"agent-run-1", QByteArray(R"({"reportType":"situation","siteId":"site-demo","requesterUserId":"user-root"})")},
+        {QByteArray("agent-run-") + QByteArray(120, 'x'),
+         QByteArray(R"({"reportType":"situation","siteId":"site-demo"})")},
+    };
+    for (const auto& [key, body] : invalidKeys) {
+        const HttpResult response = request(
+            "POST", QStringLiteral("/api/agent/reports/run"),
+            {{"Content-Type", "application/json"},
+             {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+             {"X-CSRF-Token", "csrf-token"},
+             {"Idempotency-Key", key}},
+            body, agentServer.port());
+        QCOMPARE(response.status, 400);
+        QCOMPARE(QJsonDocument::fromJson(response.body).object()
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(),
+                 QStringLiteral("BAD_REQUEST"));
+    }
+
     QVERIFY2(dataServer.wait(6000), "scripted data IPC server did not stop");
     QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
-    QCOMPARE(dataServer.methods, QStringList({QStringLiteral("auth.validate")}));
+    QCOMPARE(dataServer.methods,
+             QStringList({QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.validate")}));
 }
 
 void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
@@ -1878,6 +1936,26 @@ void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
                                {"status", QStringLiteral("ACKNOWLEDGED")},
                                {"occurredAt", observedAt},
                                {"channelName", QStringLiteral("通道一")}};
+    const QJsonObject replayedReport{
+        {"schemaVersion", QStringLiteral("agent-report/v1")},
+        {"id", QStringLiteral("report-1")},
+        {"runId", QStringLiteral("run-1")},
+        {"siteId", QStringLiteral("site-demo")},
+        {"snapshotId", QStringLiteral("snapshot-replayed")},
+        {"reportType", QStringLiteral("situation")},
+        {"riskLevel", QStringLiteral("high")},
+        {"summary", QStringLiteral("Replayed fixed report")},
+        {"status", QStringLiteral("PUBLISHED")},
+        {"dataStartedAt", QStringLiteral("2026-12-07T00:00:00.000Z")},
+        {"dataEndedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+        {"publishedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+        {"generatedBy", QStringLiteral("rules")},
+        {"findings", QJsonArray{}},
+        {"recommendations", QJsonArray{}},
+        {"citations", QJsonArray{}},
+        {"coverage", QJsonObject{{"complete", true}, {"missingSources", QJsonArray{}},
+                                 {"notes", QJsonArray{}}}}
+    };
 
     ScriptedIpcServer dataServer(
         QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
@@ -1891,12 +1969,46 @@ void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
                            {"createdAt", observedAt},
                            {"updatedAt", observedAt},
                            {"coverageRatio", 1.0}}}}}, {}, {}},
-         {QStringLiteral("agent.report_create"),
-          QJsonObject{{"reportId", QStringLiteral("report-1")}}, {}, {}},
+         {QStringLiteral("agent.report_create"), {}, {}, {},
+          [](const QJsonObject& request) {
+              const QJsonObject params = request.value(QStringLiteral("params")).toObject();
+              const QString snapshotId = params.value(QStringLiteral("snapshotId")).toString();
+              const QString runId = params.value(QStringLiteral("runId")).toString();
+              const QJsonObject report{{"schemaVersion", QStringLiteral("agent-report/v1")},
+                                       {"id", QStringLiteral("report-1")},
+                                       {"runId", runId},
+                                       {"siteId", QStringLiteral("site-demo")},
+                                       {"snapshotId", snapshotId},
+                                       {"reportType", QStringLiteral("situation")},
+                                       {"riskLevel", params.value(QStringLiteral("riskLevel"))},
+                                       {"summary", params.value(QStringLiteral("summary"))},
+                                       {"status", QStringLiteral("PUBLISHED")},
+                                       {"dataStartedAt", QStringLiteral("2026-12-07T00:00:00.000Z")},
+                                       {"dataEndedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+                                       {"publishedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+                                       {"generatedBy", params.value(QStringLiteral("generatedBy"))},
+                                       {"findings", params.value(QStringLiteral("findings"))},
+                                       {"recommendations", params.value(QStringLiteral("recommendations"))},
+                                       {"citations", params.value(QStringLiteral("citations"))},
+                                       {"coverage", params.value(QStringLiteral("coverage"))}};
+              return QJsonObject{{"reportId", QStringLiteral("report-1")},
+                                 {"runId", runId},
+                                 {"snapshotId", snapshotId},
+                                 {"status", QStringLiteral("PUBLISHED")},
+                                 {"publishedAt", QStringLiteral("2026-12-07T00:01:00.000Z")},
+                                 {"report", report}};
+          }},
          {QStringLiteral("agent.run.finish"),
           QJsonObject{{"runId", QStringLiteral("run-1")},
                       {"finished", true},
-                      {"status", QStringLiteral("DONE")}}, {}, {}}});
+                      {"status", QStringLiteral("DONE")}}, {}, {}},
+         {QStringLiteral("auth.validate"), context, {}, {}},
+         {QStringLiteral("agent.run.begin"),
+          QJsonObject{{"runId", QStringLiteral("run-1")},
+                      {"reportId", QStringLiteral("report-1")},
+                      {"mode", QStringLiteral("rules")},
+                      {"report", replayedReport},
+                      {"replayed", true}}, {}, {}}});
     ScriptedIpcServer deviceServer(
         QDir(runDir).filePath(QStringLiteral("factoryguard-device.sock")),
         {{QStringLiteral("device.health"),
@@ -1930,7 +2042,8 @@ void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
         "POST", QStringLiteral("/api/agent/reports/run"),
         {{"Content-Type", "application/json"},
          {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
-         {"X-CSRF-Token", "csrf-token"}},
+         {"X-CSRF-Token", "csrf-token"},
+         {"Idempotency-Key", "agent-run-2"}},
         QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
         agentServer.port());
     QCOMPARE(response.status, 200);
@@ -1938,12 +2051,44 @@ void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
     QCOMPARE(responseBody.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
     QCOMPARE(responseBody.value(QStringLiteral("reportId")).toString(), QStringLiteral("report-1"));
     QCOMPARE(responseBody.value(QStringLiteral("mode")).toString(), QStringLiteral("rules"));
+    QCOMPARE(responseBody.value(QStringLiteral("replayed")).toBool(), false);
     const QJsonObject report = responseBody.value(QStringLiteral("report")).toObject();
+    QCOMPARE(report.value(QStringLiteral("id")).toString(), QStringLiteral("report-1"));
+    QCOMPARE(report.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
+    QCOMPARE(report.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+    QCOMPARE(report.value(QStringLiteral("status")).toString(), QStringLiteral("PUBLISHED"));
     QCOMPARE(report.value(QStringLiteral("generatedBy")).toString(), QStringLiteral("rules"));
     QCOMPARE(report.value(QStringLiteral("riskLevel")).toString(), QStringLiteral("high"));
+    QCOMPARE(report.value(QStringLiteral("coverage")).toObject()
+                 .value(QStringLiteral("complete")).toBool(), true);
+    QVERIFY(!report.value(QStringLiteral("snapshotId")).toString().isEmpty());
     QCOMPARE(report.value(QStringLiteral("findings")).toArray().first().toObject()
                  .value(QStringLiteral("findingId")).toString(),
              QStringLiteral("finding-incidents"));
+
+    const HttpResult replay = request(
+        "POST", QStringLiteral("/api/agent/reports/run"),
+        {{"Content-Type", "application/json"},
+         {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
+         {"X-CSRF-Token", "csrf-token"},
+         {"Idempotency-Key", "agent-run-2"}},
+        QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
+        agentServer.port());
+    QCOMPARE(replay.status, 200);
+    const QJsonObject replayBody = QJsonDocument::fromJson(replay.body).object();
+    QCOMPARE(replayBody.value(QStringLiteral("replayed")).toBool(), true);
+    QCOMPARE(replayBody.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
+    QCOMPARE(replayBody.value(QStringLiteral("reportId")).toString(), QStringLiteral("report-1"));
+    const QJsonObject replayed = replayBody.value(QStringLiteral("report")).toObject();
+    QCOMPARE(replayed.value(QStringLiteral("id")).toString(), QStringLiteral("report-1"));
+    QCOMPARE(replayed.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
+    QCOMPARE(replayed.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+    QCOMPARE(replayed.value(QStringLiteral("snapshotId")).toString(),
+             QStringLiteral("snapshot-replayed"));
+    QCOMPARE(replayed.value(QStringLiteral("status")).toString(), QStringLiteral("PUBLISHED"));
+    QCOMPARE(replayed.value(QStringLiteral("generatedBy")).toString(), QStringLiteral("rules"));
+    QCOMPARE(replayed.value(QStringLiteral("coverage")).toObject()
+                 .value(QStringLiteral("complete")).toBool(), true);
 
     for (ScriptedIpcServer* fixture : {&dataServer, &deviceServer, &mediaServer, &opsServer}) {
         QVERIFY2(fixture->wait(8000), "scripted agent IPC server did not stop");
@@ -1952,7 +2097,8 @@ void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
     QCOMPARE(dataServer.methods,
              QStringList({QStringLiteral("auth.validate"), QStringLiteral("agent.run.begin"),
                           QStringLiteral("incident.list"), QStringLiteral("incident.detail"),
-                          QStringLiteral("agent.report_create"), QStringLiteral("agent.run.finish")}));
+                          QStringLiteral("agent.report_create"), QStringLiteral("agent.run.finish"),
+                          QStringLiteral("auth.validate"), QStringLiteral("agent.run.begin")}));
     QCOMPARE(deviceServer.methods, QStringList({QStringLiteral("device.health")}));
     QCOMPARE(mediaServer.methods, QStringList({QStringLiteral("media.status")}));
     QCOMPARE(opsServer.methods, QStringList({QStringLiteral("ops.snapshot.pull")}));
@@ -1964,6 +2110,9 @@ void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
     QCOMPARE(beginParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
     QCOMPARE(beginParams.value(QStringLiteral("reportType")).toString(), QStringLiteral("situation"));
     QCOMPARE(beginParams.value(QStringLiteral("triggerType")).toString(), QStringLiteral("MANUAL"));
+    QCOMPARE(beginParams.value(QStringLiteral("idempotencyKey")).toString(),
+             QStringLiteral("agent-run-2"));
+    QCOMPARE(beginParams.value(QStringLiteral("requestHash")).toString().size(), 64);
     const QString snapshotId = beginParams.value(QStringLiteral("snapshotId")).toString();
     QVERIFY(!QUuid::fromString(snapshotId).isNull());
 
@@ -1983,6 +2132,10 @@ void CoreSelftest::agentRunPersistsRulesReportAndCompletes() {
              QStringLiteral("user-agent"));
     QCOMPARE(finishParams.value(QStringLiteral("runId")).toString(), QStringLiteral("run-1"));
     QCOMPARE(finishParams.value(QStringLiteral("status")).toString(), QStringLiteral("DONE"));
+    QCOMPARE(finishParams.value(QStringLiteral("idempotencyKey")).toString(),
+             QStringLiteral("agent-run-2"));
+    QCOMPARE(finishParams.value(QStringLiteral("reportId")).toString(), QStringLiteral("report-1"));
+    QCOMPARE(finishParams.value(QStringLiteral("mode")).toString(), QStringLiteral("rules"));
 }
 
 void CoreSelftest::agentRunUsesProviderForLlmReport() {
@@ -2010,8 +2163,11 @@ void CoreSelftest::agentRunUsesProviderForLlmReport() {
                       {"timeoutSeconds", 30}, {"maxOutputTokens", 2048}}, {}, {}},
          {QStringLiteral("provider.secret.get"),
           QJsonObject{{"secret", QStringLiteral("test-only-secret")}}, {}, {}},
-         {QStringLiteral("agent.report_create"),
-          QJsonObject{{"reportId", QStringLiteral("report-llm")}}, {}, {}},
+         {QStringLiteral("agent.report_create"), {}, {}, {},
+          [](const QJsonObject& request) {
+              return persistedAgentReportFixture(
+                  QStringLiteral("report-llm"), request.value(QStringLiteral("params")).toObject());
+          }},
          {QStringLiteral("agent.run.finish"),
           QJsonObject{{"runId", QStringLiteral("run-llm")},
                       {"finished", true}, {"status", QStringLiteral("DONE")}}, {}, {}}});
@@ -2057,7 +2213,8 @@ void CoreSelftest::agentRunUsesProviderForLlmReport() {
         "POST", QStringLiteral("/api/agent/reports/run"),
         {{"Content-Type", "application/json"},
          {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
-         {"X-CSRF-Token", "csrf-token"}},
+         {"X-CSRF-Token", "csrf-token"},
+         {"Idempotency-Key", "agent-run-fallback"}},
         QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
         agentServer.port());
     QCOMPARE(response.status, 200);
@@ -2124,8 +2281,11 @@ void CoreSelftest::agentRunFallsBackWhenProviderReportIsInvalid() {
                       {"timeoutSeconds", 30}, {"maxOutputTokens", 2048}}, {}, {}},
          {QStringLiteral("provider.secret.get"),
           QJsonObject{{"secret", QStringLiteral("test-only-secret")}}, {}, {}},
-         {QStringLiteral("agent.report_create"),
-          QJsonObject{{"reportId", QStringLiteral("report-fallback")}}, {}, {}},
+         {QStringLiteral("agent.report_create"), {}, {}, {},
+          [](const QJsonObject& request) {
+              return persistedAgentReportFixture(
+                  QStringLiteral("report-fallback"), request.value(QStringLiteral("params")).toObject());
+          }},
          {QStringLiteral("agent.run.finish"),
           QJsonObject{{"runId", QStringLiteral("run-fallback")},
                       {"finished", true}, {"status", QStringLiteral("DEGRADED")}}, {}, {}}});
@@ -2168,7 +2328,8 @@ void CoreSelftest::agentRunFallsBackWhenProviderReportIsInvalid() {
         "POST", QStringLiteral("/api/agent/reports/run"),
         {{"Content-Type", "application/json"},
          {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
-         {"X-CSRF-Token", "csrf-token"}},
+         {"X-CSRF-Token", "csrf-token"},
+         {"Idempotency-Key", "agent-run-evidence"}},
         QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
         agentServer.port());
     QCOMPARE(response.status, 200);
@@ -2224,8 +2385,11 @@ void CoreSelftest::agentRunMarksMissingSourceDegraded() {
                            {"id", QStringLiteral("evidence-1")},
                            {"status", QStringLiteral("PENDING")},
                            {"createdAt", observedAt}}}}}, {}, {}},
-         {QStringLiteral("agent.report_create"),
-          QJsonObject{{"reportId", QStringLiteral("report-2")}}, {}, {}},
+         {QStringLiteral("agent.report_create"), {}, {}, {},
+          [](const QJsonObject& request) {
+              return persistedAgentReportFixture(
+                  QStringLiteral("report-2"), request.value(QStringLiteral("params")).toObject());
+          }},
          {QStringLiteral("agent.run.finish"),
           QJsonObject{{"runId", QStringLiteral("run-2")},
                       {"finished", true},
@@ -2259,7 +2423,8 @@ void CoreSelftest::agentRunMarksMissingSourceDegraded() {
         "POST", QStringLiteral("/api/agent/reports/run"),
         {{"Content-Type", "application/json"},
          {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
-         {"X-CSRF-Token", "csrf-token"}},
+         {"X-CSRF-Token", "csrf-token"},
+         {"Idempotency-Key", "agent-run-failure"}},
         QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
         agentServer.port());
     QCOMPARE(response.status, 200);
@@ -2351,7 +2516,8 @@ void CoreSelftest::agentRunFinishFailureDoesNotRemainRunning() {
         "POST", QStringLiteral("/api/agent/reports/run"),
         {{"Content-Type", "application/json"},
          {"Cookie", "fg_session=session-token; fg_csrf=csrf-token"},
-         {"X-CSRF-Token", "csrf-token"}},
+         {"X-CSRF-Token", "csrf-token"},
+         {"Idempotency-Key", "agent-run-persist-failure"}},
         QByteArray(R"({"reportType":"situation","siteId":"site-demo"})"),
         agentServer.port());
     QCOMPARE(response.status, 500);
@@ -3813,6 +3979,7 @@ void CoreSelftest::hlsProxyFlow() {
         validateA,
         validateA,
         validateA,
+        validateA,
         {QStringLiteral("auth.validate"), contextB, {}, {}},
     });
     dataServer.start();
@@ -3833,6 +4000,10 @@ void CoreSelftest::hlsProxyFlow() {
         {QStringLiteral("media.hls_open"),
          QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
                      {"channelId", QStringLiteral("ch-1")}}, {}, {}},
+        {QStringLiteral("media.hls_segment"), {},
+         QJsonObject{{"code", QStringLiteral("CONFLICT")},
+                     {"message", QStringLiteral("HLS playlist not ready")},
+                     {"retryable", true}}, {}},
         {QStringLiteral("media.hls_segment"),
          QJsonObject{{"sessionId", QStringLiteral("media-internal-session")},
                      {"name", QStringLiteral("index.m3u8")}}, {}, playlist},
@@ -3884,6 +4055,15 @@ void CoreSelftest::hlsProxyFlow() {
     const HttpResult forbidden = request(
         "POST", QStringLiteral("/api/channels/ch-1/hls-session"), sessionHeaders, {}, hlsPort);
     QCOMPARE(forbidden.status, 403);
+
+    const HttpResult unreadyPlaylist = request(
+        "GET", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId),
+        sessionHeaders, {}, hlsPort);
+    QCOMPARE(unreadyPlaylist.status, 409);
+    const QJsonObject unreadyError = QJsonDocument::fromJson(unreadyPlaylist.body)
+                                         .object().value(QStringLiteral("error")).toObject();
+    QCOMPARE(unreadyError.value(QStringLiteral("code")).toString(), QStringLiteral("CONFLICT"));
+    QCOMPARE(unreadyError.value(QStringLiteral("retryable")).toBool(), true);
 
     const HttpResult fetchedPlaylist = request(
         "GET", QStringLiteral("/api/hls/%1/index.m3u8").arg(proxySessionId),
@@ -3953,11 +4133,15 @@ void CoreSelftest::hlsProxyFlow() {
                           QStringLiteral("media.hls_segment"),
                           QStringLiteral("media.hls_segment"),
                           QStringLiteral("media.hls_segment"),
+                          QStringLiteral("media.hls_segment"),
                           QStringLiteral("media.hls_segment")}));
     QCOMPARE(mediaServer.requests.at(1).value(QStringLiteral("params")).toObject()
                  .value(QStringLiteral("sessionId")).toString(),
              QStringLiteral("media-internal-session"));
     QCOMPARE(mediaServer.requests.at(2).value(QStringLiteral("params")).toObject()
+                 .value(QStringLiteral("name")).toString(),
+             QStringLiteral("index.m3u8"));
+    QCOMPARE(mediaServer.requests.at(3).value(QStringLiteral("params")).toObject()
                  .value(QStringLiteral("name")).toString(),
              QStringLiteral("seg_00000.ts"));
 }

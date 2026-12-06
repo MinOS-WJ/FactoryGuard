@@ -913,17 +913,29 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                 invalid_agent = client.post(
                     "/api/agent/reports/run",
                     headers=csrf_headers,
-                    json={"reportType": "situation", "siteId": "site-demo", "tool": "forbidden"},
+                    json={"reportType": "situation", "siteId": "site-demo"},
                 )
                 if invalid_agent.status_code != 400:
                     raise SmokeError(
-                        "Agent run accepted a forbidden tool field: "
+                        "Agent run accepted a request without Idempotency-Key: "
                         f"HTTP {invalid_agent.status_code}"
+                    )
+                agent_key = f"full-flow:{secrets.token_hex(12)}"
+                agent_headers = {**csrf_headers, "Idempotency-Key": agent_key}
+                invalid_agent_fields = client.post(
+                    "/api/agent/reports/run",
+                    headers=agent_headers,
+                    json={"reportType": "situation", "siteId": "site-demo", "tool": "forbidden"},
+                )
+                if invalid_agent_fields.status_code != 400:
+                    raise SmokeError(
+                        "Agent run accepted a forbidden tool field: "
+                        f"HTTP {invalid_agent_fields.status_code}"
                     )
                 agent = _require_status(
                     client.post(
                         "/api/agent/reports/run",
-                        headers=csrf_headers,
+                        headers=agent_headers,
                         json={"reportType": "situation", "siteId": "site-demo"},
                     ),
                     200,
@@ -934,6 +946,34 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                 report_id = agent.get("reportId")
                 if not isinstance(report_id, str) or not report_id:
                     raise SmokeError("Agent report id is missing")
+                agent_report = agent.get("report")
+                if not isinstance(agent_report, dict):
+                    raise SmokeError("Agent report view is missing")
+                if (
+                    agent.get("replayed") is not False
+                    or agent_report.get("id") != report_id
+                    or agent_report.get("runId") != agent.get("runId")
+                    or agent_report.get("siteId") != "site-demo"
+                    or agent_report.get("status") != "PUBLISHED"
+                    or agent_report.get("generatedBy") != "rules"
+                    or not isinstance(agent_report.get("coverage"), dict)
+                ):
+                    raise SmokeError("Agent initial report view is incomplete or inconsistent")
+                replay = _require_status(
+                    client.post(
+                        "/api/agent/reports/run",
+                        headers=agent_headers,
+                        json={"reportType": "situation", "siteId": "site-demo"},
+                    ),
+                    200,
+                    "Agent idempotent replay",
+                )
+                if replay.get("replayed") is not True:
+                    raise SmokeError("Agent idempotent replay was not marked as replayed")
+                if replay.get("runId") != agent.get("runId") or replay.get("reportId") != report_id:
+                    raise SmokeError("Agent idempotent replay changed run or report identity")
+                if replay.get("report") != agent_report:
+                    raise SmokeError("Agent idempotent replay changed the persisted report view")
                 _require_status(client.get("/api/agent/situation"), 200, "Agent situation")
                 _require_status(client.get("/api/agent/reports"), 200, "Agent reports")
                 _require_status(
@@ -941,7 +981,10 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                 )
                 _require_status(client.get("/api/agent/findings"), 200, "Agent findings")
                 collector.wait_for("agent.report.ready", timeout=15.0)
-                print(f"[ok] Agent rules report {report_id} generated and broadcast", flush=True)
+                print(
+                    f"[ok] Agent rules report {report_id} generated, broadcast and replayed",
+                    flush=True,
+                )
 
                 integrity = _require_status(
                     client.get("/api/system/integrity"), 200, "system integrity"
