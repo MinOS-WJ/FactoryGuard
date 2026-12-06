@@ -211,14 +211,27 @@ started=1
 
 health_ok=0
 for _ in $(seq 1 100); do
-  if curl --noproxy '*' -fsS "http://$(url_host "$HOST"):$PORT/health" >/dev/null 2>&1; then
-    health_ok=1
-    break
+  if curl --noproxy '*' -fsS "http://$(url_host "$HOST"):$PORT/health" \
+      -o "$TMP_ROOT/health.json" 2>/dev/null; then
+    if "$PYTHON_BIN" -c '
+import json, sys
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+modules = payload.get("modules", [])
+raise SystemExit(not (
+    payload.get("status") == "READY"
+    and len(modules) == 7
+    and all(module.get("status") == "READY" for module in modules)
+))
+' "$TMP_ROOT/health.json"; then
+      health_ok=1
+      break
+    fi
   fi
   sleep 0.2
 done
 if (( health_ok == 0 )); then
-  echo "FactoryGuard E2E runtime did not become healthy" >&2
+  echo "FactoryGuard E2E runtime did not reach seven-module READY health" >&2
+  cat "$TMP_ROOT/health.json" >&2 2>/dev/null || true
   exit 4
 fi
 
@@ -232,6 +245,12 @@ export FG_E2E_AGENT_SCREENSHOT_PATH="$ROOT/test/artifacts/e2e/factoryguard-playw
 export FG_E2E_PROVIDER_BASE_URL="$provider_base_url"
 export FG_E2E_PROVIDER_MODEL="mock-agent-v1"
 export FG_E2E_PROVIDER_API_KEY="$mock_provider_key"
+FG_E2E_SIMULATOR_TOKEN="$(tr -d '[:space:]' < "$TMP_ROOT/data/.simulator-token")"
+if [[ -z "$FG_E2E_SIMULATOR_TOKEN" ]]; then
+  echo "simulator token was not created by the isolated runtime" >&2
+  exit 8
+fi
+export FG_E2E_SIMULATOR_TOKEN
 rm -f -- "$FG_E2E_SCREENSHOT_PATH" "$FG_E2E_AGENT_SCREENSHOT_PATH"
 
 echo "running Playwright Chromium against the real runtime"

@@ -46,6 +46,7 @@ class SmokeError(RuntimeError):
 @dataclass(frozen=True)
 class SmokeConfig:
     repo_root: Path = REPO_ROOT
+    bin_root: Path = REPO_ROOT / "test" / "build" / "linux"
     ffmpeg: Path = Path("/usr/bin/ffmpeg")
     ffprobe: Path = Path("/usr/bin/ffprobe")
     mediamtx: Path = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"
@@ -372,9 +373,7 @@ def _preflight(config: SmokeConfig) -> None:
         [*scripts, config.repo_root / "web" / "dist" / "index.html"],
         "runtime inputs",
     )
-    executables = [
-        config.repo_root / "cpp" / project / "build" / project for project in ALL_PROJECTS
-    ]
+    executables = [config.bin_root / project for project in ALL_PROJECTS]
     missing = [str(path) for path in executables if not os.access(path, os.X_OK)]
     if missing:
         raise SmokeError(f"runtime executables missing: {', '.join(missing)}")
@@ -392,8 +391,9 @@ def _load_simulator(config: SmokeConfig) -> Any:
     os.environ["FG_REPO_ROOT"] = str(config.repo_root)
     os.environ["FG_FFMPEG"] = str(config.ffmpeg)
     os.environ["FG_MEDIAMTX"] = str(config.mediamtx)
-    if str(config.repo_root) not in sys.path:
-        sys.path.insert(0, str(config.repo_root))
+    test_root = config.repo_root / "test"
+    if str(test_root) not in sys.path:
+        sys.path.insert(0, str(test_root))
     from simulators.rtsp_source import SimulatorRuntime
 
     return SimulatorRuntime(
@@ -708,6 +708,7 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
         environment = {
             **os.environ,
             "FG_REPO_ROOT": str(config.repo_root),
+            "FG_BIN_DIR": str(config.bin_root),
             "FG_DATA_DIR": str(data_dir),
             "FG_RUN_DIR": str(run_dir),
             "FG_HOST": "127.0.0.1",
@@ -1049,6 +1050,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=os.environ.get("FG_FFPROBE") or shutil.which("ffprobe") or "/usr/bin/ffprobe",
         help="ffprobe executable used only by the external black-box test",
     )
+    parser.add_argument(
+        "--bin-dir",
+        default=os.environ.get("FG_BIN_DIR") or str(REPO_ROOT / "test" / "build" / "linux"),
+        help="directory containing the seven built product executables",
+    )
     local_mediamtx = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"
     bundled_mediamtx = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"
     mediamtx_default = (
@@ -1071,6 +1077,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     config = SmokeConfig(
+        bin_root=_resolve_path(args.bin_dir, REPO_ROOT / "test" / "build" / "linux"),
         ffmpeg=_resolve_path(args.ffmpeg, Path("/usr/bin/ffmpeg")),
         ffprobe=_resolve_path(args.ffprobe, Path("/usr/bin/ffprobe")),
         mediamtx=_resolve_path(

@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Connection, DataAnalysis, DocumentChecked, Lock, Refresh, Setting, Timer } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
-import type { AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
+import type { AgentDialogue, AgentDialogueIntent, AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
 interface RunResponse {
@@ -22,6 +22,13 @@ interface ReportsResponse {
   reports: AgentReportListItem[]
 }
 
+interface ChatEntry {
+  id: string
+  question: string
+  answer?: AgentDialogue
+  error?: string
+}
+
 const auth = useAuthStore()
 const report = ref<AgentReport | null>(null)
 const reports = ref<AgentReportListItem[]>([])
@@ -30,9 +37,29 @@ const siteId = ref(auth.siteIds[0] || '')
 const loading = ref(true)
 const running = ref(false)
 const reportListUnavailable = ref(false)
+const chatQuestion = ref('')
+const chatEntries = ref<ChatEntry[]>([])
+const chatting = ref(false)
+const chatPendingQuestion = ref('')
 
 const canListReports = computed(() => auth.can('agent.report.view'))
+const canChat = computed(() => auth.can('agent.view') && auth.can('agent.chat.use'))
 const providerReady = computed(() => Boolean(provider.value?.configured && provider.value.enabled && provider.value.hasApiKey))
+const quickQuestions = [
+  '当前总体态势如何？',
+  '当前有哪些未关闭险情？',
+  '设备健康状态如何？',
+  '媒体和录像状态如何？',
+  '证据状态如何？',
+]
+const chatIntentLabels: Record<AgentDialogueIntent, string> = {
+  SITUATION_SUMMARY: '总体态势',
+  OPEN_INCIDENTS: '未关闭险情',
+  DEVICE_HEALTH: '设备健康',
+  MEDIA_HEALTH: '媒体健康',
+  EVIDENCE_STATUS: '证据状态',
+  UNKNOWN: '能力边界',
+}
 const latestReport = computed(() => reports.value[0] || report.value)
 const providerSummary = computed(() => {
   if (!auth.isRoot) {
@@ -135,6 +162,48 @@ async function loadWorkspace() {
   }
 }
 
+function chatIntentLabel(intent: AgentDialogueIntent) {
+  return chatIntentLabels[intent]
+}
+
+async function askAgent(questionOverride?: string) {
+  const question = (questionOverride ?? chatQuestion.value).trim()
+  const requestedSiteId = siteId.value
+  if (!requestedSiteId || !question || chatting.value) return
+  if ([...question].length > 500) {
+    ElMessage.warning('问题不能超过 500 个字符')
+    return
+  }
+  chatting.value = true
+  chatPendingQuestion.value = question
+  try {
+    const answer = await api<AgentDialogue>('/api/agent/chat', {
+      method: 'post',
+      data: { siteId: requestedSiteId, question },
+    })
+    if (siteId.value !== requestedSiteId) return
+    chatEntries.value.push({
+      id: `${Date.now()}-${chatEntries.value.length}`,
+      question,
+      answer,
+    })
+    if (questionOverride === undefined) chatQuestion.value = ''
+  } catch (error) {
+    if (siteId.value !== requestedSiteId) return
+    chatEntries.value.push({
+      id: `${Date.now()}-${chatEntries.value.length}`,
+      question,
+      error: errorMessage(error),
+    })
+    ElMessage.error(`问询失败：${errorMessage(error)}`)
+  } finally {
+    if (siteId.value === requestedSiteId) {
+      chatting.value = false
+      chatPendingQuestion.value = ''
+    }
+  }
+}
+
 async function selectReport(item: AgentReportListItem) {
   if (!item.id || item.id === report.value?.id) return
   loading.value = true
@@ -180,6 +249,10 @@ function onAgentEvent() {
 
 watch(siteId, () => {
   report.value = null
+  chatQuestion.value = ''
+  chatEntries.value = []
+  chatPendingQuestion.value = ''
+  chatting.value = false
   void loadWorkspace()
 })
 
@@ -199,7 +272,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
           <span class="agent-run-state" :class="{ running }"><i />{{ running ? '正在生成固定快照' : '等待生成' }}</span>
         </div>
         <h2>安全态势报告</h2>
-        <p>系统对当前授权范围执行一次固定快照采集，模型只分析已脱敏事实，并输出带 citation 的固定 JSON 报告。不接受自由对话、追加查询或自动处置。</p>
+        <p>系统对当前授权范围执行一次固定快照采集，模型只分析已脱敏事实，并输出带 citation 的固定 JSON 报告。仅支持固定意图问询；每次读取新的授权快照，不保存对话历史，不支持任意查询或自动处置。</p>
       </div>
       <div class="agent-report-actions">
         <el-select v-model="siteId" class="agent-site-select" placeholder="选择授权场所" :disabled="running || !auth.siteIds.length">
@@ -229,6 +302,76 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
         <el-icon><Timer /></el-icon>
         <div><span>最近报告</span><b>{{ latestReportMode }}</b><small>{{ latestPublishedAt ? formatDateTime(latestPublishedAt) : '尚未生成首份报告' }}</small></div>
       </article>
+    </section>
+
+    <section v-if="canChat" class="panel agent-chat-panel" data-testid="agent-chat-panel" aria-label="固定意图问询">
+      <div class="panel-head agent-chat-head">
+        <div>
+          <span>固定意图问询</span>
+          <small>每次提交重新采集当前授权快照</small>
+        </div>
+        <el-tag effect="plain">规则引擎 · 无对话历史</el-tag>
+      </div>
+      <div class="agent-chat-boundary">
+        <el-icon><Lock /></el-icon>
+        <p>仅回答总体态势、未关闭险情、设备健康、媒体健康与证据状态。问题、回答和快照均不落库；刷新页面即清除本地显示。</p>
+      </div>
+      <div v-if="chatEntries.length" class="agent-chat-history" data-testid="agent-chat-history">
+        <article v-for="entry in chatEntries" :key="entry.id" class="agent-chat-turn" data-testid="agent-chat-turn">
+          <div class="agent-chat-question" data-testid="agent-chat-question">{{ entry.question }}</div>
+          <div v-if="entry.answer" class="agent-chat-response">
+            <div class="agent-chat-meta">
+              <el-tag size="small" type="success" effect="plain" data-testid="agent-chat-intent">{{ chatIntentLabel(entry.answer.intent) }}</el-tag>
+              <span>规则引擎生成本次回答</span>
+              <code data-testid="agent-chat-snapshot" :data-snapshot-id="entry.answer.snapshotId">{{ entry.answer.snapshotId }}</code>
+            </div>
+            <p class="agent-chat-answer" data-testid="agent-chat-answer">{{ entry.answer.answer }}</p>
+            <el-alert
+              v-if="!entry.answer.coverage.complete"
+              type="warning"
+              show-icon
+              :closable="false"
+              title="本次快照覆盖不完整"
+              :description="`未覆盖来源：${entry.answer.coverage.missingSources.join('、') || '未说明'}。缺失数据不会被推断为正常或不存在。`"
+            />
+            <div class="agent-chat-citations" data-testid="agent-chat-citations">
+              <span>事实引用</span>
+              <el-tag v-for="citation in entry.answer.citations" :key="citation.factId" size="small" effect="plain">
+                {{ citation.label }} · {{ citation.factId }}
+              </el-tag>
+              <small v-if="!entry.answer.citations.length">本次回答没有事实引用</small>
+            </div>
+            <p class="agent-chat-disclosure">{{ entry.answer.disclosure }}</p>
+          </div>
+          <el-alert v-else type="error" show-icon :closable="false" title="问询未完成" :description="entry.error" />
+        </article>
+      </div>
+      <div v-if="chatting" class="agent-chat-pending" data-testid="agent-chat-pending">
+        <span class="agent-chat-question">{{ chatPendingQuestion }}</span>
+        <span>正在采集新的固定快照并校验回答…</span>
+      </div>
+      <div class="agent-chat-compose">
+        <div class="agent-chat-quick">
+          <span>快捷问题</span>
+          <button v-for="question in quickQuestions" :key="question" type="button" :disabled="chatting || !siteId" @click="askAgent(question)">
+            {{ question }}
+          </button>
+        </div>
+        <div class="agent-chat-input-row">
+          <el-input
+            v-model="chatQuestion"
+            data-testid="agent-chat-input"
+            maxlength="500"
+            show-word-limit
+            :disabled="chatting || !siteId"
+            placeholder="例如：当前有哪些未关闭险情？"
+            @keyup.enter.exact="askAgent()"
+          />
+          <el-button type="primary" :loading="chatting" :disabled="!siteId || !chatQuestion.trim()" data-testid="agent-chat-submit" @click="askAgent()">
+            提交问询
+          </el-button>
+        </div>
+      </div>
     </section>
 
     <div class="agent-workspace">
