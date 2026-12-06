@@ -128,6 +128,18 @@ AI Provider，并用 Chromium 验证登录、实时预览、AI Provider 保存�
 DeepSeek 的 `responses` 能力取决于服务端实际支持情况，不支持时必须记录为
 `BLOCKED/N/A`，不得用 mock 结果替代。
 
+OpenAI-compatible Provider 双模式矩阵：
+
+```bash
+./test/scripts/test_provider_matrix_linux.sh
+```
+
+该脚本先执行 `verify_linux.sh` 生成七模块和 Vue 产物，再分别以 loopback mock
+Provider 验证 `chat_completions`、`responses` 的成功探针、错误密钥、上游拒绝、
+自动规则降级、恢复、同键重放不重复调用 Provider，并扫描临时数据/运行目录中的
+密钥泄漏。mock 矩阵通过只证明当前代码链路，不代表真实 DeepSeek 或企业 Provider
+已联调。
+
 重型质量门禁：
 
 ```bash

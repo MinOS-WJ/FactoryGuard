@@ -57,11 +57,15 @@ FG_E2E_HOST=127.0.0.3 FG_E2E_PORT=20000 ./test/scripts/test_web_e2e.sh
 `test/e2e/console.spec.ts` 当前覆盖一条完整桌面端用户旅程，并使用真实测试流：
 
 - 首次打开自动进入 root 初始化页；
+- 初始化页逐项验证非法 root 账号、空显示名、非法 bootstrap key、短密码和确认密码不一致提示；
 - 使用 bootstrap key 创建 root 管理员；
 - 登录后 Dashboard 显示实时 WebSocket 连接正常；
 - 设置页确认七个独立 C++ 模块全部正常；
 - 设置页配置 loopback AI Provider，保存并测试连接，确认 `密钥已加密保存`、密钥输入框清空且 `/api/agent/provider` 响应不含密钥；
+- 验证 Provider 关闭后恢复规则报告、再次启用、保存配置测试，以及凭据失效后仍自动规则降级；
 - 安全态势页生成 AI 增强报告，确认固定快照模式、摘要、finding 和 citation 来自 Provider 响应；
+- 使用同一 `Idempotency-Key` 顺序重放和并发请求，确认只调用一次 Provider、并发只产生一个执行结果，冲突请求可重试并最终重放原报告；
+- 断言 mock Provider 的 completion 调用计数，分别验证顺序重放和同键并发均未重复计费式调用；
 - 保存 AI 报告截图到 `test/artifacts/e2e/factoryguard-playwright-agent.png`；
 - 关闭 AI Provider 后再次生成报告，确认自动使用规则降级报告；
 - 用户权限页确认 root 账号和权限展示；
@@ -70,32 +74,35 @@ FG_E2E_HOST=127.0.0.3 FG_E2E_PORT=20000 ./test/scripts/test_web_e2e.sh
 - 连续观察 50 秒，跨越源文件 40 秒循环边界，确认推流循环后播放不中断；
 - 保存播放器截图到 `test/artifacts/e2e/factoryguard-playwright-live.png`；
 - 设备页执行 ONVIF 发现，确认模拟设备 `东门网络摄像机 01` 可见且为已纳管状态；
+- Provider 凭据失效期间继续完成实时预览、页面导航、退出和重新登录，确认 AI 故障不阻断其他主链；
 - 设备、险情、Agent、运维和审计页面导航及核心内容；
 - 退出登录；
 - 使用新 root 账号重新登录；
 - 页面 reload 后会话保持；
 - 监听浏览器 `pageerror`、console error 和同源 HTTP 4xx/5xx。
 
-HLS 首分片生成前的 `/api/hls/*` `409` 是 `fg-media` 的可重试启动状态，测试只忽略该路径的 409；其他接口的 409、任何同源 4xx/5xx 和未处理前端错误都会失败。
+HLS 首分片生成前的 `/api/hls/*` `409` 是 `fg-media` 的可重试启动状态，真实 E2E 旅程只容忍该路径的启动期 409；其他接口的 409、任何意外同源 4xx/5xx 和未处理前端错误都会失败。409 响应结构、`CONFLICT`、`retryable=true` 以及随后同会话恢复 200 已由 `CoreSelftest::hlsProxyFlow` 用确定性 IPC 夹具验证，不再依赖 E2E 时序碰巧命中。
 
 AI Provider 只用于确定性自动测试，不代表真实厂商联调。真实 Provider 的超时、非法输出、不可用和 tool 字段拒绝由 `fg-core`、`fg-egress` CTest 覆盖；浏览器 E2E 覆盖启用 AI、成功报告、密钥边界和关闭 AI 后的规则降级。
 
 ## 4. 实测结果
 
-2026-12-04 在 Ubuntu 26.04.1 x86_64 工作区执行 AI 交互扩展后的完整旅程：
+2026-12-07 在 Ubuntu 26.04.1 x86_64 工作区执行幂等、安全校验和 AI 交互扩展后的完整旅程：
 
 ```bash
 FG_MEDIAMTX=/home/fgdev/workspace/deps/mediamtx \
   ./test/scripts/test_web_e2e.sh
 ```
 
-结果为 Playwright `1 passed (1.2m)`。运行期间确认：
+结果为 Playwright `1 passed (约 1.0m)`。运行期间确认：
 
 - 单路 RTSP 模拟器持续输出 1280x720 H.264+AAC 测试流；
 - 浏览器经真实 `fg-core -> fg-media -> RTSP/HLS` 链路解码 1280x720 画面；
 - 连续 50 秒采样中每个 5 秒窗口都向前播放，累计媒体时间增长超过 40 秒并跨过测试素材循环边界；
 - ONVIF 发现模拟设备 `东门网络摄像机 01`，状态为已纳管；
 - AI Provider 保存、连接测试、加密密钥不泄露到 API/页面/临时 data/run 文件；
+- 初始化字段校验、错误口令、Provider 关闭/再启用、凭据失效和规则降级均符合页面提示；
+- 同键顺序重放与同键并发只产生一个 Agent run，Provider completion 调用计数只增加一次；
 - AI 固定快照报告包含摘要、finding 和 citation，关闭 Provider 后规则报告自动接替；
 - 初始化、七进程健康、鉴权、页面导航、登出、重新登录和 reload 会话保持全部通过；
 - 浏览器未记录未处理异常、console error 或意外同源 4xx/5xx。
