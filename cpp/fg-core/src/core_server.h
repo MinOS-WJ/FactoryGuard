@@ -22,6 +22,8 @@ class QWebSocket;
 
 namespace factoryguard::core {
 
+struct AgentSnapshotBuildResult;
+
 class CoreServer final : public QObject {
     Q_OBJECT
 
@@ -50,6 +52,7 @@ private:
 
     QHttpServerResponse health() const;
     QJsonObject operationalHealthSnapshot() const;
+    QJsonObject refreshOperationalHealth() const;
     QHttpServerResponse bootstrapStatus() const;
     QHttpServerResponse bootstrapRoot(const QHttpServerRequest& request);
     QHttpServerResponse login(const QHttpServerRequest& request);
@@ -91,6 +94,7 @@ private:
     QHttpServerResponse agentReports(const QHttpServerRequest& request);
     QHttpServerResponse agentReport(const QHttpServerRequest& request, const QString& reportId);
     QHttpServerResponse agentFindings(const QHttpServerRequest& request);
+    QHttpServerResponse agentChat(const QHttpServerRequest& request);
     QHttpServerResponse runAgentReport(const QHttpServerRequest& request);
     QHttpServerResponse agentProvider(const QHttpServerRequest& request);
     QHttpServerResponse updateAgentProvider(const QHttpServerRequest& request);
@@ -112,6 +116,10 @@ private:
     IpcReply callOps(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callEgress(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callSupervisor(const QString& method, const QJsonObject& params = {}) const;
+    AgentSnapshotBuildResult collectAgentSnapshot(const QJsonObject& context,
+                                                   const QString& requesterId,
+                                                   const QString& siteId,
+                                                   const QString& snapshotId) const;
     QDateTime hlsNow() const;
     void pruneHlsSessions();
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;

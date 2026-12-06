@@ -117,6 +117,7 @@ HLS 响应：
 | Method | Path | Permission |
 | --- | --- | --- |
 | GET | `/api/agent/situation` | `agent.view` + site scope |
+| POST | `/api/agent/chat` | `agent.view` + `agent.chat.use` + site scope |
 | POST | `/api/agent/reports/run` | `agent.view` + site scope |
 | GET | `/api/agent/reports` | `agent.report.view` |
 | GET | `/api/agent/reports/{id}` | `agent.report.view` + scope |
@@ -164,9 +165,24 @@ HLS 响应：
 `fg-egress` 不可用时返回确定性的规则报告，`mode`/`generatedBy` 为 `rules`。
 Provider 写入接口只接受固定字段，读取接口只返回配置摘要和“是否已配置密钥”，
 不得回传明文密钥。`hasApiKey` 表示写入/保留旧密文后的最终持久化状态：未提交新密钥
-但已有旧密文时必须为 `true`。Provider 测试只验证 allow-list 内的连接和鉴权，不得发送业务数据。
+但已有旧密文时必须为 `true`。Provider 测试只验证 allow-list 内的连接和鉴权，不得发送业务数据；
+只有上游模型内容去除首尾空白后严格等于 `OK` 才返回 200，否则返回 HTTP 502
+`PROVIDER_PROBE_REJECTED`，且响应不得回显模型原文。
 
-v2 删除 `/api/agent/query` 和所有 tool/context API。Agent 细节见 `agent-snapshot-v1.md`。
+固定意图问询 `/api/agent/chat` 只接受：
+
+```json
+{"siteId":"site-demo","question":"当前有哪些未关闭险情？"}
+```
+
+请求字段只允许 `siteId`、`question`；`question` 去除首尾空白后按 Unicode code point
+计为 1 到 500 个字符。服务端每次请求生成新的 `snapshotId`，不接收历史、tool、SQL、
+URL、身份或其他任意查询字段。响应为 `agent-dialogue/v1`，固定包含 `intent`、`answer`、
+`facts`、`citations`、`coverage`、`generatedBy` 和 `disclosure`；输出事实与 citation
+必须逐项来自本轮快照。问询正文不持久化，不写入普通日志或审计详情。
+
+v2 删除开放 `/api/agent/query` 和所有 tool/context API；固定意图问询不是任意查询入口。
+Agent 细节见 `agent-snapshot-v1.md` 和自然语言 Agent 设计文档。
 
 ## 8. WebSocket
 

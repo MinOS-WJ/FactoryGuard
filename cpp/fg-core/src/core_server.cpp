@@ -1,6 +1,7 @@
 #include "core_server.h"
 #include "outbox_worker.h"
 
+#include "agent_dialogue.h"
 #include "agent_report.h"
 #include "http_headers_compat.h"
 #include "agent_snapshot.h"
@@ -578,6 +579,8 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QString& incidentId, const QHttpServerRequest& request) {
                       return incidentDetail(request, incidentId);
                   });
+    server_.route(QStringLiteral("/api/agent/chat"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return agentChat(request); });
     server_.route(QStringLiteral("/api/agent/reports/run"), QHttpServerRequest::Method::Post,
                   [this](const QHttpServerRequest& request) { return runAgentReport(request); });
     server_.route(QStringLiteral("/api/agent/situation"), QHttpServerRequest::Method::Get,
@@ -937,6 +940,19 @@ QJsonObject CoreServer::operationalHealthSnapshot() const {
                        {"moduleErrors", moduleErrors}};
 }
 
+QJsonObject CoreServer::refreshOperationalHealth() const {
+    const QJsonObject snapshot = operationalHealthSnapshot();
+    try {
+        callOps(QStringLiteral("ops.ingest_health"),
+                QJsonObject{{"source", QString::fromLatin1(kModuleName)},
+                            {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                            {"modules", snapshot.value(QStringLiteral("moduleHealth")).toObject()}});
+    } catch (const IpcClientError&) {
+        // Health reporting must remain available while fg-ops is down.
+    }
+    return snapshot;
+}
+
 QHttpServerResponse CoreServer::health() const {
     if (m1TestFixtures_ || !dataClient_) {
         return jsonResponse(QJsonObject{
@@ -949,15 +965,7 @@ QHttpServerResponse CoreServer::health() const {
         });
     }
 
-    const QJsonObject snapshot = operationalHealthSnapshot();
-    try {
-        callOps(QStringLiteral("ops.ingest_health"),
-                QJsonObject{{"source", QString::fromLatin1(kModuleName)},
-                            {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-                            {"modules", snapshot.value(QStringLiteral("moduleHealth")).toObject()}});
-    } catch (const IpcClientError&) {
-        // Health reporting must remain available while fg-ops is down.
-    }
+    const QJsonObject snapshot = refreshOperationalHealth();
 
     return jsonResponse(QJsonObject{
         {"status", snapshot.value(QStringLiteral("degraded")).toBool()
@@ -2006,19 +2014,8 @@ QHttpServerResponse CoreServer::opsStatus(const QHttpServerRequest& request) {
     try {
         const QJsonObject context = requireSession(request);
         requirePermission(context, QStringLiteral("ops.server.view"));
-        QJsonObject snapshot = callOps(QStringLiteral("ops.status")).result;
-        if (snapshot.value(QStringLiteral("modules")).toArray().isEmpty()) {
-            const QJsonObject health = operationalHealthSnapshot();
-            try {
-                callOps(QStringLiteral("ops.ingest_health"),
-                        QJsonObject{{"source", QString::fromLatin1(kModuleName)},
-                                    {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-                                    {"modules", health.value(QStringLiteral("moduleHealth")).toObject()}});
-            } catch (const IpcClientError&) {
-                // Return the live ops snapshot even if inventory reporting races a restart.
-            }
-            snapshot = callOps(QStringLiteral("ops.status")).result;
-        }
+        refreshOperationalHealth();
+        const QJsonObject snapshot = callOps(QStringLiteral("ops.status")).result;
         const bool detail = hasPermission(context, QStringLiteral("ops.server.detail"));
         return jsonResponse(detail ? snapshot : redactOperationalValue(snapshot).toObject());
     } catch (const HttpFailure& failure) {
@@ -2106,6 +2103,147 @@ QHttpServerResponse CoreServer::restartModule(const QHttpServerRequest& request,
     }
 }
 
+AgentSnapshotBuildResult CoreServer::collectAgentSnapshot(
+    const QJsonObject& context, const QString& requesterId, const QString& siteId,
+    const QString& snapshotId) const {
+    AgentSnapshotInput snapshotInput;
+    snapshotInput.context = context;
+    snapshotInput.snapshotId = snapshotId;
+    snapshotInput.siteId = siteId;
+    snapshotInput.generatedAt = QDateTime::currentDateTimeUtc();
+
+    try {
+        const QJsonObject incidentsResult = callData(
+            QStringLiteral("incident.list"),
+            QJsonObject{{"requesterUserId", requesterId},
+                        {"siteId", siteId},
+                        {"limit", 50}}).result;
+        snapshotInput.incidents = incidentsResult.value(QStringLiteral("incidents")).toArray();
+        snapshotInput.dataSourceAvailable = true;
+
+        QJsonArray evidence;
+        for (const QJsonValue& value : snapshotInput.incidents) {
+            const QJsonObject incident = value.toObject();
+            const QString incidentId = incident.value(QStringLiteral("id")).toString();
+            const QString severity = incident.value(QStringLiteral("severity")).toString();
+            if (incidentId.isEmpty()
+                || (severity != QStringLiteral("high")
+                    && severity != QStringLiteral("critical"))) {
+                continue;
+            }
+            const QJsonObject detail = callData(
+                QStringLiteral("incident.detail"),
+                QJsonObject{{"requesterUserId", requesterId},
+                            {"incidentId", incidentId}}).result;
+            for (const QJsonValue& evidenceValue
+                 : detail.value(QStringLiteral("evidence")).toArray()) {
+                QJsonObject item = evidenceValue.toObject();
+                item.insert(QStringLiteral("incidentId"), incidentId);
+                evidence.append(item);
+            }
+        }
+        snapshotInput.evidence = evidence;
+    } catch (const IpcClientError& error) {
+        snapshotInput.dataSourceAvailable = false;
+        snapshotInput.incidents = {};
+        snapshotInput.evidence = {};
+        snapshotInput.notes.append(QStringLiteral("fg-data source unavailable (%1)")
+                                       .arg(error.code.left(64)));
+    }
+
+    try {
+        const QJsonObject deviceResult = callDevice(
+            QStringLiteral("device.health"), QJsonObject{{"siteId", siteId}}).result;
+        snapshotInput.devices = deviceResult.value(QStringLiteral("data")).toArray();
+        snapshotInput.deviceSourceAvailable = true;
+    } catch (const IpcClientError& error) {
+        snapshotInput.notes.append(QStringLiteral("fg-device source unavailable (%1)")
+                                       .arg(error.code.left(64)));
+    }
+
+    try {
+        snapshotInput.mediaStatus = callMedia(QStringLiteral("media.status")).result;
+        snapshotInput.mediaSourceAvailable = true;
+    } catch (const IpcClientError& error) {
+        snapshotInput.notes.append(QStringLiteral("fg-media source unavailable (%1)")
+                                       .arg(error.code.left(64)));
+    }
+
+    try {
+        snapshotInput.opsSnapshot = callOps(QStringLiteral("ops.snapshot.pull")).result;
+        snapshotInput.moduleHealth = snapshotInput.opsSnapshot
+                                         .value(QStringLiteral("modules")).toArray();
+        snapshotInput.opsSourceAvailable = true;
+    } catch (const IpcClientError& error) {
+        snapshotInput.notes.append(QStringLiteral("fg-ops source unavailable (%1)")
+                                       .arg(error.code.left(64)));
+    }
+
+    return buildAgentSnapshot(snapshotInput);
+}
+
+QHttpServerResponse CoreServer::agentChat(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requirePermission(context, QStringLiteral("agent.view"));
+        requirePermission(context, QStringLiteral("agent.chat.use"));
+
+        const QJsonObject body = parseJsonObject(request);
+        requireAllowedFields(body, {QStringLiteral("siteId"), QStringLiteral("question")});
+        if (body.size() != 2) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "body must contain only siteId and question"};
+        }
+        const QString siteId = body.value(QStringLiteral("siteId")).toString().trimmed();
+        const QString question = body.value(QStringLiteral("question")).toString().trimmed();
+        if (siteId.isEmpty() || siteId.size() > 128
+            || !body.value(QStringLiteral("siteId")).isString()
+            || !body.value(QStringLiteral("question")).isString()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "siteId and question must be strings"};
+        }
+        const qsizetype questionCodePoints = question.toUcs4().size();
+        if (questionCodePoints < 1 || questionCodePoints > 500) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "question must contain between 1 and 500 characters"};
+        }
+        requirePermission(context, QStringLiteral("agent.view"), siteId);
+        requirePermission(context, QStringLiteral("agent.chat.use"), siteId);
+
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        if (requesterId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                              "authenticated user is required"};
+        }
+        const QString snapshotId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const AgentSnapshotBuildResult snapshotResult = collectAgentSnapshot(
+            context, requesterId, siteId, snapshotId);
+        if (!snapshotResult.error.isEmpty() || snapshotResult.snapshot.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent snapshot could not be built"};
+        }
+        const AgentDialogueBuildResult dialogueResult =
+            buildAgentDialogue(snapshotResult.snapshot, question);
+        if (!dialogueResult.error.isEmpty() || dialogueResult.dialogue.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent dialogue could not be built"};
+        }
+        const AgentDialogueValidation validation =
+            validateAgentDialogue(dialogueResult.dialogue, snapshotResult.snapshot);
+        if (!validation.valid) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
+                              "agent dialogue validation failed"};
+        }
+        return jsonResponse(dialogueResult.dialogue);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
 QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request) {
     bool runStarted = false;
     QString runId;
@@ -2172,80 +2310,8 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
         }
         runStarted = true;
 
-        AgentSnapshotInput snapshotInput;
-        snapshotInput.context = context;
-        snapshotInput.snapshotId = snapshotId;
-        snapshotInput.siteId = siteId;
-        snapshotInput.generatedAt = QDateTime::currentDateTimeUtc();
-
-        try {
-            const QJsonObject incidentsResult = callData(
-                QStringLiteral("incident.list"),
-                QJsonObject{{"requesterUserId", requesterId},
-                            {"siteId", siteId},
-                            {"limit", 50}}).result;
-            snapshotInput.incidents = incidentsResult.value(QStringLiteral("incidents")).toArray();
-            snapshotInput.dataSourceAvailable = true;
-
-            QJsonArray evidence;
-            for (const QJsonValue& value : snapshotInput.incidents) {
-                const QJsonObject incident = value.toObject();
-                const QString incidentId = incident.value(QStringLiteral("id")).toString();
-                const QString severity = incident.value(QStringLiteral("severity")).toString();
-                if (incidentId.isEmpty()
-                    || (severity != QStringLiteral("high")
-                        && severity != QStringLiteral("critical"))) {
-                    continue;
-                }
-                const QJsonObject detail = callData(
-                    QStringLiteral("incident.detail"),
-                    QJsonObject{{"requesterUserId", requesterId},
-                                {"incidentId", incidentId}}).result;
-                for (const QJsonValue& evidenceValue
-                     : detail.value(QStringLiteral("evidence")).toArray()) {
-                    QJsonObject item = evidenceValue.toObject();
-                    item.insert(QStringLiteral("incidentId"), incidentId);
-                    evidence.append(item);
-                }
-            }
-            snapshotInput.evidence = evidence;
-        } catch (const IpcClientError& error) {
-            snapshotInput.dataSourceAvailable = false;
-            snapshotInput.incidents = {};
-            snapshotInput.evidence = {};
-            snapshotInput.notes.append(QStringLiteral("fg-data source unavailable (%1)")
-                                           .arg(error.code.left(64)));
-        }
-
-        try {
-            const QJsonObject deviceResult = callDevice(
-                QStringLiteral("device.health"), QJsonObject{{"siteId", siteId}}).result;
-            snapshotInput.devices = deviceResult.value(QStringLiteral("data")).toArray();
-            snapshotInput.deviceSourceAvailable = true;
-        } catch (const IpcClientError& error) {
-            snapshotInput.notes.append(QStringLiteral("fg-device source unavailable (%1)")
-                                           .arg(error.code.left(64)));
-        }
-
-        try {
-            snapshotInput.mediaStatus = callMedia(QStringLiteral("media.status")).result;
-            snapshotInput.mediaSourceAvailable = true;
-        } catch (const IpcClientError& error) {
-            snapshotInput.notes.append(QStringLiteral("fg-media source unavailable (%1)")
-                                           .arg(error.code.left(64)));
-        }
-
-        try {
-            snapshotInput.opsSnapshot = callOps(QStringLiteral("ops.snapshot.pull")).result;
-            snapshotInput.moduleHealth = snapshotInput.opsSnapshot
-                                             .value(QStringLiteral("modules")).toArray();
-            snapshotInput.opsSourceAvailable = true;
-        } catch (const IpcClientError& error) {
-            snapshotInput.notes.append(QStringLiteral("fg-ops source unavailable (%1)")
-                                           .arg(error.code.left(64)));
-        }
-
-        const AgentSnapshotBuildResult snapshotResult = buildAgentSnapshot(snapshotInput);
+        const AgentSnapshotBuildResult snapshotResult =
+            collectAgentSnapshot(context, requesterId, siteId, snapshotId);
         if (!snapshotResult.error.isEmpty() || snapshotResult.snapshot.isEmpty()) {
             throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
                               "agent snapshot could not be built"};
@@ -2476,12 +2542,18 @@ QHttpServerResponse CoreServer::testAgentProvider(const QHttpServerRequest& requ
                 {"timeoutSeconds", config.value(QStringLiteral("timeoutSeconds")).toInt()},
                 {"maxOutputTokens", std::min(32, config.value(QStringLiteral("maxOutputTokens")).toInt())}
             }).result;
+        const QString probeContent = providerResult.value(QStringLiteral("content")).toString();
+        if (probeContent.trimmed() != QStringLiteral("OK")) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadGateway,
+                              "PROVIDER_PROBE_REJECTED",
+                              "provider probe did not return the required OK marker"};
+        }
         return jsonResponse(QJsonObject{
             {"ok", true},
             {"providerMode", config.value(QStringLiteral("providerMode")).toString()},
             {"model", config.value(QStringLiteral("model")).toString()},
             {"statusCode", providerResult.value(QStringLiteral("statusCode")).toInt()},
-            {"outputBytes", providerResult.value(QStringLiteral("content")).toString().toUtf8().size()}
+            {"outputBytes", probeContent.toUtf8().size()}
         });
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);

@@ -29,6 +29,7 @@ The code-owned catalog is seeded into `fg-data`. Root implicitly owns all permis
 | shift | shift.manage | yes | no |
 | rule | event_rule.manage | yes | no |
 | agent | agent.view | no | no |
+| agent | agent.chat.use | no | no |
 | agent | agent.report.view | no | no |
 | agent | agent.finding.view | no | no |
 | agent | agent.schedule.manage | yes | no |
@@ -52,6 +53,7 @@ The code-owned catalog is seeded into `fg-data`. Root implicitly owns all permis
 
 Dependency rules enforced by the C++ product runtime (`fg-core` and `fg-data`):
 
+- `agent.chat.use` must be granted together with `agent.view` and a matching site scope; neither permission implies the other.
 - `ops.server.detail` and `ops.media.view` require `ops.server.view` as the entry permission.
 - Evidence download requires `evidence.view` and `evidence.export` plus site scope.
 - Media preview uses `media.preview.view` plus site scope; `ops.server.view` never grants media access.
