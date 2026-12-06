@@ -85,6 +85,26 @@ QJsonObject call(QLocalSocket& socket, const QString& method, QJsonObject params
     return {};
 }
 
+QJsonObject readResponse(QLocalSocket& socket, int timeoutMs = 4000) {
+    QByteArray buffer;
+    const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + timeoutMs;
+    while (QDateTime::currentMSecsSinceEpoch() < deadline) {
+        buffer.append(socket.readAll());
+        if (buffer.size() >= 8) {
+            const quint32 length = static_cast<quint8>(buffer[4])
+                | (static_cast<quint32>(static_cast<quint8>(buffer[5])) << 8)
+                | (static_cast<quint32>(static_cast<quint8>(buffer[6])) << 16)
+                | (static_cast<quint32>(static_cast<quint8>(buffer[7])) << 24);
+            if (buffer.size() >= static_cast<qsizetype>(8 + length)) {
+                return QJsonDocument::fromJson(buffer.mid(8, length)).object();
+            }
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        if (buffer.isEmpty()) QTest::qWait(10);
+    }
+    return {};
+}
+
 class SmtpFixtureProcess final {
 public:
     SmtpFixtureProcess() = default;
@@ -290,6 +310,8 @@ private slots:
     void protocolAllowlistAndPermissions();
     void webhookTransport();
     void llmTransport();
+    void llmProviderInputMatrix();
+    void concurrentLlmCallsDoNotCrossProviderState();
     void smtpTransport();
     void smsTransport();
     void malformedFrameIsRejected();
@@ -813,6 +835,230 @@ void EgressSelftest::smsTransport() {
 
     response = call(socket, "shutdown");
     QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+}
+
+void EgressSelftest::llmProviderInputMatrix() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
+    QString error;
+    QVERIFY2(service.setAllowedOrigins({QStringLiteral("https://provider.example:443")}, &error),
+             qPrintable(error));
+    QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
+    QLocalSocket socket;
+    socket.connectToServer(service.socketPath());
+    QVERIFY2(socket.waitForConnected(2000), qPrintable(socket.errorString()));
+
+    const QJsonObject valid{
+        {"baseUrl", QStringLiteral("https://provider.example/v1")},
+        {"providerMode", QStringLiteral("chat_completions")},
+        {"model", QStringLiteral("deepseek-chat")},
+        {"apiKey", QStringLiteral("provider-key")},
+        {"prompt", QStringLiteral("Return a bounded test response.")},
+        {"timeoutSeconds", 30},
+        {"maxOutputTokens", 32}
+    };
+    const QString maxModel = QStringLiteral("m") + QString(199, QChar('a'));
+    const QString tooLongPrompt(640 * 1024 + 1, QChar('p'));
+    struct InvalidCase {
+        const char* name;
+        QJsonObject body;
+        const char* expectedCode;
+    };
+    QList<InvalidCase> cases{
+        {"unsupported provider mode", valid, "BAD_REQUEST"},
+        {"non-string provider mode", valid, "BAD_REQUEST"},
+        {"remote plain HTTP", valid, "FORBIDDEN"},
+        {"base URL userinfo", valid, "FORBIDDEN"},
+        {"base URL query", valid, "FORBIDDEN"},
+        {"base URL fragment", valid, "FORBIDDEN"},
+        {"base URL path traversal", valid, "FORBIDDEN"},
+        {"base URL non-ASCII path", valid, "FORBIDDEN"},
+        {"empty model", valid, "BAD_REQUEST"},
+        {"invalid model", valid, "BAD_REQUEST"},
+        {"too-long model", valid, "BAD_REQUEST"},
+        {"empty API key", valid, "BAD_REQUEST"},
+        {"space in API key", valid, "BAD_REQUEST"},
+        {"control in API key", valid, "BAD_REQUEST"},
+        {"non-ASCII API key", valid, "BAD_REQUEST"},
+        {"too-long API key", valid, "BAD_REQUEST"},
+        {"empty prompt", valid, "BAD_REQUEST"},
+        {"too-long prompt", valid, "BAD_REQUEST"},
+        {"timeout zero", valid, "BAD_REQUEST"},
+        {"timeout too high", valid, "BAD_REQUEST"},
+        {"fractional timeout", valid, "BAD_REQUEST"},
+        {"string timeout", valid, "BAD_REQUEST"},
+        {"token zero", valid, "BAD_REQUEST"},
+        {"token too high", valid, "BAD_REQUEST"},
+        {"fractional token", valid, "BAD_REQUEST"},
+        {"string token", valid, "BAD_REQUEST"},
+        {"unsupported field", valid, "BAD_REQUEST"}
+    };
+    cases[0].body.insert(QStringLiteral("providerMode"), QStringLiteral("tools"));
+    cases[1].body.insert(QStringLiteral("providerMode"), 7);
+    cases[2].body.insert(QStringLiteral("baseUrl"), QStringLiteral("http://provider.example/v1"));
+    cases[3].body.insert(QStringLiteral("baseUrl"),
+                         QStringLiteral("https://user:pass@provider.example/v1"));
+    cases[4].body.insert(QStringLiteral("baseUrl"),
+                         QStringLiteral("https://provider.example/v1?debug=1"));
+    cases[5].body.insert(QStringLiteral("baseUrl"),
+                         QStringLiteral("https://provider.example/v1#fragment"));
+    cases[6].body.insert(QStringLiteral("baseUrl"),
+                         QStringLiteral("https://provider.example/v1/../admin"));
+    cases[7].body.insert(QStringLiteral("baseUrl"),
+                         QStringLiteral("https://provider.example/v1/接口"));
+    cases[8].body.insert(QStringLiteral("model"), QString());
+    cases[9].body.insert(QStringLiteral("model"), QStringLiteral("model name"));
+    cases[10].body.insert(QStringLiteral("model"), maxModel + QStringLiteral("a"));
+    cases[11].body.insert(QStringLiteral("apiKey"), QString());
+    cases[12].body.insert(QStringLiteral("apiKey"), QStringLiteral("key with space"));
+    cases[13].body.insert(QStringLiteral("apiKey"), QStringLiteral("key\u0001value"));
+    cases[14].body.insert(QStringLiteral("apiKey"), QStringLiteral("密钥"));
+    cases[15].body.insert(QStringLiteral("apiKey"),
+                          QStringLiteral("k") + QString(8192, QChar('k')));
+    cases[16].body.insert(QStringLiteral("prompt"), QString());
+    cases[17].body.insert(QStringLiteral("prompt"), tooLongPrompt);
+    cases[18].body.insert(QStringLiteral("timeoutSeconds"), 0);
+    cases[19].body.insert(QStringLiteral("timeoutSeconds"), 301);
+    cases[20].body.insert(QStringLiteral("timeoutSeconds"), 1.5);
+    cases[21].body.insert(QStringLiteral("timeoutSeconds"), QStringLiteral("30"));
+    cases[22].body.insert(QStringLiteral("maxOutputTokens"), 0);
+    cases[23].body.insert(QStringLiteral("maxOutputTokens"), 32769);
+    cases[24].body.insert(QStringLiteral("maxOutputTokens"), 1.5);
+    cases[25].body.insert(QStringLiteral("maxOutputTokens"), QStringLiteral("32"));
+    cases[26].body.insert(QStringLiteral("toolCalls"), QJsonArray{});
+
+    for (const InvalidCase& testCase : std::as_const(cases)) {
+        const QJsonObject response = call(socket, "egress.llm.complete", testCase.body);
+        const QJsonObject errorObject = response.value(QStringLiteral("error")).toObject();
+        QVERIFY2(errorObject.value(QStringLiteral("code")).toString()
+                     == QString::fromLatin1(testCase.expectedCode),
+                 qPrintable(QStringLiteral("%1 returned %2")
+                                .arg(QString::fromLatin1(testCase.name),
+                                     QString::fromUtf8(QJsonDocument(response).toJson(
+                                         QJsonDocument::Compact)))));
+        QVERIFY(response.value(QStringLiteral("result")).isNull());
+    }
+
+    const QJsonObject shutdown = call(socket, "shutdown");
+    QVERIFY2(shutdown.value(QStringLiteral("error")).isNull(),
+             qPrintable(QJsonDocument(shutdown).toJson()));
+}
+
+void EgressSelftest::concurrentLlmCallsDoNotCrossProviderState() {
+    QTcpServer providerA;
+    QTcpServer providerB;
+    QVERIFY2(providerA.listen(QHostAddress::LocalHost, 0), qPrintable(providerA.errorString()));
+    QVERIFY2(providerB.listen(QHostAddress::LocalHost, 0), qPrintable(providerB.errorString()));
+    QByteArray capturedA;
+    QByteArray capturedB;
+
+    const auto configureProvider = [](QTcpServer& server, QByteArray& captured,
+                                      const QByteArray& answer) {
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&server, &captured, answer] {
+            while (QTcpSocket* peer = server.nextPendingConnection()) {
+                auto* request = new QByteArray;
+                auto* responded = new bool(false);
+                QObject::connect(peer, &QTcpSocket::readyRead, peer,
+                                 [peer, request, responded, &captured, answer] {
+                    request->append(peer->readAll());
+                    const qsizetype headerEnd = request->indexOf("\r\n\r\n");
+                    if (headerEnd < 0) return;
+                    qsizetype bodyLength = 0;
+                    for (const QByteArray& line : request->left(headerEnd).split('\n')) {
+                        const QByteArray trimmed = line.trimmed();
+                        if (trimmed.toLower().startsWith("content-length:")) {
+                            bodyLength = trimmed.mid(trimmed.indexOf(':') + 1).trimmed().toLongLong();
+                        }
+                    }
+                    if (request->size() < headerEnd + 4 + bodyLength || *responded) return;
+                    *responded = true;
+                    captured = *request;
+                    const QByteArray body = QByteArrayLiteral("{\"choices\":[{\"message\":{\"content\":\"")
+                        + answer + QByteArrayLiteral("\"}}]}");
+                    const QByteArray response = QByteArrayLiteral(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ")
+                        + QByteArray::number(body.size())
+                        + QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + body;
+                    peer->write(response);
+                    peer->disconnectFromHost();
+                });
+                QObject::connect(peer, &QTcpSocket::disconnected, peer,
+                                 [peer, request, responded] {
+                    delete request;
+                    delete responded;
+                    peer->deleteLater();
+                });
+            }
+        });
+    };
+    configureProvider(providerA, capturedA, QByteArrayLiteral("answer-a"));
+    configureProvider(providerB, capturedB, QByteArrayLiteral("answer-b"));
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
+    QString error;
+    QVERIFY2(service.setAllowedOrigins(
+                 {QStringLiteral("http://127.0.0.1:%1").arg(providerA.serverPort()),
+                  QStringLiteral("http://127.0.0.1:%1").arg(providerB.serverPort())},
+                 &error),
+             qPrintable(error));
+    QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
+
+    QLocalSocket socketA;
+    QLocalSocket socketB;
+    socketA.connectToServer(service.socketPath());
+    socketB.connectToServer(service.socketPath());
+    QVERIFY2(socketA.waitForConnected(2000), qPrintable(socketA.errorString()));
+    QVERIFY2(socketB.waitForConnected(2000), qPrintable(socketB.errorString()));
+
+    const auto makeRequest = [](const QString& id, quint16 port, const QString& apiKey,
+                                const QString& prompt) {
+        QJsonObject request = requestFor(
+            QStringLiteral("egress.llm.complete"),
+            {{"baseUrl", QStringLiteral("http://127.0.0.1:%1/v1").arg(port)},
+             {"providerMode", QStringLiteral("chat_completions")},
+             {"model", QStringLiteral("concurrent-model")},
+             {"apiKey", apiKey},
+             {"prompt", prompt},
+             {"timeoutSeconds", 10},
+             {"maxOutputTokens", 32}});
+        request.insert(QStringLiteral("id"), id);
+        return request;
+    };
+    socketA.write(framed(makeRequest(QStringLiteral("concurrent-a"), providerA.serverPort(),
+                                     QStringLiteral("key-a"), QStringLiteral("prompt-a"))));
+    socketB.write(framed(makeRequest(QStringLiteral("concurrent-b"), providerB.serverPort(),
+                                     QStringLiteral("key-b"), QStringLiteral("prompt-b"))));
+    socketA.flush();
+    socketB.flush();
+
+    const QJsonObject responseA = readResponse(socketA, 8000);
+    const QJsonObject responseB = readResponse(socketB, 8000);
+    QVERIFY2(responseA.value(QStringLiteral("error")).isNull(),
+             qPrintable(QJsonDocument(responseA).toJson(QJsonDocument::Compact)));
+    QVERIFY2(responseB.value(QStringLiteral("error")).isNull(),
+             qPrintable(QJsonDocument(responseB).toJson(QJsonDocument::Compact)));
+    QCOMPARE(responseA.value(QStringLiteral("id")).toString(), QStringLiteral("concurrent-a"));
+    QCOMPARE(responseB.value(QStringLiteral("id")).toString(), QStringLiteral("concurrent-b"));
+    QCOMPARE(responseA.value(QStringLiteral("result")).toObject()
+                 .value(QStringLiteral("content")).toString(),
+             QStringLiteral("answer-a"));
+    QCOMPARE(responseB.value(QStringLiteral("result")).toObject()
+                 .value(QStringLiteral("content")).toString(),
+             QStringLiteral("answer-b"));
+
+    QVERIFY(capturedA.toLower().contains("authorization: bearer key-a\r\n"));
+    QVERIFY(capturedB.toLower().contains("authorization: bearer key-b\r\n"));
+    QVERIFY(capturedA.contains("prompt-a"));
+    QVERIFY(!capturedA.contains("prompt-b"));
+    QVERIFY(capturedB.contains("prompt-b"));
+    QVERIFY(!capturedB.contains("prompt-a"));
+
+    const QJsonObject shutdown = call(socketA, "shutdown");
+    QVERIFY2(shutdown.value(QStringLiteral("error")).isNull(),
+             qPrintable(QJsonDocument(shutdown).toJson()));
 }
 
 void EgressSelftest::smtpTransport() {

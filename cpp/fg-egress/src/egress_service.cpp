@@ -504,6 +504,9 @@ bool validProviderBaseUrl(const QUrl& url) {
         && !(scheme == QStringLiteral("http") && loopback)) {
         return false;
     }
+    for (const QString& segment : url.path().split(QChar('/'))) {
+        if (segment == QStringLiteral(".") || segment == QStringLiteral("..")) return false;
+    }
     static const QRegularExpression pathPattern(
         QStringLiteral("^(?:/[A-Za-z0-9._~-]+)*/?$"));
     return pathPattern.match(url.path()).hasMatch();
