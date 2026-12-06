@@ -260,6 +260,9 @@ QString validatedProviderBaseUrl(const QString& candidate) {
     for (const QString& segment : url.path().split(QChar('/'))) {
         if (segment == QStringLiteral(".") || segment == QStringLiteral("..")) return {};
     }
+    static const QRegularExpression pathPattern(
+        QStringLiteral("^(?:/[A-Za-z0-9._~-]+)*/?$"));
+    if (!pathPattern.match(url.path()).hasMatch()) return {};
     return trimmed;
 }
 
@@ -331,7 +334,13 @@ QJsonObject validatedProviderConfig(const QJsonObject& body) {
                               "apiKey must be a string"};
         }
         const QString apiKey = body.value(QStringLiteral("apiKey")).toString();
-        if (apiKey.toUtf8().size() > kMaxProviderApiKeyBytes || hasControlCharacters(apiKey)) {
+        const bool invalidKey = !apiKey.isEmpty()
+            && (apiKey.toUtf8().size() > kMaxProviderApiKeyBytes
+                || std::any_of(apiKey.cbegin(), apiKey.cend(), [](QChar character) {
+                       const ushort code = character.unicode();
+                       return code < 0x21 || code > 0x7e;
+                   }));
+        if (invalidKey) {
             throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
                               "apiKey exceeds the allowed format"};
         }

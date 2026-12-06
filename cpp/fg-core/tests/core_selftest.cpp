@@ -604,6 +604,7 @@ private slots:
     void agentRunFinishFailureDoesNotRemainRunning();
     void agentQueryDefaultsAndSituationPermission();
     void agentProviderRoutes();
+    void agentProviderConfigurationMatrix();
     void agentProviderRejectsNonOkProbe();
     void agentProviderRejectsUnlistedOrigin();
     void agentChatFixedIntentRoute();
@@ -2570,6 +2571,246 @@ void CoreSelftest::agentProviderRoutes() {
     QCOMPARE(egressParams.value(QStringLiteral("apiKey")).toString(),
              QStringLiteral("provider-secret"));
     QCOMPARE(egressParams.value(QStringLiteral("maxOutputTokens")).toInt(), 32);
+}
+
+void CoreSelftest::agentProviderConfigurationMatrix() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("agent-provider-config-matrix"));
+    QVERIFY(QDir().mkpath(runDir));
+    const QJsonObject rootContext{
+        {"user", QJsonObject{{"id", QStringLiteral("user-root")},
+                             {"username", QStringLiteral("root")},
+                             {"displayName", QStringLiteral("Root")},
+                             {"isRoot", true}}},
+        {"permissions", QJsonArray{}},
+        {"siteIds", QJsonArray{}},
+        {"authzVersion", 1}};
+    DynamicIpcServer dataServer(
+        QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock")),
+        {{QStringLiteral("root-session"), rootContext}},
+        {{QStringLiteral("provider.config.set"),
+          QJsonObject{{"saved", true}, {"hasApiKey", true}}}});
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer providerServer;
+    providerServer.setStaticRoot(tempDir_.path());
+    providerServer.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(providerServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const QList<QPair<QByteArray, QByteArray>> writeHeaders{
+        {"Content-Type", "application/json"},
+        {"Cookie", "fg_session=root-session; fg_csrf=csrf-token"},
+        {"X-CSRF-Token", "csrf-token"}};
+
+    const QJsonObject valid{{"providerMode", QStringLiteral("chat_completions")},
+                            {"baseUrl", QStringLiteral("https://provider.example/v1")},
+                            {"model", QStringLiteral("model-a")},
+                            {"enabled", true}};
+    const QString tooLongUrl = QStringLiteral("https://provider.example/v1/")
+        + QString(2048, QChar('a'));
+    const QString maxModel = QStringLiteral("m") + QString(199, QChar('a'));
+    const QString maxApiKey(8192, QChar('k'));
+    struct InvalidCase {
+        const char* name;
+        QJsonObject body;
+    };
+    const QList<InvalidCase> invalidCases{
+        {"missing provider mode", QJsonObject{{"baseUrl", "https://provider.example/v1"},
+                                              {"model", "model-a"}, {"enabled", true}}},
+        {"unknown provider mode", QJsonObject{{"providerMode", "tools"},
+                                              {"baseUrl", "https://provider.example/v1"},
+                                              {"model", "model-a"}, {"enabled", true}}},
+        {"non-string provider mode", QJsonObject{{"providerMode", 1},
+                                                 {"baseUrl", "https://provider.example/v1"},
+                                                 {"model", "model-a"}, {"enabled", true}}},
+        {"empty base URL", QJsonObject{{"providerMode", "responses"}, {"baseUrl", ""},
+                                       {"model", "model-a"}, {"enabled", true}}},
+        {"padded base URL", QJsonObject{{"providerMode", "responses"},
+                                        {"baseUrl", " https://provider.example/v1"},
+                                        {"model", "model-a"}, {"enabled", true}}},
+        {"plain HTTP remote origin", QJsonObject{{"providerMode", "responses"},
+                                                 {"baseUrl", "http://provider.example/v1"},
+                                                 {"model", "model-a"}, {"enabled", true}}},
+        {"non-HTTP scheme", QJsonObject{{"providerMode", "responses"},
+                                        {"baseUrl", "file:///tmp/provider"},
+                                        {"model", "model-a"}, {"enabled", true}}},
+        {"base URL userinfo", QJsonObject{{"providerMode", "responses"},
+                                          {"baseUrl", "https://user:pass@provider.example/v1"},
+                                          {"model", "model-a"}, {"enabled", true}}},
+        {"base URL query", QJsonObject{{"providerMode", "responses"},
+                                       {"baseUrl", "https://provider.example/v1?debug=1"},
+                                       {"model", "model-a"}, {"enabled", true}}},
+        {"base URL fragment", QJsonObject{{"providerMode", "responses"},
+                                          {"baseUrl", "https://provider.example/v1#fragment"},
+                                          {"model", "model-a"}, {"enabled", true}}},
+        {"base URL path traversal", QJsonObject{{"providerMode", "responses"},
+                                                {"baseUrl", "https://provider.example/v1/../admin"},
+                                                {"model", "model-a"}, {"enabled", true}}},
+        {"base URL non-ASCII path", QJsonObject{{"providerMode", "responses"},
+                                                {"baseUrl", "https://provider.example/v1/接口"},
+                                                {"model", "model-a"}, {"enabled", true}}},
+        {"base URL control character", QJsonObject{{"providerMode", "responses"},
+                                                   {"baseUrl", QStringLiteral("https://provider.example/v1/\u0001")},
+                                                   {"model", "model-a"}, {"enabled", true}}},
+        {"base URL too long", QJsonObject{{"providerMode", "responses"}, {"baseUrl", tooLongUrl},
+                                          {"model", "model-a"}, {"enabled", true}}},
+        {"empty model", QJsonObject{{"providerMode", "responses"},
+                                    {"baseUrl", "https://provider.example/v1"},
+                                    {"model", ""}, {"enabled", true}}},
+        {"model leading dash", QJsonObject{{"providerMode", "responses"},
+                                           {"baseUrl", "https://provider.example/v1"},
+                                           {"model", "-model"}, {"enabled", true}}},
+        {"model invalid character", QJsonObject{{"providerMode", "responses"},
+                                                {"baseUrl", "https://provider.example/v1"},
+                                                {"model", "model name"}, {"enabled", true}}},
+        {"model too long", QJsonObject{{"providerMode", "responses"},
+                                       {"baseUrl", "https://provider.example/v1"},
+                                       {"model", maxModel + QStringLiteral("a")},
+                                       {"enabled", true}}},
+        {"missing enabled", QJsonObject{{"providerMode", "responses"},
+                                        {"baseUrl", "https://provider.example/v1"},
+                                        {"model", "model-a"}}},
+        {"non-boolean enabled", QJsonObject{{"providerMode", "responses"},
+                                            {"baseUrl", "https://provider.example/v1"},
+                                            {"model", "model-a"}, {"enabled", 1}}},
+        {"timeout zero", QJsonObject{{"providerMode", "responses"},
+                                     {"baseUrl", "https://provider.example/v1"},
+                                     {"model", "model-a"}, {"enabled", true},
+                                     {"timeoutSeconds", 0}}},
+        {"timeout too high", QJsonObject{{"providerMode", "responses"},
+                                         {"baseUrl", "https://provider.example/v1"},
+                                         {"model", "model-a"}, {"enabled", true},
+                                         {"timeoutSeconds", 301}}},
+        {"fractional timeout", QJsonObject{{"providerMode", "responses"},
+                                           {"baseUrl", "https://provider.example/v1"},
+                                           {"model", "model-a"}, {"enabled", true},
+                                           {"timeoutSeconds", 1.5}}},
+        {"string timeout", QJsonObject{{"providerMode", "responses"},
+                                       {"baseUrl", "https://provider.example/v1"},
+                                       {"model", "model-a"}, {"enabled", true},
+                                       {"timeoutSeconds", "30"}}},
+        {"token zero", QJsonObject{{"providerMode", "responses"},
+                                   {"baseUrl", "https://provider.example/v1"},
+                                   {"model", "model-a"}, {"enabled", true},
+                                   {"maxOutputTokens", 0}}},
+        {"token too high", QJsonObject{{"providerMode", "responses"},
+                                       {"baseUrl", "https://provider.example/v1"},
+                                       {"model", "model-a"}, {"enabled", true},
+                                       {"maxOutputTokens", 32769}}},
+        {"fractional token", QJsonObject{{"providerMode", "responses"},
+                                         {"baseUrl", "https://provider.example/v1"},
+                                         {"model", "model-a"}, {"enabled", true},
+                                         {"maxOutputTokens", 1.5}}},
+        {"non-string API key", QJsonObject{{"providerMode", "responses"},
+                                           {"baseUrl", "https://provider.example/v1"},
+                                           {"model", "model-a"}, {"enabled", true},
+                                           {"apiKey", 123}}},
+        {"space in API key", QJsonObject{{"providerMode", "responses"},
+                                         {"baseUrl", "https://provider.example/v1"},
+                                         {"model", "model-a"}, {"enabled", true},
+                                         {"apiKey", "key with space"}}},
+        {"control in API key", QJsonObject{{"providerMode", "responses"},
+                                           {"baseUrl", "https://provider.example/v1"},
+                                           {"model", "model-a"}, {"enabled", true},
+                                           {"apiKey", QStringLiteral("key\u0001value")}}},
+        {"non-ASCII API key", QJsonObject{{"providerMode", "responses"},
+                                          {"baseUrl", "https://provider.example/v1"},
+                                          {"model", "model-a"}, {"enabled", true},
+                                          {"apiKey", QStringLiteral("密钥")}}},
+        {"API key too long", QJsonObject{{"providerMode", "responses"},
+                                         {"baseUrl", "https://provider.example/v1"},
+                                         {"model", "model-a"}, {"enabled", true},
+                                         {"apiKey", maxApiKey + QStringLiteral("k")}}},
+        {"unsupported field", QJsonObject{{"providerMode", "responses"},
+                                          {"baseUrl", "https://provider.example/v1"},
+                                          {"model", "model-a"}, {"enabled", true},
+                                          {"toolCalls", QJsonArray{}}}}
+    };
+
+    for (const InvalidCase& testCase : invalidCases) {
+        const HttpResult response = request(
+            "PUT", QStringLiteral("/api/agent/provider"), writeHeaders,
+            QJsonDocument(testCase.body).toJson(QJsonDocument::Compact), providerServer.port());
+        QVERIFY2(response.status == 400,
+                 qPrintable(QStringLiteral("%1 was not rejected: HTTP %2 %3")
+                                .arg(QString::fromLatin1(testCase.name))
+                                .arg(response.status)
+                                .arg(QString::fromUtf8(response.body))));
+        QCOMPARE(QJsonDocument::fromJson(response.body).object()
+                     .value(QStringLiteral("error")).toObject()
+                     .value(QStringLiteral("code")).toString(),
+                 QStringLiteral("BAD_REQUEST"));
+    }
+    QVERIFY(!dataServer.methods.contains(QStringLiteral("provider.config.set")));
+
+    struct ValidCase {
+        const char* name;
+        QJsonObject body;
+        bool expectApiKey;
+    };
+    const QList<ValidCase> validCases{
+        {"minimum bounds and printable key",
+         QJsonObject{{"providerMode", "responses"},
+                     {"baseUrl", "https://provider.example/v1"},
+                     {"model", "A"}, {"enabled", true},
+                     {"timeoutSeconds", 1}, {"maxOutputTokens", 1},
+                     {"apiKey", "!~"}},
+         true},
+        {"maximum bounds and trailing slash",
+         QJsonObject{{"providerMode", "chat_completions"},
+                     {"baseUrl", "https://provider.example/v1/"},
+                     {"model", maxModel}, {"enabled", false},
+                     {"timeoutSeconds", 300}, {"maxOutputTokens", 32768},
+                     {"apiKey", maxApiKey}},
+         true},
+        {"loopback HTTP and omitted key preserves existing secret",
+         QJsonObject{{"providerMode", "chat_completions"},
+                     {"baseUrl", "http://127.0.0.1:12345/v1"},
+                     {"model", "deepseek-chat"}, {"enabled", true}},
+         false},
+        {"empty key explicitly preserves existing secret",
+         QJsonObject{{"providerMode", "responses"},
+                     {"baseUrl", "https://provider.example/v1"},
+                     {"model", "model-a"}, {"enabled", true}, {"apiKey", ""}},
+         false}
+    };
+    for (const ValidCase& testCase : validCases) {
+        const HttpResult response = request(
+            "PUT", QStringLiteral("/api/agent/provider"), writeHeaders,
+            QJsonDocument(testCase.body).toJson(QJsonDocument::Compact), providerServer.port());
+        QVERIFY2(response.status == 200,
+                 qPrintable(QStringLiteral("%1 was rejected: HTTP %2 %3")
+                                .arg(QString::fromLatin1(testCase.name))
+                                .arg(response.status)
+                                .arg(QString::fromUtf8(response.body))));
+        QVERIFY(!response.body.contains("apiKey"));
+    }
+
+    int seenSetCalls = 0;
+    for (const QJsonObject& ipcRequest : std::as_const(dataServer.requests)) {
+        if (ipcRequest.value(QStringLiteral("method")).toString()
+            != QStringLiteral("provider.config.set")) {
+            continue;
+        }
+        const QJsonObject params = ipcRequest.value(QStringLiteral("params")).toObject();
+        const ValidCase& expected = validCases.at(seenSetCalls);
+        const QJsonObject expectedBody = expected.body;
+        QCOMPARE(params.value(QStringLiteral("providerMode")).toString(),
+                 expectedBody.value(QStringLiteral("providerMode")).toString());
+        QCOMPARE(params.value(QStringLiteral("baseUrl")).toString(),
+                 expectedBody.value(QStringLiteral("baseUrl")).toString());
+        QCOMPARE(params.value(QStringLiteral("model")).toString(),
+                 expectedBody.value(QStringLiteral("model")).toString());
+        QCOMPARE(params.value(QStringLiteral("enabled")).toBool(),
+                 expectedBody.value(QStringLiteral("enabled")).toBool());
+        QCOMPARE(params.contains(QStringLiteral("apiKey")), expected.expectApiKey);
+        ++seenSetCalls;
+    }
+    QCOMPARE(seenSetCalls, static_cast<int>(validCases.size()));
+
+    dataServer.stop();
+    QVERIFY2(dataServer.wait(10000), "provider config matrix data IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
 }
 
 void CoreSelftest::agentProviderRejectsNonOkProbe() {
