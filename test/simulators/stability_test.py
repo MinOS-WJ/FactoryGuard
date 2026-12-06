@@ -16,6 +16,15 @@ ROOT = Path(__file__).resolve().parents[2]
 LOG_DIR = ROOT / "test" / "artifacts" / "stability"
 PROC_ROOT = Path("/proc")
 PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+PRODUCT_PROCESSES = (
+    "factoryguard-supervisor",
+    "fg-core",
+    "fg-data",
+    "fg-device",
+    "fg-media",
+    "fg-ops",
+    "fg-egress",
+)
 
 
 def now() -> str:
@@ -38,7 +47,10 @@ def process_stats(pid: int, proc_root: Path = PROC_ROOT) -> dict[str, int]:
     try:
         handle_count = sum(1 for _ in (process_dir / "fd").iterdir())
     except OSError:
-        handle_count = 0
+        # /proc/<pid>/fd is intentionally not readable for processes owned by
+        # another UID. Report that explicitly instead of pretending a live
+        # process has zero descriptors.
+        handle_count = -1
     return {
         "available": 1,
         "workingSetBytes": resident_pages * PAGE_SIZE,
@@ -46,8 +58,10 @@ def process_stats(pid: int, proc_root: Path = PROC_ROOT) -> dict[str, int]:
     }
 
 
-def hls_sample_ok(sample: dict[str, Any]) -> bool:
+def hls_sample_ok(sample: dict[str, Any], expected_channels: int | None = None) -> bool:
     """Return true only when every playlist and segment request succeeded."""
+    if not sample or (expected_channels is not None and len(sample) != expected_channels):
+        return False
     for result in sample.values():
         if isinstance(result, int):
             if result != 200:
@@ -59,6 +73,89 @@ def hls_sample_ok(sample: dict[str, Any]) -> bool:
             continue
         return False
     return True
+
+
+def sample_processes_ok(sample: dict[str, Any]) -> bool:
+    """Return true only when every product process is observable."""
+    processes = sample.get("processes")
+    pids = sample.get("processPids")
+    if not isinstance(processes, dict) or not isinstance(pids, dict):
+        return False
+    if set(pids) != set(PRODUCT_PROCESSES) or set(processes) != set(PRODUCT_PROCESSES):
+        return False
+    for name, pid in pids.items():
+        if not isinstance(name, str) or not isinstance(pid, int) or pid <= 0:
+            return False
+        stats = processes.get(name)
+        if not isinstance(stats, dict):
+            return False
+        working_set = stats.get("workingSetBytes")
+        handle_count = stats.get("handleCount")
+        if stats.get("available") != 1:
+            return False
+        if not isinstance(working_set, int) or isinstance(working_set, bool) or working_set <= 0:
+            return False
+        if not isinstance(handle_count, int) or isinstance(handle_count, bool) or handle_count <= 0:
+            return False
+    return True
+
+
+def stability_failures(
+    samples: list[dict[str, Any]],
+    *,
+    evidence_status: str,
+    evidence_download_bytes: int,
+    integrity: dict[str, Any],
+    backup: dict[str, Any],
+    expected_hls_channels: int,
+    pid_changes: dict[str, int] | None = None,
+) -> list[str]:
+    """Return deterministic release-blocking failures from a stability run."""
+    failures: list[str] = []
+    if not samples:
+        return ["no samples were collected"]
+    failed_health = sum(1 for sample in samples if sample.get("healthStatus") != "READY")
+    if failed_health:
+        failures.append(f"{failed_health} health sample(s) were not READY")
+    failed_hls = sum(
+        1
+        for sample in samples
+        if not hls_sample_ok(sample.get("hls", {}), expected_hls_channels)
+    )
+    if failed_hls:
+        failures.append(f"{failed_hls} HLS sample(s) failed")
+    failed_ops = sum(1 for sample in samples if sample.get("opsStatus") != 200)
+    if failed_ops:
+        failures.append(f"{failed_ops} ops sample(s) failed")
+    failed_processes = sum(1 for sample in samples if not sample_processes_ok(sample))
+    if failed_processes:
+        failures.append(f"{failed_processes} sample(s) did not expose all product processes")
+    agent_observations = [
+        sample
+        for sample in samples
+        if "agentReport" in sample or sample.get("agentError")
+    ]
+    failed_agents = sum(
+        1
+        for sample in agent_observations
+        if sample.get("agentError")
+        or ("agentReport" in sample and sample.get("agentReport") != 200)
+    )
+    if failed_agents:
+        failures.append(f"{failed_agents} Agent observation(s) failed")
+    if not agent_observations:
+        failures.append("no Agent observations were collected")
+    if pid_changes and any(change > 0 for change in pid_changes.values()):
+        failures.append("one or more product process PIDs changed")
+    if evidence_status != "READY":
+        failures.append(f"evidence status is {evidence_status}")
+    if evidence_download_bytes <= 0:
+        failures.append("evidence download was empty or failed")
+    if integrity.get("factoryguard") != "ok" or integrity.get("agentScheduler") != "ok":
+        failures.append("database integrity is not healthy")
+    if backup.get("factoryguard") is not True or backup.get("agentScheduler") is not True:
+        failures.append("online backup did not complete")
+    return failures
 
 
 def main() -> int:
@@ -94,6 +191,8 @@ def main() -> int:
             break
         time.sleep(1)
     print(f"four previews ready: {ready}/4", flush=True)
+    if ready != 4:
+        raise RuntimeError("four HLS previews did not become ready")
 
     event_start = time.monotonic()
     event = client.post("/api/events/ingest", headers={"X-Simulator-Token": os.environ["FG_SIMULATOR_TOKEN"]},
@@ -137,6 +236,7 @@ def main() -> int:
                     "sessions": module.get("sessions", []),
                 }
             sample["processes"] = {name: process_stats(int(pid)) for name, pid in pids.items() if pid}
+            sample["processPids"] = {name: pid for name, pid in pids.items() if pid}
         except Exception as exc:
             sample["healthError"] = type(exc).__name__
         try:
@@ -163,7 +263,8 @@ def main() -> int:
         sample["diskFreeBytes"] = usage.free
         if iteration % 10 == 0:
             try:
-                sample["agentReport"] = client.get("/api/agent/situation").status_code
+                agent_response = client.get("/api/agent/situation")
+                sample["agentReport"] = agent_response.status_code
             except Exception as exc:
                 sample["agentError"] = type(exc).__name__
         samples.append(sample)
@@ -176,6 +277,24 @@ def main() -> int:
     backup = client.post("/api/system/backup", headers={"X-CSRF-Token": csrf}).json()
     workspace_usage = shutil.disk_usage(ROOT)
     memory_values = [p["workingSetBytes"] for s in samples for p in s.get("processes", {}).values() if p.get("workingSetBytes")]
+    handle_values = [p["handleCount"] for s in samples for p in s.get("processes", {}).values() if p.get("handleCount", 0) > 0]
+    pid_changes = {}
+    for module in {name for sample in samples for name in sample.get("processPids", {})}:
+        observed = {
+            sample["processPids"][module]
+            for sample in samples
+            if isinstance(sample.get("processPids"), dict) and module in sample["processPids"]
+        }
+        pid_changes[module] = max(0, len(observed) - 1)
+    failures = stability_failures(
+        samples,
+        evidence_status=str(detail["evidence"][0]["status"]),
+        evidence_download_bytes=evidence_download_bytes,
+        integrity=integrity,
+        backup=backup,
+        expected_hls_channels=len(sessions),
+        pid_changes=pid_changes,
+    )
     report = {
         "startedAt": datetime.fromtimestamp(time.time() - (time.monotonic() - started), tz=timezone.utc).isoformat(),
         "finishedAt": now(), "durationSeconds": round(time.monotonic() - started, 1), "samples": len(samples),
@@ -184,13 +303,28 @@ def main() -> int:
         "processMemoryMinBytes": min(memory_values) if memory_values else 0,
         "processMemoryMaxBytes": max(memory_values) if memory_values else 0,
         "processMemoryMedianBytes": int(statistics.median(memory_values)) if memory_values else 0,
+        "processHandleMin": min(handle_values) if handle_values else 0,
+        "processHandleMax": max(handle_values) if handle_values else 0,
+        "pidChanges": pid_changes,
         "diskFreeBytes": workspace_usage.free, "integrity": integrity, "backup": backup,
-        "failedHealthSamples": sum(1 for s in samples if s.get("healthStatus") not in {"READY", "DEGRADED"}),
-        "failedHlsSamples": sum(1 for s in samples if not hls_sample_ok(s.get("hls", {}))),
+        "failedHealthSamples": sum(1 for s in samples if s.get("healthStatus") != "READY"),
+        "failedHlsSamples": sum(
+            1 for s in samples if not hls_sample_ok(s.get("hls", {}), len(sessions))
+        ),
+        "failedOpsSamples": sum(1 for s in samples if s.get("opsStatus") != 200),
+        "failedProcessSamples": sum(1 for s in samples if not sample_processes_ok(s)),
+        "failedAgentSamples": sum(
+            1
+            for s in samples
+            if s.get("agentError")
+            or ("agentReport" in s and s.get("agentReport") != 200)
+        ),
+        "success": not failures,
+        "failures": failures,
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
-    return 0
+    return 0 if not failures else 1
 
 
 if __name__ == "__main__":
