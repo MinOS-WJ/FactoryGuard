@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
 
 function requiredEnv(name: string): string {
   const value = process.env[name]
@@ -84,6 +84,59 @@ async function expectNavigation(page: Page, name: string, path: string) {
   await expect(page).toHaveURL(new RegExp(`${path.replace('/', '\\/')}$`))
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
   await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0)
+}
+
+async function expectSocketFaultRecovery(page: Page, route: () => WebSocketRoute | undefined, connections: () => number) {
+  await expect(page.getByText('实时连接正常')).toBeVisible()
+  expect(connections()).toBeGreaterThan(0)
+  const activeRoute = route()
+  if (!activeRoute) throw new Error('WebSocket route was not captured')
+  const connectionsBeforeFault = connections()
+
+  await activeRoute.close({ code: 4000, reason: 'playwright websocket fault' })
+  await expect(page.getByText('实时连接中断')).toBeVisible()
+  await expect(page.getByText('实时连接正常')).toBeVisible({ timeout: 12_000 })
+  await expect.poll(connections).toBeGreaterThan(connectionsBeforeFault)
+}
+
+async function expectDesktopLayout(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 900 })
+  await expect.poll(() => page.evaluate(() => {
+    const visible = (element: Element) => {
+      const rect = element.getBoundingClientRect()
+      const style = window.getComputedStyle(element)
+      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
+    }
+    const covered = (element: Element) => {
+      const rect = element.getBoundingClientRect()
+      const x = Math.min(Math.max(rect.left + rect.width / 2, 0), window.innerWidth - 1)
+      const y = Math.min(Math.max(rect.top + rect.height / 2, 0), window.innerHeight - 1)
+      const hit = document.elementFromPoint(x, y)
+      return !hit || !(hit === element || element.contains(hit) || hit.contains(element))
+    }
+    const selectors = ['.sidebar', '.topbar', '.topbar-title', '.user-chip', '.nav-item', '.content .el-button']
+    const problems: string[] = []
+    for (const selector of selectors) {
+      for (const element of document.querySelectorAll(selector)) {
+        if (!visible(element)) continue
+        const rect = element.getBoundingClientRect()
+        const label = `${selector}:${element.textContent?.trim().replace(/\s+/g, ' ').slice(0, 40) || ''}`
+        if (rect.left < -1 || rect.right > window.innerWidth + 1 || rect.top < -1 || rect.bottom > window.innerHeight + 1) {
+          problems.push(`${label}:outside-viewport`)
+        }
+        if (covered(element)) problems.push(`${label}:covered`)
+      }
+    }
+    return {
+      width: window.innerWidth,
+      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      problems,
+    }
+  }), `desktop layout should remain usable at ${width}px`).toEqual({
+    width,
+    horizontalOverflow: false,
+    problems: [],
+  })
 }
 
 async function videoTime(video: ReturnType<Page['locator']>): Promise<number> {
@@ -378,6 +431,13 @@ async function setProviderEnabled(page: Page, enabled: boolean) {
 test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back in', async ({ page }) => {
   test.setTimeout(220_000)
   const failures = monitorBrowser(page)
+  let activeSocketRoute: WebSocketRoute | undefined
+  let socketConnections = 0
+  await page.routeWebSocket('**/ws/events', (route) => {
+    socketConnections += 1
+    activeSocketRoute = route
+    route.connectToServer()
+  })
   await page.goto('/')
   await expect(page).toHaveURL(/\/setup$/)
   await expect(page.getByRole('heading', { name: '创建 root 管理员' })).toBeVisible()
@@ -394,6 +454,10 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.getByRole('heading', { level: 1, name: '安全总览' })).toBeVisible()
   await expect(page.getByText('实时连接正常')).toBeVisible()
   await expect(page.getByText('正常 7 / 共 7')).toBeVisible()
+  await expectSocketFaultRecovery(page, () => activeSocketRoute, () => socketConnections)
+  await expectDesktopLayout(page, 1440)
+  await expectDesktopLayout(page, 1280)
+  await page.setViewportSize({ width: 1440, height: 960 })
 
   await page.getByRole('link', { name: '系统设置' }).click()
   await expect(page).toHaveURL(/\/settings$/)
@@ -601,6 +665,7 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await page.reload()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByRole('heading', { level: 1, name: '安全总览' })).toBeVisible()
+  await expect(page.getByText('实时连接正常')).toBeVisible()
 
   expect(failures).toEqual([])
 })
