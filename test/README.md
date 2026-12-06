@@ -137,7 +137,9 @@ OpenAI-compatible Provider 双模式矩阵：
 该脚本先执行 `verify_linux.sh` 生成七模块和 Vue 产物，再分别以 loopback mock
 Provider 验证 `chat_completions`、`responses` 的成功探针、错误密钥、上游拒绝、
 自动规则降级、恢复、同键重放不重复调用 Provider，并扫描临时数据/运行目录中的
-密钥泄漏。mock 矩阵通过只证明当前代码链路，不代表真实 DeepSeek 或企业 Provider
+密钥泄漏。矩阵还会检查 `factoryguard.db` 中 Provider 密钥为 `FGA1` 密文
+envelope、主密钥文件权限为 `0600` 且恰好 32 字节，并确认数据库/密文不含明文
+API key。mock 矩阵通过只证明当前代码链路，不代表真实 DeepSeek 或企业 Provider
 已联调。
 
 重型质量门禁：
