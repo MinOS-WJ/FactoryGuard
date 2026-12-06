@@ -360,6 +360,15 @@ bool DataStore::selftest(QString* error){
        retainedProviderSave.contains("apiKey")){
         if(error)*error="provider key retention status was not reported correctly";return false;
     }
+    ProjectError emptyKeyProviderUpdateError;
+    const QJsonObject emptyKeyProviderSave=methodProvider("provider.config.set",QJsonObject{
+        {"requesterUserId","user-root"},{"providerMode","responses"},{"baseUrl","https://provider.invalid"},
+        {"model","test-model-updated"},{"enabled",true},{"apiKey",""}
+    },emptyKeyProviderUpdateError);
+    if(emptyKeyProviderUpdateError.isError()||!emptyKeyProviderSave.value("hasApiKey").toBool()||
+       emptyKeyProviderSave.contains("apiKey")){
+        if(error)*error="an explicitly empty provider key did not preserve the existing encrypted key";return false;
+    }
     ProjectError providerGetError;
     const QJsonObject retainedProvider=methodProvider("provider.config.get",QJsonObject{
         {"requesterUserId","user-root"}
@@ -375,6 +384,23 @@ bool DataStore::selftest(QString* error){
     if(providerSecretError.isError()||providerSecret.value("secret").toString()!="selftest-secret-never-return"||
        providerSecret.contains("apiKey")){
         if(error)*error="provider secret projection does not match the core IPC contract";return false;
+    }
+    ProjectError providerReplaceError;
+    const QJsonObject replacedProviderSave=methodProvider("provider.config.set",QJsonObject{
+        {"requesterUserId","user-root"},{"providerMode","chat_completions"},{"baseUrl","https://provider.invalid"},
+        {"model","test-model-replaced"},{"apiKey","selftest-secret-replaced"},{"enabled",true}
+    },providerReplaceError);
+    if(providerReplaceError.isError()||!replacedProviderSave.value("hasApiKey").toBool()||
+       replacedProviderSave.contains("apiKey")){
+        if(error)*error="provider key replacement status was not reported correctly";return false;
+    }
+    ProjectError replacedSecretError;
+    const QJsonObject replacedProviderSecret=methodProvider("provider.secret.get",QJsonObject{
+        {"requesterUserId","user-root"}
+    },replacedSecretError);
+    if(replacedSecretError.isError()||replacedProviderSecret.value("secret").toString()!="selftest-secret-replaced"||
+       replacedProviderSecret.contains("apiKey")){
+        if(error)*error="provider key replacement did not round-trip through encrypted storage";return false;
     }
     ProjectError unauthorizedReportError;
     methodAgent("agent.report.get",QJsonObject{{"requesterUserId",operatorId},{"reportId",createdReport.value("reportId")}},unauthorizedReportError);
