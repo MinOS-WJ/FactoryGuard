@@ -128,6 +128,12 @@ bool DataStore::selftest(QString* error){
     bootstrapError=ProjectError{};
     methodAuthBootstrapRoot(QJsonObject{{"username","second-root"},{"displayName","Second root"},{"password","StrongTestPassword2!"},{"bootstrapKey","0123456789abcdef0123456789abcdef"}},bootstrapError);
     if(bootstrapError.code!="CONFLICT"){if(error)*error="second root was accepted";return false;}
+    ProjectError missingAccountError;
+    methodAuthLogin(QJsonObject{{"username","missing-user"},{"password","StrongTestPassword1!"}},missingAccountError);
+    if(missingAccountError.code!="UNAUTHORIZED"||missingAccountError.message!="invalid credentials"){if(error)*error="missing account login did not return the uniform credential error";return false;}
+    ProjectError wrongPasswordError;
+    methodAuthLogin(QJsonObject{{"username","selftest-root"},{"password","WrongTestPassword1!"}},wrongPasswordError);
+    if(wrongPasswordError.code!="UNAUTHORIZED"||wrongPasswordError.message!=missingAccountError.message){if(error)*error="wrong password and missing account errors differ";return false;}
     ProjectError loginError;
     const QJsonObject login=methodAuthLogin(QJsonObject{{"username","selftest-root"},{"password","StrongTestPassword1!"}},loginError);
     if(loginError.isError()||!login.contains("sessionToken")){if(error)*error=loginError.message;return false;}
