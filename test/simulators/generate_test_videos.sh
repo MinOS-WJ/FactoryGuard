@@ -141,6 +141,7 @@ ffmpeg -hide_banner -loglevel error -y \
     -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -qp 27 \
     -profile:v main -g 50 -pix_fmt yuv420p -c:a pcm_alaw -ar 8000 -ac 1 \
     -t "${DURATION}" -shortest \
+    -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
     "${OUTPUT_DIR}/synthetic-uhd-chart-h264-g711alaw-720p25.mkv"
 
 echo "[4/4] H.264 + AAC, 1080p25, static GY/T 413 4K chart"
