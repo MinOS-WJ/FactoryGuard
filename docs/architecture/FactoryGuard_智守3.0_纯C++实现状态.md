@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 纯 C++ 实现状态
 
 > 文档状态：Ubuntu 短时全流程、30 分钟稳定性、自动化质量门禁与二进制部署测试包基线
-> 快照日期：2026-12-03
-> 代码基线：当前正式交付物由 clean worktree `20e62ab04bcf` 构建；历史 `.deb 3.0.0-5` 由 clean worktree `d7d159e` 构建。产品功能历史基线为 `91710e8 feat(agent): enable provider settings and situation workspace`，更早的二进制测试包基线为 `8ed7063 fix(supervisor): survive disconnected control clients`。远程状态不能替代本轮 Ubuntu 工作区验证。
+> 快照日期：2026-12-07
+> 代码基线：当前正式交付物由本分支最终 clean commit 构建，实际 commit 以包内 `BUILD-INFO.txt` 为准；历史 tar.gz 基线包括 `20e62ab04bcf` 和 `0159c2e81a31`，历史 `.deb 3.0.0-5` 由 clean worktree `d7d159e` 构建。产品功能历史基线为 `91710e8 feat(agent): enable provider settings and situation workspace`，更早的二进制测试包基线为 `8ed7063 fix(supervisor): survive disconnected control clients`。远程状态不能替代本轮 Ubuntu 工作区验证。
 > 适用环境：正式推荐 Ubuntu 26.04 LTS x64；Ubuntu 24.04 LTS 仅作最低源码兼容构建。GCC/G++ 13+、C++20
 
 本文把“已经写进代码并在 Ubuntu 上可构建验证的能力”和“仍停留在目标契约的能力”分开记录。它是迁移期的单一事实来源；ADR、实施计划和验收报告不得把本文的 `PARTIAL` 或 `NOT IMPLEMENTED` 改写成已完成。
@@ -44,7 +44,7 @@ factoryguard-supervisor
 | fg-ops 主机指标 | 已实现原型 | 读取 Linux `/proc` 和 `statvfs` 风格主机快照；`/health` 已聚合七个进程，真实故障注入和长期稳定性未验证 |
 | 统一 v2 帧协议 | 已建立 | fg-core、fg-data、fg-device、fg-media、fg-ops、fg-egress 与 supervisor 使用 8 字节 typed v2 帧；媒体二进制使用 transfer UUID、BINARY_CHUNK 和 BINARY_END；v1 仅保留显式兼容测试 |
 | Python 退出产品运行时 | 已完成（产品栈） | `python/` 产品栈已从仓库删除；Python 只保留在 `test/simulators/` 和测试工具中。supervisor manifest 拉起六个直接子模块、启动/停止脚本和正常短时回收已通过黑盒流程 |
-| Ubuntu 26.04 预编译 tar.gz | 已验证（当前交付路径） | `scripts/package_linux.sh` 组装七个 C++ ELF、Vue 生产构建、systemd unit、安装器、卸载器和运维脚本；最终 clean 包源提交 `20e62ab04bcf`，归档 SHA-256 为 `8bc6888fde887145446005ef0ef9bb99fb1c662491967e5e3a79eb6c8c2acbdf`。包内 `SHA256SUMS`、preflight、七进程 smoke、覆盖安装、systemd enabled/active、重启、health、bootstrap status 和密钥持久性已通过 |
+| Ubuntu 26.04 预编译 tar.gz | 已验证（当前交付路径） | `scripts/package_linux.sh` 组装七个 C++ ELF、Vue 生产构建、systemd unit、安装器、卸载器和运维脚本；最终 clean 包完成包内 `SHA256SUMS`、preflight、七进程 smoke、`--no-start` 安装、systemd enabled/active、监听配置、卸载前备份、完整清理、重装哨兵恢复和恢复后启动。实际 commit、大小和 SHA-256 以 `BUILD-INFO.txt` 与同级 `.sha256` 为准 |
 | Linux `.deb` 安装包原型 | 历史版本已验证；当前修订待验收 | `scripts/package_deb.sh` 组装七个 C++ ELF、Vue 构建、systemd unit、系统用户声明、`factoryguardctl` 和 conffile。历史 clean worktree `d7d159e` 构建的 `3.0.0-5` 已完成包内 smoke，并在 Ubuntu 26.04.1 主机完成真实安装与覆盖升级；systemd enabled/active，七进程 READY，health 与 bootstrap 状态正常。监听地址可由 conffile 配置，绑定通配地址时强制要求 `FG_PUBLIC_ORIGIN`；维护脚本回归覆盖安装用户家目录备份、失败保留与重试、成功备份后清理数据及安装内容、重复卸载、账号来源保护和 `/etc/factoryguard/.uninstall-backup-root` 权限。当前 `3.0.0-6` 已由 dirty worktree `9ed1ea91bfd5` 在 Ubuntu 26.04.1 原生组装，并通过包结构、7 个 ELF、BUILD-INFO 和 SHA-256 检查；尚未运行包内 smoke，未执行安装、升级、真实 purge 或跨 LTS 验收 |
 
 状态含义：
@@ -162,10 +162,10 @@ WS   /ws/events
 - supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - fg-core `v2PeerCloseMidFrameIsRetryable` CTest：UDS 对端在响应帧中途断开时，客户端返回可重试 `UNAVAILABLE`，不把截断帧当成成功响应。
 - 历史质量门禁记录：ASan/UBSan/LSan 与 Valgrind Memcheck 均完成七工程，当时为 12/12 CTest；clang-tidy 高信号规则零发现；Playwright Chromium 驱动真实七进程完成初始化、权限、导航、AI Provider 报告、规则降级、登出/登录和 reload 旅程。
-- 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；2026-12-04 复跑 Ruff、mypy 14 个源文件、pytest 31 项、Vue 生产构建和 `./test/scripts/verify_linux.sh`。
+- 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；2026-12-07 复跑 Ruff、mypy 14 个源文件、pytest 36 项、Vue 生产构建和 `./test/scripts/verify_linux.sh`（7/7 模块、14/14 CTest）。
 - `test/simulators/stability_test.py --hours 0.5 --interval 30` 的 30 分钟四路稳定性采样：60 个采样点，健康/HLS 失败采样均为 0，证据 READY、完整性和备份通过，临时资源回收完成；不替代两小时测试。
 - 2026-12-04 复跑 `test/simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、险情 `70eadf31-02d8-475d-a3b9-3642d74adbba`、10656289 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `019685cf-3bb2-42d7-90a7-fc3c8059098a`、integrity/backup `20261204120914926`、权限/场所边界和正常停止回收。
-- 最终 clean tar.gz 的包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收通过；随后以 `20e62ab04bcf` clean 包覆盖安装到 `127.0.0.1:9995`，systemd enabled/active、七进程 READY，重启后密钥摘要和数据保持。包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
+- 最终 clean tar.gz 的包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收通过；本机生命周期验证了 `--no-start` 安装、`0.0.0.0:9995` 监听、七进程 READY、卸载前备份与 `SHA256SUMS`、安装内容完整清理、重装、恢复哨兵数据和恢复后启动。升级/回滚和另一台干净主机仍未验证；包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。
 - 历史 `FG_DEB_REVISION=5 ./scripts/package_deb.sh --skip-build --smoke` 在 clean worktree `d7d159e` 上复用已通过的七模块和 Vue 构建产物，重新完成维护脚本回归、包内七进程 smoke、停止回收和 SHA-256 校验；最终包为 `factoryguard_3.0.0-5_amd64.deb`，SHA-256 为 `e5a1734f12e18279eddd1b6e1c137b2755f7a9c9e4d433da618b0826126e9663`。同一主机此前已完成 `3.0.0-4 → 3.0.0-5` 覆盖升级，最终包又执行了 `3.0.0-5` 覆盖重装；systemd 为 enabled/active，七进程 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，`/api/bootstrap/status` 显示 `initialized=false`、`keyRequired=true`。历史 `3.0.0-3` 安装与升级证据保留在验收报告。
 - 2026-12-03 当前工作树在 Ubuntu 24.04.5 与 Ubuntu 26.04.1 隔离容器中以 `--build-only` 完成 7/7 模块从零编译，均输出 `ctest=skipped`；本轮未运行 CTest。
 - 历史 `test/scripts/test_cpp_linux_matrix.sh` 曾在 Ubuntu 26.04.1 上从全新目录完成 7/7 模块 Release 构建和 12/12 CTest；Ubuntu 24.04、Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10.3 的跨发行版记录只作为历史兼容证据保留。当前发布矩阵仅保留 Ubuntu 24.04/26.04 的纯编译门禁，设置 `--build-only` 时不运行 CTest。
