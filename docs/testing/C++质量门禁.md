@@ -63,7 +63,7 @@ FG_JOBS=4 ./test/scripts/test_cpp_tidy.sh
 ## 4. 通过标准
 
 - 七个模块都能在 `-Wall -Wextra -Wpedantic -Werror` 下完成 Debug 配置和构建。
-- 七个模块的 CTest 全部通过；当前合计 13 项。
+- 七个模块的 CTest 全部通过；当前合计 14 项。
 - ASan/UBSan/LSan 不产生项目代码缺陷报告。
 - Valgrind 不产生 definite/indirect leak、非法读写或未初始化值缺陷；允许的 `still reachable` 只记录，不作为泄漏通过依据。
 - clang-tidy 使用仓库根目录 `.clang-tidy` 的高信号规则集，发现项作为错误处理。
@@ -97,7 +97,7 @@ Valgrind 运行时显式设置 `QT_ENABLE_REGEXP_JIT=0`。Qt 内嵌 PCRE2 的 JI
 
 ### 5.1 当前工作树 Ubuntu 26.04 构建与 CTest
 
-2026-12-03 在 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Qt 6.10.2、libav 62.3.100 环境执行：
+2026-12-03 在 Ubuntu 26.04.1 x86_64、GCC/G++ 15.2.0、Qt 6.10.2、libav 62.3.100 环境执行（历史记录）：
 
 ```text
 ./test/scripts/test_cpp_linux_matrix.sh --keep-build
@@ -105,7 +105,7 @@ Valgrind 运行时显式设置 `QT_ENABLE_REGEXP_JIT=0`。Qt 内嵌 PCRE2 的 JI
   -> ctest=13/13
 ```
 
-新增第 13 项为 `fg-data-crypto-selftest`，覆盖秘密主密钥与票据密钥的权限/普通文件/非符号链接校验、两把密钥内容不同、`FGA1` 与 `FGT1` 信封域隔离，以及错误密钥拒绝。本文第 5 节历史上的 sanitizer 和 Valgrind `12/12` 是本轮双密钥改动前的记录，不能替代当前工作树的 13 项 sanitizer/Valgrind 复跑；当前已确认的是 Release 矩阵的 13/13 CTest。
+新增第 13 项为 `fg-data-crypto-selftest`，覆盖秘密主密钥与票据密钥的权限/普通文件/非符号链接校验、两把密钥内容不同、`FGA1` 与 `FGT1` 信封域隔离，以及错误密钥拒绝。2026-12-07 已在当前分支完成 14/14 CTest，并重新执行 sanitizer、Valgrind、clang-tidy 和 Playwright；历史 `12/12`、`13/13` 只保留为历史记录。
 
 ### 5.2 Qt 6.4 兼容验证（历史记录）
 
@@ -165,11 +165,43 @@ Ubuntu 24.04.5 + GCC 13.3.0 + CMake 3.28.3 + Ninja 1.11.1 + Qt 6.4.2 + libav 60.
   -> ctest=skipped
 ```
 
-Ubuntu 26.04 随后已用 `./test/scripts/test_cpp_linux_matrix.sh --keep-build` 在当前工作树完成 13/13 CTest；Ubuntu 24.04 本轮仍只执行编译门禁，不得用 Ubuntu 26.04 的测试结果替代 Ubuntu 24.04 的完整 CTest 结论。
+Ubuntu 26.04 已在当前工作树完成 14/14 CTest；Ubuntu 24.04 本轮仍只执行编译门禁，不得用 Ubuntu 26.04 的测试结果替代 Ubuntu 24.04 的完整 CTest 结论。
+
+### 5.5 2026-12-07 当前分支复跑
+
+在 `chore/test-coverage` 短分支的当前工作树上执行：
+
+```text
+./test/scripts/verify_linux.sh
+  -> modules=7/7
+  -> ctest=14/14
+  -> Ruff passed
+  -> mypy 14 source files passed
+  -> pytest 36 passed
+  -> Vue production build passed
+
+./test/scripts/test_cpp_sanitizers.sh
+  -> 7 modules built with warnings-as-errors
+  -> 14/14 CTest passed
+  -> ASan/UBSan/LSan passed
+
+./test/scripts/test_cpp_valgrind.sh
+  -> 14/14 memcheck tests passed
+  -> 0 definite/indirect leaks
+
+./test/scripts/test_cpp_tidy.sh
+  -> all module sources passed
+  -> no enabled clang-tidy findings
+
+./test/scripts/test_web_e2e.sh
+  -> 1 passed
+```
+
+这些结果对应当前分支；不得把历史 `12/12`、`13/13` 的记录混写为当前基线。
 
 ## 6. 尚未覆盖
 
 - 这些门禁验证的是当前 CTest、夹具和合成媒体路径，不等同于真实摄像头、真实企业 Provider、真实 SMTP/短信网关或长时间生产负载验收。
 - 尚未增加 ThreadSanitizer 系统性数据竞争门禁；Qt 事件循环、第三方 libav 和真实设备并发路径需要单独设计后再启用。
 - 尚未执行模糊测试、故障注入矩阵、整机磁盘满/WAL 写满、模块服务端半关闭和 supervisor 自身故障测试。
-- Ubuntu 26.04 已针对当前工作树完成 Release 构建和 13/13 CTest；Ubuntu 24.04 仍只完成 `--build-only`。sanitizer、Valgrind、clang-tidy 和安装包安装/卸载尚未针对双密钥改动后的当前工作树全部复跑；历史 Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10.3 结果不构成当前支持承诺。Ubuntu 22.04 及更早版本、RHEL 系列、其他发行版和非 x86_64 架构不在当前发布支持范围内。
+- Ubuntu 26.04 已针对当前工作树完成 Release 构建和 14/14 CTest；Ubuntu 24.04 仍只完成 `--build-only`。ASan/UBSan/LSan、Valgrind、clang-tidy 和 Playwright 已在 2026-12-07 重新执行；历史 Debian 12、Fedora 43、Arch Linux、openSUSE Tumbleweed 和 AlmaLinux 10.3 结果不构成当前支持承诺。Ubuntu 22.04 及更早版本、RHEL 系列、其他发行版和非 x86_64 架构不在当前发布支持范围内。

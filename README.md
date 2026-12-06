@@ -33,9 +33,11 @@ factoryguard-supervisor
   运行时、安装载荷或网络路径。
 
 当前已验证合成 RTSP/HLS、AAC 解码、事件/险情、MP4 证据、权限、固定快照
-Agent、Provider 代码链路和包内七进程 smoke。仍未经真实验收的项目包括两小时
-稳定性、真实摄像头和厂商协议矩阵、真实企业 AI/SMTP/短信网关、另一台干净
-Ubuntu 26.04 主机的安装/卸载恢复。
+Agent、固定意图 AI 问询、OpenAI-compatible Provider 正常/异常契约、四路
+30 分钟稳定性和历史候选 tar.gz 的安装/监听/卸载备份/恢复；最终 clean 包仍须
+重建并复跑生命周期。仍未经真实验收的项目包括两小时稳定性、真实摄像头和厂商
+协议矩阵、真实企业 AI/SMTP/短信网关、另一台干净 Ubuntu 26.04 主机的安装/
+卸载恢复。
 
 ## 仓库目录
 
@@ -108,9 +110,12 @@ source test/scripts/activate_toolchain.sh
 
 门禁包括：
 
-1. 七个独立 C++ 工程的 Release 构建和 CTest。
+1. 七个独立 C++ 工程的 Release 构建和 14 项 CTest。
 2. Ruff、mypy 和 pytest。
 3. Vue/TypeScript 生产构建。
+
+当前基线为 `14/14` CTest、Ruff/mypy 通过、`36 passed` Python 测试和 Vue
+生产构建通过。
 
 单独执行 Python 检查：
 
@@ -166,9 +171,9 @@ test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
 test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-当前归档由 clean commit `0159c2e81a31` 构建，大小为 2,558,399 字节，
-SHA-256 为
-`b29a4f541d54459f62e0cb427fd2dbf788f79be00be4b0301981916e1e60d5ff`。
+归档必须从最终 clean commit 生成。实际 commit、构建时间和工具链版本记录在包内
+`BUILD-INFO.txt`；实际大小和 SHA-256 以同目录 `.sha256` 清单为准，文档不再
+硬编码会随最终提交变化的历史哈希。
 
 打包中间目录为 `test/build/package/`，成功或失败后由脚本清理。包内包含七个
 C++ ELF、Vue 生产构建、预检/启停/smoke 脚本、安装器、卸载器、systemd unit、

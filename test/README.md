@@ -86,8 +86,8 @@ runtime/python-venv/bin/python -m mypy simulators
 runtime/python-venv/bin/python -m pytest -q simulators/tests
 ```
 
-期望当前基线：7/7 模块构建、13/13 CTest、Ruff 通过、mypy 14 个源文件通过、
-pytest 31 项通过、Vue 构建通过。
+期望当前基线：7/7 模块构建、14/14 CTest、Ruff 通过、mypy 14 个源文件通过、
+pytest 36 项通过、Vue 构建通过。
 
 ## 黑盒与浏览器测试
 
@@ -97,6 +97,21 @@ pytest 31 项通过、Vue 构建通过。
 source test/scripts/activate_toolchain.sh
 test/runtime/python-venv/bin/python test/simulators/full_flow_smoke.py
 ```
+
+30 分钟四路稳定性观察：
+
+```bash
+sudo -n env \
+  FG_ROOT_PASSWORD="$(sudo -n cat /var/lib/factoryguard/bootstrap-operator-password.txt)" \
+  FG_SIMULATOR_TOKEN="$(sudo -n cat /var/lib/factoryguard/.simulator-token)" \
+  test/runtime/python-venv/bin/python test/simulators/stability_test.py \
+  --hours 0.5 --interval 30 --base-url http://127.0.0.1:9995
+```
+
+稳定性脚本要求七个产品进程、句柄数、四路 HLS、`/health`、`/api/ops/status`、
+Agent 观测、证据下载、双库 integrity 和在线备份全部可观察；任一采样失败都会
+写入 `success=false`、`failures` 并以非零退出。报告位于
+`test/artifacts/stability/`，属于临时运行产物，不提交 Git。
 
 Playwright 浏览器 E2E：
 
@@ -109,6 +124,9 @@ AI Provider，并用 Chromium 验证登录、实时预览、AI Provider 保存�
 规则降级和截图。mock Provider 使用测试内随机生成的密钥，只验证确定性代码链路，
 不代表真实企业 AI 服务。若要单独执行真实 Provider smoke，使用环境变量传递密钥，
 不要把密钥写入 `.env`、脚本、日志或 Git；需要外部密钥时会明确说明。
+`provider_smoke.py` 支持 `--provider-mode chat_completions|responses`。真实
+DeepSeek 的 `responses` 能力取决于服务端实际支持情况，不支持时必须记录为
+`BLOCKED/N/A`，不得用 mock 结果替代。
 
 重型质量门禁：
 
@@ -159,10 +177,9 @@ test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
 test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-当前归档由 clean commit `0159c2e81a31` 构建，`BUILD-INFO.txt` 中
-`worktree=clean`、`built_at_utc=20261204T171601Z`。归档大小为
-2,558,399 字节，SHA-256 为
-`b29a4f541d54459f62e0cb427fd2dbf788f79be00be4b0301981916e1e60d5ff`。
+当前归档必须从最终 clean commit 构建。包内 `BUILD-INFO.txt` 记录实际 commit、
+`worktree=clean`、构建时间和工具链版本；实际大小与 SHA-256 以同目录
+`.sha256` 清单为准，避免文档提交反过来改变最终包哈希。
 
 打包脚本使用 `test/build/package/`，成功后自动删除 staging 和构建输出。
 `--smoke` 会在 staging 载荷上启动七进程、检查 `/health` 和
@@ -172,10 +189,21 @@ test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 `packaging/linux/README.md` 和
 `docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md`。
 
+完整安装生命周期回归：
+
+```bash
+FG_TARBALL_TEST_REPLACE_EXISTING=1 \
+  ./test/scripts/test_tarball_lifecycle_linux.sh
+```
+
+该脚本验证 `--no-start`、enabled/active 状态、监听地址/端口、七进程 READY、
+卸载前数据备份、SHA-256、完整清理、重装、恢复哨兵数据和恢复后启动。
+
 ## 结果边界
 
-当前已覆盖合成媒体、自动化 CTest、Python 单测、Vue 构建、Playwright 和包内
-smoke。仍不能替代以下验收：
+当前已覆盖合成媒体、自动化 CTest、Python 单测、Vue 构建、Playwright、30 分钟
+稳定性和历史候选 tar.gz 的安装/卸载/恢复。最终 clean 包重建后必须重新执行完整
+生命周期，不能以历史候选包结果替代。仍不能替代以下验收：
 
 - 两小时稳定性；
 - 真实摄像头和厂商 ONVIF/GB/T 28181 矩阵；
