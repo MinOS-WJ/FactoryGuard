@@ -568,15 +568,19 @@ void EgressSelftest::llmTransport() {
 
     nextStatus = 429;
     responseBody = R"({"error":{"message":"rate limited"}})";
+    qsizetype capturedBeforeFailure = captured.size();
     response = call(socket, "egress.llm.complete", params);
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("UPSTREAM_REJECTED"));
+    QCOMPARE(captured.size(), capturedBeforeFailure + 1);
 
     for (const int status : {400, 401, 403, 500, 503}) {
         nextStatus = status;
+        capturedBeforeFailure = captured.size();
         response = call(socket, "egress.llm.complete", params);
         QCOMPARE(response.value("error").toObject().value("code").toString(),
                  QStringLiteral("UPSTREAM_REJECTED"));
+        QCOMPARE(captured.size(), capturedBeforeFailure + 1);
     }
 
     nextStatus = 302;
