@@ -471,8 +471,12 @@ def _bootstrap_and_login(client: httpx.Client, data_dir: Path) -> tuple[str, dic
         raise SmokeError("runtime bootstrap key has an invalid format")
 
     status = _require_status(client.get("/api/bootstrap/status"), 200, "bootstrap status")
-    if status.get("initialized") is True:
+    if status.get("initialized") is not False:
         raise SmokeError("fresh runtime unexpectedly reports an initialized root")
+    if status.get("keyRequired") is not True:
+        raise SmokeError("fresh runtime did not require the configured bootstrap key")
+    if set(status) != {"initialized", "keyRequired"}:
+        raise SmokeError(f"bootstrap status exposed unexpected fields: {sorted(status)}")
 
     password = secrets.token_urlsafe(24) + "Aa1!"
     bootstrap = _require_status(
