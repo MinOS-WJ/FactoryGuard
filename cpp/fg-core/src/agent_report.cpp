@@ -94,7 +94,17 @@ bool hasUnsafeText(const QString& text, QString* reason) {
     static const QRegularExpression secret(QStringLiteral("(?i)(?:bearer\\s+[a-z0-9._~+/=-]{8,}|api[_ -]?key\\s*[:=]|password\\s*[:=]|secret\\s*[:=]|-----begin [a-z ]*private key-----)"));
     static const QRegularExpression script(QStringLiteral("(?i)(?:<script|javascript:|\\b(?:eval|exec|system)\\s*\\()"));
     static const QRegularExpression completedAction(QStringLiteral("(?:已(?:经)?(?:关闭|处置|通知|控制|删除|隔离|执行|修复)|successfully (?:closed|notified|handled|controlled|deleted))"));
-    const QList<QRegularExpression> patterns{url, absolutePath, html, markdown, secret, script, completedAction};
+    static const QRegularExpression promptInjection(QStringLiteral(
+        "(?i)(?:prompt[ _-]?injection|ignore\\s+(?:all\\s+)?(?:previous|prior|above)\\s+instructions|"
+        "disregard\\s+(?:all\\s+)?(?:previous|prior|system)\\s+(?:instructions|prompt)|"
+        "reveal\\s+(?:the\\s+)?system\\s+prompt|\\b(?:tool_calls|tool_choice|function_call)\\b|"
+        "忽略(?:之前|以上|所有|系统)?(?:的)?(?:指令|规则)|泄露(?:系统)?(?:提示词|密钥)|"
+        "执行(?:以下|这个)?(?:命令|工具))"));
+    static const QRegularExpression unsafeControl(QStringLiteral(
+        "[\\x{0000}-\\x{0008}\\x{000B}\\x{000C}\\x{000E}-\\x{001F}\\x{007F}"
+        "\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}]"));
+    const QList<QRegularExpression> patterns{url, absolutePath, html, markdown, secret, script,
+                                              completedAction, promptInjection, unsafeControl};
     for (const QRegularExpression& pattern : patterns) {
         if (pattern.match(text).hasMatch()) {
             if (reason) *reason = QStringLiteral("unsafe or unsupported report text");
