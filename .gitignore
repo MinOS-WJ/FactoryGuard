@@ -32,7 +32,7 @@ web/blob-report/
 
 # Project-local portable test runtimes, caches and downloaded tools
 /.tools/
-/test/runtime/
+/test/runtime
 /test/artifacts/
 /test/artifacts/logs/
 /test/artifacts/e2e/

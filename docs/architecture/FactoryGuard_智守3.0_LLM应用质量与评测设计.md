@@ -285,6 +285,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - Provider 配置/测试路由、`egress.llm.complete`、固定快照报告的 Provider 编排和非法输出回退；
 - DeepSeek 官方 OpenAI-compatible `chat_completions` 基础路径真实 smoke：`model=deepseek-chat`、`reportMode=llm`、`generatedBy=llm`，36 项秘密泄漏检查和运行时清理通过；该单项证据不覆盖其他企业 Provider、代理、限流或现场网络；
 - 2026-12-04 Playwright AI 交互门禁：真实七进程加 loopback OpenAI-compatible mock Provider，覆盖 Provider 保存/连接测试、密钥边界、固定快照报告、citation 和关闭 AI 后规则降级；mock Provider 只用于确定性自动测试；
+- 2026-12-06 固定意图问询门禁：`agent-dialogue-selftest` 覆盖六意图、长度、注入、citation 和 validator；Playwright 覆盖连续问询新快照、无历史持久化、无权限 403 和前端能力边界；
 - `agent.tool_*` 字段拒绝；
 - Webhook allow-list 和 SMTP SMTPS TLS 传输夹具；
 - 固定模板邮件草稿、确定性自审核、内容哈希、一次性确认、Outbox 投递成功/失败/超时和事件脱敏；
@@ -292,9 +293,9 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 
 ### 8.2 尚未实现
 
-- `POST /api/agent/chat` 固定意图自然语言问询；
+- 真实 DeepSeek/其他企业 Provider 的固定意图问询复验；
 - 可选 LLM 意图候选与固定 enum 约束；
-- 其他企业 Provider、企业代理和自然语言问询的 citation/coverage 校验；
+- 其他企业 Provider、企业代理和跨 Provider citation/coverage 回归；
 - 其他企业 SMTP/短信网关联调、SMTP STARTTLS 过程夹具和 AUTH LOGIN/OAuth2；
 - 前端邮件操作页、投递回执和现场演示闭环；
 - LLM 回放评测集、模型/prompt 版本回归和人工抽检流程。
@@ -306,10 +307,10 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 3. 用 stub Provider 验证超时、非法 JSON、限流和降级；
 4. 接入一个固定 Provider 做离线回放；
 5. 记录质量、延迟、token 和成本；
-6. 通过门禁后再开启自然语言问询；
+6. 固定意图问询门禁已满足并已开启；开放域对话不进入当前范围；
 7. 最后完成前端邮件操作页、投递回执和真实企业 SMTP 现场验收。
 
-在没有完成第 1 至 5 步前，不能把“调用了一个模型”写成“完成了可用的自然语言 Agent”。
+固定意图问询已满足第 1 至 5 步的本地门禁；但没有真实 DeepSeek/企业 Provider 复验时，不能把 mock 或真实单次 smoke 扩大为生产级自然语言 Agent。
 
 ## 9. 答辩口径
 

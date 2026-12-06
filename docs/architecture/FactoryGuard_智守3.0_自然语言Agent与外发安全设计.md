@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 自然语言 Agent 与外发安全设计
 
-> 文档版本：V1.0
-> 修订日期：2026-12-02
-> 文档状态：固定快照规则报告、Provider 受控调用、邮件草稿/自审核/一次性确认/Outbox 投递和 SMTP 底层传输已实现并有本地 CTest；固定意图问询、前端邮件操作页、真实企业 SMTP 和现场投递仍为 `TARGET / NOT_IMPLEMENTED`
+> 文档版本：V1.1
+> 修订日期：2026-12-06
+> 文档状态：固定快照规则报告、Provider 受控调用、固定意图问询、前端问询卡片、邮件草稿/自审核/一次性确认/Outbox 投递和 SMTP 底层传输已实现并有本地 CTest/Playwright；前端邮件操作页、真实企业 SMTP 和现场投递仍为 `TARGET / NOT_IMPLEMENTED`
 > 适用范围：`fg-core` 内的 Agent 固定意图问询、态势报告、外发草稿、自审核、用户确认和审计
 > 关联契约：`contracts/agent-snapshot-v1.md`、`contracts/http-api-v2-draft.md`、`contracts/ipc-v2-draft.md`、`contracts/permission-catalog-v1.md`
 
@@ -47,6 +47,8 @@ Agent 不拥有 tool schema，不执行 tool-call loop，不自行追加查询�
 - 当出现长耗时 LLM 队列、独立扩缩容、独立重启或高并发要求时，再把 `agent_dialogue` 和 `agent_outbound` 提取为 `fg-agent`；提取后仍只允许与 `fg-core` 星型通信。
 
 ## 3. 固定意图问询
+
+当前实现：`fg-core` 提供 `POST /api/agent/chat`，`agent_dialogue` 负责确定性意图分类、事实选择和模板回答；`agent-dialogue-selftest` 覆盖分类、注入、citation 和 validator，Playwright 覆盖连续问询、权限和前端边界。该能力不是开放域问答，也不保存聊天历史。
 
 ### 3.1 请求
 

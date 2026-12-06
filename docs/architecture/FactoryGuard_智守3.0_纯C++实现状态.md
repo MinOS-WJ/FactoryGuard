@@ -36,7 +36,7 @@ factoryguard-supervisor
 | fg-core HTTP/WebSocket | 已实现主要路由 | bootstrap、登录、会话、CSRF、频道、设备、事件/险情、HLS、证据下载和 WebSocket 已有代码与 selftest |
 | fg-core 用户/权限 API | 已实现主要路由 | 已提供用户查询/创建、权限目录、逐用户权限写入和场所范围写入；写路由要求会话、CSRF 和 root，并注入真实请求者身份 |
 | fg-core 运维 API | 已实现主要路由 | `/api/ops/status`、`/metrics`、`/alerts`、告警确认和模块重启已接入；非 root 响应裁剪与告警确认语义仍需黑盒验收 |
-| C++ 固定快照 Agent | 已实现主要能力 | 快照、固定 JSON validator、fg-data 持久化、`fg-core` HTTP/WS 编排、Provider 管理路由和 Provider 报告编排已接入；规则模式、Provider 模式、非法输出降级和 tool 字段拒绝已有本地 CTest；DeepSeek 官方 `chat_completions` 基础路径已完成真实外部 smoke，其他企业 Provider 和现场网络未验收 |
+| C++ 固定快照 Agent | 已实现主要能力 | 快照、固定 JSON validator、fg-data 持久化、`fg-core` HTTP/WS 编排、Provider 管理路由、Provider 报告编排和固定意图问询已接入；规则模式、Provider 模式、非法输出降级、tool 字段拒绝、六意图分类和 citation/coverage 已有本地 CTest，问询前端与越权路径已有 Playwright；DeepSeek 官方 `chat_completions` 基础路径已完成真实外部 smoke，其他企业 Provider 和现场网络未验收 |
 | fg-egress 外部发送 | 部分实现 | Webhook、Provider LLM、SMTP 和短信 HTTP JSON 传输已实现并有 selftest；邮件草稿/自审核/一次性确认/Outbox 投递也已由 fg-core/fg-data CTest 覆盖。DeepSeek 官方基础路径已验证；SMTP 仍仅完成本地 SMTPS TLS 夹具，其他企业服务器/网关、STARTTLS 过程夹具、前端邮件操作页和现场投递未验收 |
 | fg-data 持久化 | 已实现主要命令 | 唯一 SQLite、root 初始化、会话、权限、险情、证据、审计、Outbox、Agent 持久化和秘密密文已有实现 |
 | fg-device 设备面 | 已实现原型 | 模拟发现、媒体票据和设备事件候选方法已实现；真实厂商矩阵未验证 |
@@ -121,13 +121,13 @@ WS   /ws/events
 | 文档基线 | 明确“已实现 / 部分实现 / 目标”和纯 C++ 进程树 | ADR、状态文档、模块 README、契约不互相矛盾 |
 | 用户与权限 | `fg-data` 严格校验用户、权限键和场所；`fg-core` 暴露写路由 | 写路由、单 root、逐用户权限和场所范围已通过短时黑盒流程 |
 | 运维与系统 API | `fg-core` 聚合 data/device/media/ops/egress/health，并提供 ops/system 路由 | ops 路由、聚合 health、system integrity 和 runtime-only backup 已通过短时黑盒流程 |
-| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、Provider 调用、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；Provider 路由、Provider 报告和非法输出降级已有本地 CTest；DeepSeek 官方基础路径已完成真实 smoke，其他企业 Provider 未联调 |
+| 固定快照 Agent | 快照、固定提示词、固定 JSON、validator、规则降级、Provider 调用、固定意图问询、持久化与 WS 通知 | 规则模式、tool 字段拒绝、report 查询和 WS 广播已通过短时黑盒流程；Provider 路由、Provider 报告、非法输出降级、六意图问询、citation/coverage、无权限和前端问询边界已有本地 CTest/Playwright；DeepSeek 官方基础路径已完成真实 smoke，其他企业 Provider 未联调 |
 | 生命周期 | supervisor manifest 拉起六个直接子模块、依赖就绪、启动/停止顺序、v2 shutdown | 已通过短时黑盒流程；正常停止后 PID、socket 和临时文件回收通过，连续两次 SIGKILL 后独立重启通过 CTest；磁盘满、模块服务端半关闭、慢客户端和 supervisor 自身故障未验证 |
 | 全流程 | 四路模拟 RTSP、登录、HLS、事件、险情、证据、权限、WS、Agent | 自动化短时流程通过；30 分钟稳定性采样通过；两小时测试仍标为未执行 |
 
 ### 3.2 Agent 的最小语义
 
-本阶段 Agent 不实现自主循环。一次运行只做以下确定性动作：
+本阶段 Agent 不实现自主循环。态势报告和固定意图问询都只使用当前授权快照；问询每次生成新 `snapshotId`，不接收或拼接历史消息。一次运行只做以下确定性动作：
 
 1. `fg-core` 在一个时间窗内读取当前用户可见的状态快照。
 2. 将脱敏后的快照事实、固定报告类型和固定提示词拼接成一次请求；不携带历史对话和 tool schema。
@@ -157,7 +157,8 @@ WS   /ws/events
 - fg-data root 初始化、登录、权限、Agent 持久化、双数据库在线备份成功、备份目标不可创建时的明确失败、残留文件清理和失败审计 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
 - DeepSeek 官方 `chat_completions` 基础路径真实外部 smoke：Provider 配置持久化、固定快照 LLM 报告、validator、36 项运行时秘密泄漏检查和清理通过；该结果不覆盖其他企业 Provider、代理、限流和现场网络。
-- Playwright AI 交互 E2E：真实七进程和 loopback OpenAI-compatible mock Provider 下，浏览器完成 Provider 保存/连接测试、密钥加密保存与明文泄漏扫描、固定快照 AI 报告、finding/citation，以及关闭 AI 后规则降级；mock Provider 是测试工具，不代表真实厂商联调。
+- Playwright AI 交互 E2E：真实七进程和 loopback OpenAI-compatible mock Provider 下，浏览器完成 Provider 保存/连接测试、密钥加密保存与明文泄漏扫描、固定快照 AI 报告、finding/citation、固定意图连续问询、注入边界、无权限 403，以及关闭 AI 后规则降级；mock Provider 是测试工具，不代表真实厂商联调。
+- `agent-dialogue-selftest` 与 fg-core CTest：六种固定意图、问题长度、额外字段、跨场所以及 citation/coverage/危险文本 validator 覆盖；连续问询生成不同快照，聊天正文不持久化。
 - supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - fg-core `v2PeerCloseMidFrameIsRetryable` CTest：UDS 对端在响应帧中途断开时，客户端返回可重试 `UNAVAILABLE`，不把截断帧当成成功响应。
 - 历史质量门禁记录：ASan/UBSan/LSan 与 Valgrind Memcheck 均完成七工程，当时为 12/12 CTest；clang-tidy 高信号规则零发现；Playwright Chromium 驱动真实七进程完成初始化、权限、导航、AI Provider 报告、规则降级、登出/登录和 reload 旅程。
@@ -177,7 +178,7 @@ WS   /ws/events
 - 两小时稳定性测试；当前仅完成 30 分钟四路稳定性观察。
 - 本轮 Ubuntu 24.04/26.04 只完成纯编译，CTest、sanitizer、Valgrind、clang-tidy 和质量门禁未针对当前工作树重新执行；其他 Linux 发行版、Ubuntu 22.04 及更早版本和非 x86_64 架构不进入当前发布矩阵。历史跨发行版构建/CTest 结果不构成当前支持承诺。
 - ThreadSanitizer、模糊测试和真实设备并发路径数据竞争检查尚未建立。
-- 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
+- 其他企业 Provider、企业代理、真实 DeepSeek 复验、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证一次。
 - 最终 tar.gz 的升级/回滚、另一台干净主机安装与卸载恢复、停止失败恢复和动态运行库分发；历史 `.deb` 安装与升级只作参考。跨 Ubuntu LTS 可移植包明确不支持。
 
 ## 6. 完成门禁

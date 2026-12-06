@@ -59,7 +59,7 @@
 | 外发 | 模型直接决定收件人和内容 | 固定模板草稿 + 自审核 + 内容哈希 + 一次性确认令牌 + `fg-egress` |
 | 验证 | 页面截图或手工演示 | 七工程独立构建、CTest、四路合成 RTSP/HLS、30 分钟稳定性观察、MP4 哈希、权限负向测试、数据库备份、短时全流程和 DeepSeek 官方基础路径 smoke |
 
-说明：表中 Agent 的固定意图问询和 citation/coverage 是设计基线；固定快照规则报告、validator、规则降级、报告持久化以及邮件草稿/自审核/一次性确认/Outbox 组件链已实现并有本地验证。具体状态以本文件“当前能力状态”和验收报告为准。
+说明：表中 Agent 的固定意图问询、citation/coverage 和前端问询边界已实现并有本地 CTest/Playwright 证据；固定快照规则报告、validator、规则降级、报告持久化以及邮件草稿/自审核/一次性确认/Outbox 组件链也已实现并有本地验证。具体状态以本文件“当前能力状态”和验收报告为准。
 
 ## 统一口径
 
@@ -78,9 +78,9 @@
 
 | 状态 | 内容 |
 | --- | --- |
-| 已实现并有本地验证 | 七进程启动与停止、UDS 星型通信、`fg-data` 独占 SQLite、`fg-media` 独占媒体文件、四路合成 RTSP/HLS、30 分钟四路稳定性观察、事件转险情、MP4 证据与 SHA-256、权限化 WebSocket、固定快照规则/Provider 报告、Provider 管理路由、DeepSeek 官方基础路径真实 smoke、Webhook allow-list、SMTP 底层传输与本地 SMTPS TLS 夹具、邮件草稿/自审核/一次性确认/Outbox 投递、数据库完整性与备份 |
-| 已设计，尚待实现和验证 | `POST /api/agent/chat` 固定意图自然语言问询、授权快照重建、citation/coverage 校验、前端邮件操作页和现场邮件演示流程 |
-| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、其他企业 Provider/代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、真实摄像头兼容矩阵、真实设备音频编码矩阵、浏览器端音频播放、两小时稳定性、异常故障注入、真实目标机 `.deb` 回滚、加固版 purge 和重启后的 systemd 自启动；真实安装与覆盖升级已完成 |
+| 已实现并有本地验证 | 七进程启动与停止、UDS 星型通信、`fg-data` 独占 SQLite、`fg-media` 独占媒体文件、四路合成 RTSP/HLS、30 分钟四路稳定性观察、事件转险情、MP4 证据与 SHA-256、权限化 WebSocket、固定快照规则/Provider 报告、固定意图问询与前端问询卡片、Provider 管理路由、DeepSeek 官方基础路径真实 smoke、Webhook allow-list、SMTP 底层传输与本地 SMTPS TLS 夹具、邮件草稿/自审核/一次性确认/Outbox 投递、数据库完整性与备份 |
+| 已设计，尚待实现和验证 | 前端邮件操作页和现场邮件演示流程；开放域对话与多轮历史提示词拼接不在当前能力范围 |
+| 未实现或未验证 | 通用 NLP、模型训练、开放域自由对话、多轮历史提示词拼接、其他企业 Provider/代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、投递回执、真实摄像头兼容矩阵、真实设备音频编码矩阵、浏览器端音频播放、两小时稳定性、异常故障注入、真实目标机 `.deb` 回滚、加固版 purge 和重启后的 systemd 自启动；真实安装与覆盖升级已完成 |
 
 邮件 C++ 组件链已验证到 `CONFIRMED + queued`、Outbox SMTP 成功/拒绝/超时和状态持久化；前端页面、真实企业 SMTP 和现场投递仍未验收。现场不得把本地夹具或确认动作写成“邮件已发送”。
 
@@ -96,7 +96,7 @@
 | `06_行业调研与技术研究说明.md` | 行业问题、研究问题、技术路线、替代方案和工程能力证据 |
 | `07_工业化工程能力与技术深度.md` | 系统不变量、故障模型、工业化验收维度、技术差异和答辩表达模板 |
 | `../architecture/FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md` | 2.0 历史故障证据、从单进程 Python 到多进程 C++ 的重构过程、收益与风险 |
-| `../architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md` | 固定意图问询、授权快照、外发草稿、自审核和确认流程的设计基线 |
+| `../architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md` | 固定意图问询、授权快照、外发草稿、自审核和确认流程的设计与实现边界 |
 | `../architecture/FactoryGuard_智守3.0_LLM应用质量与评测设计.md` | LLM 应用任务、上下文最小化、结构化输出、质量评测和版本回归的设计基线 |
 
 ## 状态来源
