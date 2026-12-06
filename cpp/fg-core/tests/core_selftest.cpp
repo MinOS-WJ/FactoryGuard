@@ -621,6 +621,7 @@ private slots:
     void websocketEventAuthorization();
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
+    void loginRateLimit();
     void userAdministrationRoutes();
     void systemIntegrityAndBackupRoutes();
     void opsRoutes();
@@ -1293,6 +1294,9 @@ void CoreSelftest::authenticationAndSessionFlow() {
         {QStringLiteral("auth.validate"), context, {}, {}},
         {QStringLiteral("auth.validate"), context, {}, {}},
         {QStringLiteral("auth.logout"), QJsonObject{{"loggedOut", true}}, {}, {}},
+        {QStringLiteral("auth.validate"), {}, QJsonObject{{"code", QStringLiteral("UNAUTHORIZED")},
+                                                          {"message", QStringLiteral("session expired")},
+                                                          {"retryable", false}}, {}},
     });
     dataServer.start();
     QVERIFY(dataServer.waitUntilReady());
@@ -1300,6 +1304,7 @@ void CoreSelftest::authenticationAndSessionFlow() {
     CoreServer authServer;
     authServer.setStaticRoot(tempDir_.path());
     authServer.setIpcDirectory(tempDir_.path());
+    authServer.setCookieSecure(true);
     QString error;
     QVERIFY2(authServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
     const quint16 authPort = authServer.port();
@@ -1315,13 +1320,28 @@ void CoreSelftest::authenticationAndSessionFlow() {
     QCOMPARE(login.status, 200);
     const QJsonObject loginBody = QJsonDocument::fromJson(login.body).object();
     QCOMPARE(loginBody.value(QStringLiteral("csrfToken")).toString(), QStringLiteral("csrf-token"));
-    const QList<QByteArray> setCookies =
-        login.headers.values(TestHttpHeaders::WellKnownHeader::SetCookie);
+    QList<QByteArray> setCookies;
+    for (const QByteArray& header :
+         login.headers.values(TestHttpHeaders::WellKnownHeader::SetCookie)) {
+        setCookies.append(header.split('\n'));
+    }
     bool sawSession = false;
     bool sawCsrf = false;
     for (const QByteArray& cookie : setCookies) {
-        sawSession = sawSession || cookie.contains("fg_session=session-token");
-        sawCsrf = sawCsrf || cookie.contains("fg_csrf=csrf-token");
+        if (cookie.startsWith("fg_session=session-token")) {
+            sawSession = true;
+            QVERIFY(cookie.contains("; HttpOnly;"));
+            QVERIFY(cookie.contains("; Max-Age=43200"));
+            QVERIFY(cookie.contains("; Path=/; SameSite=Lax"));
+            QVERIFY(cookie.contains("; Secure"));
+        }
+        if (cookie.startsWith("fg_csrf=csrf-token")) {
+            sawCsrf = true;
+            QVERIFY(!cookie.contains("HttpOnly"));
+            QVERIFY(cookie.contains("; Max-Age=43200"));
+            QVERIFY(cookie.contains("; Path=/; SameSite=Lax"));
+            QVERIFY(cookie.contains("; Secure"));
+        }
     }
     QVERIFY(sawSession);
     QVERIFY(sawCsrf);
@@ -1341,13 +1361,86 @@ void CoreSelftest::authenticationAndSessionFlow() {
     QCOMPARE(logout.status, 200);
     QVERIFY(QJsonDocument::fromJson(logout.body).object()
                 .value(QStringLiteral("loggedOut")).toBool());
+    QList<QByteArray> logoutCookies;
+    for (const QByteArray& header :
+         logout.headers.values(TestHttpHeaders::WellKnownHeader::SetCookie)) {
+        logoutCookies.append(header.split('\n'));
+    }
+    bool sawSessionClear = false;
+    bool sawCsrfClear = false;
+    for (const QByteArray& cookie : logoutCookies) {
+        if (cookie.startsWith("fg_session=;")) {
+            sawSessionClear = true;
+            QVERIFY(cookie.contains("; HttpOnly;"));
+            QVERIFY(cookie.contains("; Max-Age=0"));
+            QVERIFY(cookie.contains("; SameSite=Lax"));
+            QVERIFY(cookie.contains("; Secure"));
+        }
+        if (cookie.startsWith("fg_csrf=;")) {
+            sawCsrfClear = true;
+            QVERIFY(!cookie.contains("HttpOnly"));
+            QVERIFY(cookie.contains("; Max-Age=0"));
+            QVERIFY(cookie.contains("; SameSite=Lax"));
+            QVERIFY(cookie.contains("; Secure"));
+        }
+    }
+    QVERIFY(sawSessionClear);
+    QVERIFY(sawCsrfClear);
+
+    const HttpResult replay = request(
+        "GET", QStringLiteral("/api/me"),
+        {{"Cookie", "fg_session=session-token"}}, {}, authPort);
+    QCOMPARE(replay.status, 401);
+    QVERIFY(replay.body.contains("UNAUTHORIZED"));
 
     QVERIFY2(dataServer.wait(6000), "scripted IPC server did not stop");
     QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
     QCOMPARE(dataServer.methods,
              QStringList({QStringLiteral("auth.bootstrap_status"), QStringLiteral("auth.login"),
                           QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
-                          QStringLiteral("auth.logout")}));
+                          QStringLiteral("auth.logout"), QStringLiteral("auth.validate")}));
+}
+
+void CoreSelftest::loginRateLimit() {
+    const QString socketPath = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    QList<IpcScriptEntry> script;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        script.append({QStringLiteral("auth.bootstrap_status"),
+                       QJsonObject{{"initialized", true}}, {}, {}});
+        script.append({QStringLiteral("auth.login"), {},
+                       QJsonObject{{"code", QStringLiteral("UNAUTHORIZED")},
+                                   {"message", QStringLiteral("invalid credentials")},
+                                   {"retryable", false}}, {}});
+    }
+    ScriptedIpcServer dataServer(socketPath, script);
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer authServer;
+    authServer.setStaticRoot(tempDir_.path());
+    authServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(authServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 authPort = authServer.port();
+
+    const QByteArray body(R"({"username":"rate-limit-root","password":"wrong-password-123"})");
+    for (int attempt = 1; attempt <= 5; ++attempt) {
+        const HttpResult response = request(
+            "POST", QStringLiteral("/api/auth/login"),
+            {{"Content-Type", "application/json"}}, body, authPort);
+        QCOMPARE(response.status, 401);
+        QVERIFY(response.body.contains("UNAUTHORIZED"));
+    }
+    const HttpResult limited = request(
+        "POST", QStringLiteral("/api/auth/login"),
+        {{"Content-Type", "application/json"}}, body, authPort);
+    QCOMPARE(limited.status, 429);
+    QVERIFY(limited.body.contains("RATE_LIMITED"));
+    QCOMPARE(dataServer.methods.count(QStringLiteral("auth.login")), 5);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("auth.bootstrap_status")), 5);
+
+    QVERIFY2(dataServer.wait(6000), "rate-limit IPC server did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
 }
 
 void CoreSelftest::userAdministrationRoutes() {
