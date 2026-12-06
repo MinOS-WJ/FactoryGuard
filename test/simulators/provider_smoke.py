@@ -136,6 +136,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--provider-url", default=DEFAULT_PROVIDER_URL)
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument(
+        "--provider-mode",
+        choices=("chat_completions", "responses"),
+        default="chat_completions",
+        help="OpenAI-compatible request/response schema to exercise",
+    )
     parser.add_argument("--secret-env", default=SECRET_ENV)
     parser.add_argument("--startup-timeout", type=float, default=30.0)
     parser.add_argument("--json", action="store_true")
@@ -160,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
             "/api/agent/provider",
             headers=headers,
             json={
-                "providerMode": "chat_completions",
+                "providerMode": str(args.provider_mode),
                 "baseUrl": str(args.provider_url),
                 "model": str(args.model),
                 "apiKey": secret,
@@ -214,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     summary = {
-        "providerMode": "chat_completions",
+        "providerMode": str(args.provider_mode),
         "model": str(args.model),
         "connectivity": "ok",
         "reportMode": "llm",

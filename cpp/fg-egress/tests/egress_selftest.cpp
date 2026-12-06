@@ -494,7 +494,8 @@ void EgressSelftest::llmTransport() {
     QVERIFY(temp.isValid());
     EgressService service({testExecutableName()}, testExecutableName(), testExecutableName());
     QString error;
-    QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port)}, &error),
+    QVERIFY2(service.setAllowedOrigins({QStringLiteral("http://127.0.0.1:%1").arg(port),
+                                        QStringLiteral("http://127.0.0.1:1")}, &error),
              qPrintable(error));
     QVERIFY2(service.listen(QDir(temp.path()).filePath("run"), &error), qPrintable(error));
     QLocalSocket socket;
@@ -549,6 +550,13 @@ void EgressSelftest::llmTransport() {
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("UPSTREAM_REJECTED"));
 
+    for (const int status : {400, 401, 403, 500, 503}) {
+        nextStatus = status;
+        response = call(socket, "egress.llm.complete", params);
+        QCOMPARE(response.value("error").toObject().value("code").toString(),
+                 QStringLiteral("UPSTREAM_REJECTED"));
+    }
+
     nextStatus = 302;
     nextLocation = "/must-not-follow";
     responseBody.clear();
@@ -568,13 +576,33 @@ void EgressSelftest::llmTransport() {
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("UPSTREAM_INVALID_RESPONSE"));
 
+    for (const QByteArray &malformed : {
+             QByteArrayLiteral("[]"),
+             QByteArrayLiteral("{}"),
+             QByteArrayLiteral(R"({"output":[]})"),
+             QByteArrayLiteral(R"({"choices":[]})"),
+             QByteArrayLiteral(R"({"choices":[{"message":{"content":42}}]})"),
+             QByteArrayLiteral(R"({"output":[{"content":[{"type":"output_text","text":42}]}]})")
+         }) {
+        responseBody = malformed;
+        response = call(socket, "egress.llm.complete", params);
+        QCOMPARE(response.value("error").toObject().value("code").toString(),
+                 QStringLiteral("UPSTREAM_INVALID_RESPONSE"));
+    }
+
+    responseBody = QByteArray(R"({"output_text":")")
+        + QByteArray(129 * 1024, 'x') + QByteArray(R"("})");
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UPSTREAM_INVALID_RESPONSE"));
+
     responseBody = QByteArray(600 * 1024, 'x');
     response = call(socket, "egress.llm.complete", params);
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("UPSTREAM_REJECTED"));
 
     response = call(socket, "egress.llm.complete",
-                    {{"baseUrl", QStringLiteral("http://127.0.0.1:1/v1")},
+                    {{"baseUrl", QStringLiteral("https://not-allowed.example/v1")},
                      {"providerMode", "responses"}, {"model", "model-a"},
                      {"apiKey", "provider-secret"}, {"prompt", "hello"}});
     QCOMPARE(response.value("error").toObject().value("code").toString(),
@@ -588,10 +616,32 @@ void EgressSelftest::llmTransport() {
 
     response = call(socket, "egress.llm.complete",
                     {{"baseUrl", baseUrl}, {"providerMode", "responses"},
+                     {"model", "model-a"}, {"prompt", "hello"}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("BAD_REQUEST"));
+
+    response = call(socket, "egress.llm.complete",
+                    {{"baseUrl", QStringLiteral("http://127.0.0.1:1/v1")},
+                     {"providerMode", "responses"}, {"model", "model-a"},
+                     {"apiKey", "provider-secret"}, {"prompt", "hello"}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("UNAVAILABLE"));
+
+    response = call(socket, "egress.llm.complete",
+                    {{"baseUrl", baseUrl}, {"providerMode", "responses"},
                      {"model", "model-a"}, {"apiKey", "provider-secret"},
                      {"prompt", "hello"}, {"unknown", true}});
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("BAD_REQUEST"));
+
+    const qsizetype capturedBeforeOversizedPrompt = captured.size();
+    response = call(socket, "egress.llm.complete",
+                    {{"baseUrl", baseUrl}, {"providerMode", "responses"},
+                     {"model", "model-a"}, {"apiKey", "provider-secret"},
+                     {"prompt", QString(640 * 1024 + 1, QLatin1Char('x'))}});
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("BAD_REQUEST"));
+    QCOMPARE(captured.size(), capturedBeforeOversizedPrompt);
 
     nextStatus = 0;
     responseBody.clear();
@@ -599,6 +649,13 @@ void EgressSelftest::llmTransport() {
     response = call(socket, "egress.llm.complete", params);
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("TIMEOUT"));
+
+    nextStatus = 200;
+    responseBody = R"({"output_text":"recovered"})";
+    response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QCOMPARE(response.value("result").toObject().value("content").toString(),
+             QStringLiteral("recovered"));
 
     response = call(socket, "shutdown");
     QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
