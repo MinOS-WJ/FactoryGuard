@@ -374,15 +374,17 @@ mv -f -- "$state_tmp" "$STATE_FILE"
 FG_ENV_FILE="$ENV_FILE" FG_BIN_DIR="$INSTALL_ROOT/bin" FG_WEB_ROOT="$INSTALL_ROOT/web/dist" \
   "$INSTALL_ROOT/scripts/preflight_linux.sh"
 
-if (( START_SERVICE == 1 )); then
+if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
   systemctl daemon-reload
   systemctl enable factoryguard.service
+fi
+if (( START_SERVICE == 1 )); then
   if ! systemctl restart factoryguard.service; then
     echo "FactoryGuard install: service failed to start; inspect: journalctl -u factoryguard.service" >&2
     exit 4
   fi
 else
-  echo "FactoryGuard service installation requested without starting it"
+  echo "FactoryGuard service installed and enabled without starting it"
 fi
 
 installed_host="$(env_value FG_HOST)"
