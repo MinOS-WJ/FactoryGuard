@@ -176,8 +176,8 @@ Ubuntu 26.04 已在当前工作树完成 14/14 CTest；Ubuntu 24.04 本轮仍只
   -> modules=7/7
   -> ctest=14/14
   -> Ruff passed
-  -> mypy 14 source files passed
-  -> pytest 36 passed
+  -> mypy 15 source files passed
+  -> pytest 46 passed
   -> Vue production build passed
 
 ./test/scripts/test_cpp_sanitizers.sh

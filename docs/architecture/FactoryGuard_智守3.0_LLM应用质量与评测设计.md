@@ -283,7 +283,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - C++ 固定快照 Agent 的规则报告主链；
 - 固定 JSON validator、规则降级、报告持久化和 WebSocket 通知；
 - Provider 配置/测试路由、`egress.llm.complete`、固定快照报告的 Provider 编排和非法输出回退；
-- DeepSeek 官方 `deepseek-flash` 双格式真实 smoke：`chat_completions` 与 `responses` 均返回 `reportMode=llm`、`generatedBy=llm`，错误 key 规则降级和恢复通过，各 49 项运行时泄漏检查和 5 项静态密钥检查通过；该证据不覆盖其他企业 Provider、余额、429 限流、代理或现场网络；
+- DeepSeek 官方 `deepseek-flash` 双格式真实 smoke：`chat_completions` 与 `responses` 均返回 `reportMode=llm`、`generatedBy=llm`，错误 key 规则降级和恢复通过，各 50 项运行时泄漏检查和 5 项静态密钥检查通过；该证据不覆盖其他企业 Provider、余额、429 限流、代理或现场网络；
 - 2026-12-04 Playwright AI 交互门禁：真实七进程加 loopback OpenAI-compatible mock Provider，覆盖 Provider 保存/连接测试、密钥边界、固定快照报告、citation 和关闭 AI 后规则降级；mock Provider 只用于确定性自动测试；
 - 2026-12-06 固定意图问询门禁：`agent-dialogue-selftest` 覆盖六意图、长度、注入、citation 和 validator；Playwright 覆盖连续问询新快照、无历史持久化、无权限 403 和前端能力边界；
 - `agent.tool_*` 字段拒绝；

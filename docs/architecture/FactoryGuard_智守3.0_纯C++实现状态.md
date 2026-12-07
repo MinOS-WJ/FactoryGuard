@@ -156,13 +156,13 @@ WS   /ws/events
 - `fg-core-selftest` 的 HTTP、SPA、Keep-Alive、Range/HEAD、分块流、WebSocket、Agent、integrity/backup 成功与 HTTP 503 `UNAVAILABLE` 故障传播夹具。
 - fg-data root 初始化、登录、权限、Agent 持久化、双数据库在线备份成功、备份目标不可创建时的明确失败、残留文件清理和失败审计 selftest。
 - fg-egress Webhook、Provider LLM、SMTP SMTPS TLS 夹具和短信 HTTP 网关夹具 selftest。
-- DeepSeek 官方 `deepseek-flash` 的真实外部 smoke：`chat_completions` 与 `responses` 均通过 Provider 配置持久化、固定快照 LLM 报告、validator、错误 key 降级、恢复、49 项运行时秘密泄漏检查和 5 项静态密钥检查；该结果不覆盖其他企业 Provider、余额、429 限流、代理和现场网络。
+- DeepSeek 官方 `deepseek-flash` 的真实外部 smoke：`chat_completions` 与 `responses` 均通过 Provider 配置持久化、固定快照 LLM 报告、validator、错误 key 降级、恢复、50 项运行时秘密泄漏检查和 5 项静态密钥检查；该结果不覆盖其他企业 Provider、余额、429 限流、代理和现场网络。
 - Playwright AI 交互 E2E：真实七进程和 loopback OpenAI-compatible mock Provider 下，浏览器完成 Provider 保存/连接测试、密钥加密保存与明文泄漏扫描、固定快照 AI 报告、finding/citation、固定意图连续问询、注入边界、无权限 403，以及关闭 AI 后规则降级；mock Provider 是测试工具，不代表真实厂商联调。
 - `agent-dialogue-selftest` 与 fg-core CTest：六种固定意图、问题长度、额外字段、跨场所以及 citation/coverage/危险文本 validator 覆盖；连续问询生成不同快照，聊天正文不持久化。
 - supervisor `sigkillRestartsCleanly` CTest：子模块连续两次 SIGKILL 后独立重启，旧 PID 消失、PID/socket 回收、`restartCount` 递增，最终正常停止并回收全部资源。
 - fg-core `v2PeerCloseMidFrameIsRetryable` CTest：UDS 对端在响应帧中途断开时，客户端返回可重试 `UNAVAILABLE`，不把截断帧当成成功响应。
 - 历史质量门禁记录：ASan/UBSan/LSan 与 Valgrind Memcheck 均完成七工程，当时为 12/12 CTest；clang-tidy 高信号规则零发现；Playwright Chromium 驱动真实七进程完成初始化、权限、导航、AI Provider 报告、规则降级、登出/登录和 reload 旅程。
-- 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；2026-12-07 复跑 Ruff、mypy 14 个源文件、pytest 36 项、Vue 生产构建和 `./test/scripts/verify_linux.sh`（7/7 模块、14/14 CTest）。
+- 项目内固定 Node.js 26.14.0、Python 3.14.10 和 Playwright 1.65.2；2026-12-07 复跑 Ruff、mypy 15 个源文件、pytest 46 项、Vue 生产构建和 `./test/scripts/verify_linux.sh`（7/7 模块、14/14 CTest）。
 - `test/simulators/stability_test.py --hours 0.5 --interval 30` 的 30 分钟四路稳定性采样：60 个采样点，健康/HLS 失败采样均为 0，证据 READY、完整性和备份通过，临时资源回收完成；不替代两小时测试。
 - 2026-12-04 复跑 `test/simulators/full_flow_smoke.py` 的七进程短时全流程：正式 manifest、4 路合成 RTSP/HLS、首分片 H.264+AAC 检测与 AAC 实际解码、险情 `70eadf31-02d8-475d-a3b9-3642d74adbba`、10656289 字节视频 MP4 证据、HEAD/Range/SHA-256/审计、权限化 WebSocket、Agent 规则报告 `019685cf-3bb2-42d7-90a7-fc3c8059098a`、integrity/backup `20261204120914926`、权限/场所边界和正常停止回收。
 - 最终 clean tar.gz 的包内 7 个 C++ ELF、Vue 构建、`SHA256SUMS`、依赖预检、`/health`、`/api/bootstrap/status` 和停止回收通过；本机生命周期验证了 `--no-start` 安装、`0.0.0.0:9995` 监听、七进程 READY、卸载前备份与 `SHA256SUMS`、安装内容完整清理、重装、恢复哨兵数据和恢复后启动。升级/回滚和另一台干净主机仍未验证；包内 smoke 不启动四路模拟源，也不执行事件、证据或稳定性测试。

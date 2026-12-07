@@ -122,7 +122,7 @@ FG_JOBS=4 ./test/scripts/test_cpp_linux_matrix.sh --keep-build
 ```
 
 2026-12-07 当前工作树结果为 `modules=7/7`、`ctest=14/14`、Ruff/mypy 通过、
-`pytest 36 passed` 和 Vue 生产构建通过。Ubuntu 24.04 当前工作树只保留纯编译
+`pytest 46 passed` 和 Vue 生产构建通过。Ubuntu 24.04 当前工作树只保留纯编译
 结果，不能把 Ubuntu 26.04 的 CTest 和质量门禁结果外推到 Ubuntu 24.04。
 
 Vue：

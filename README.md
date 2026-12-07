@@ -114,7 +114,7 @@ source test/scripts/activate_toolchain.sh
 2. Ruff、mypy 和 pytest。
 3. Vue/TypeScript 生产构建。
 
-当前基线为 `14/14` CTest、Ruff/mypy 通过、`36 passed` Python 测试和 Vue
+当前基线为 `14/14` CTest、Ruff/mypy 通过、`46 passed` Python 测试和 Vue
 生产构建通过。
 
 单独执行 Python 检查：
