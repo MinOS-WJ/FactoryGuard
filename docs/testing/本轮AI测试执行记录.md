@@ -17,7 +17,7 @@
 | 7 | DeepSeek responses | `provider_smoke.py` | PASS | report `eb47d6d4-4a69-4740-9b1d-5b3188e084cb`，failure/recovery 通过 |
 | 8 | 全量 `verify_linux.sh` | `verify_linux.sh` | PASS | 七工程构建、14/14 CTest、Ruff、mypy、46 pytest、Vue build |
 | 9 | 全量质量门禁 | `verify_quality.sh --all` | PASS | ASan/UBSan/LSan 14/14、Valgrind 14/14、clang-tidy、Playwright 1/1 |
-| 10 | tar.gz 生命周期 | `test_tarball_lifecycle_linux.sh` | PENDING | 重打包后执行 |
+| 10 | tar.gz 生命周期 | `test_tarball_lifecycle_linux.sh` | PASS | 覆盖旧安装自动备份、新包安装、systemd enabled、7/7 READY、卸载前备份、`SHA256SUMS` 与哨兵数据校验、安装路径/配置/数据/日志/unit/账号/端口清理、重装恢复后再次 READY；最新备份见 `/home/fgdev/factoryguard-backups/` |
 
 ## 缺陷记录
 
