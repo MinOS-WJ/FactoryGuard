@@ -84,10 +84,13 @@ run_mode() {
   local provider_base_url
   local provider_port
   local health_url
+  local control_url
   local metrics
   local smoke_output
+  local format_output
+  local format_root="$mode_root/format"
 
-  mkdir -p "$mode_root/data" "$mode_root/run"
+  mkdir -p "$mode_root/data" "$mode_root/run" "$format_root/data" "$format_root/run"
   : > "$mode_root/empty.env"
   mock_key="$(openssl rand -hex 24)"
 
@@ -122,6 +125,7 @@ run_mode() {
     'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["port"])' \
     "$ready_file")"
   health_url="http://127.0.0.1:$provider_port/healthz"
+  control_url="${provider_base_url%/v1}/control/scenario"
 
   export FG_ENV_FILE="$mode_root/empty.env"
   export FG_DATA_DIR="$mode_root/data"
@@ -162,6 +166,7 @@ assert metrics.get("postRequests") == 6, metrics
 assert metrics.get("completionRequests") == 4, metrics
 assert smoke.get("providerMode") == mode, smoke
 assert smoke.get("failurePath") is True, smoke
+assert smoke.get("chatDuringFailure") is True, smoke
 assert smoke.get("recoveryPath") is True, smoke
 assert smoke.get("secretAtRestChecks") == 5, smoke
 print(
@@ -169,6 +174,47 @@ print(
     f"mode={mode} postRequests={metrics['postRequests']} "
     f"completionRequests={metrics['completionRequests']} "
     f"secretLeakChecks={smoke['secretLeakChecks']}"
+)
+PY
+
+  "$ROOT/scripts/stop_linux.sh" >/dev/null
+  started=0
+
+  export FG_DATA_DIR="$format_root/data"
+  export FG_RUN_DIR="$format_root/run"
+  export FG_IPC_DIR="$format_root/run"
+  started=1
+  "$ROOT/scripts/preflight_linux.sh" >/dev/null
+  "$ROOT/scripts/start_linux.sh" >/dev/null
+
+  format_output="$(
+    cd "$ROOT/test"
+    "$PYTHON_BIN" -m simulators.provider_format_matrix \
+      --base-url "http://$(url_host "$HOST"):$port" \
+      --data-dir "$format_root/data" \
+      --run-dir "$format_root/run" \
+      --provider-url "$provider_base_url" \
+      --control-url "$control_url" \
+      --provider-mode "$mode" \
+      --model "mock-agent-v1" \
+      --json
+  )"
+  "$PYTHON_BIN" - "$mode" "$format_output" <<'PY'
+import json
+import sys
+
+mode, raw = sys.argv[1:3]
+summary = json.loads(raw)
+assert summary.get("providerMode") == mode, summary
+assert summary.get("scenarioCount") == 11, summary
+assert len(summary.get("llmScenarios", [])) == 5, summary
+assert len(summary.get("fallbackScenarios", [])) == 6, summary
+assert summary.get("postRequests") == 11, summary
+assert summary.get("completionRequests") == 9, summary
+print(
+    "Provider format matrix passed: "
+    f"mode={mode} scenarios={summary['scenarioCount']} "
+    f"llm={len(summary['llmScenarios'])} fallback={len(summary['fallbackScenarios'])}"
 )
 PY
 

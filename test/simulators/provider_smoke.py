@@ -293,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
         _require_status(persisted, 200, "persisted provider report")
 
         failure_path = False
+        chat_during_failure = False
         recovery_path = False
         if bool(args.exercise_failure):
             invalid_secret = f"{secret}-invalid"
@@ -320,6 +321,23 @@ def main(argv: list[str] | None = None) -> int:
                 or fallback_report.get("generatedBy") != "rules"
             ):
                 raise ProviderSmokeError("provider failure did not produce a rules fallback")
+
+            chat = client.post(
+                "/api/agent/chat",
+                headers=csrf_headers,
+                json={"siteId": "site-demo", "question": "当前总体态势如何？"},
+            )
+            responses.append(chat.content)
+            chat_body = _require_status(chat, 200, "fixed chat during provider failure")
+            if (
+                chat_body.get("intent") != "SITUATION_SUMMARY"
+                or chat_body.get("generatedBy") != "rules"
+                or not isinstance(chat_body.get("coverage"), dict)
+            ):
+                raise ProviderSmokeError(
+                    "fixed-intent chat depended on the failed Provider"
+                )
+            chat_during_failure = True
             failure_path = True
 
             restored = client.put("/api/agent/provider", headers=headers, json=provider_config)
@@ -362,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         "reportId": report_id,
         "riskLevel": payload.get("riskLevel"),
         "failurePath": failure_path,
+        "chatDuringFailure": chat_during_failure,
         "recoveryPath": recovery_path,
         "secretAtRestChecks": at_rest_checks,
         "secretLeakChecks": len(responses) + scanned + at_rest_checks,

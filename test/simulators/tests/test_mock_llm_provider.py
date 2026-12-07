@@ -5,8 +5,10 @@ import json
 import pytest
 
 from simulators.mock_llm_provider import (
+    MAX_LLM_CONTENT_BYTES,
     MockProviderError,
     build_mock_report,
+    completion_exchange,
     completion_payload,
     extract_prompt,
     snapshot_from_prompt,
@@ -57,6 +59,55 @@ def test_report_completion_contains_valid_snapshot_report() -> None:
     report = json.loads(content)
     assert report["generatedBy"] == "llm"
     assert report["citations"][0]["factId"] == "incident:e2e"
+
+
+@pytest.mark.parametrize(
+    ("path", "scenario"),
+    [
+        ("/v1/chat/completions", "parts"),
+        ("/v1/chat/completions", "multiple"),
+        ("/v1/chat/completions", "unknown_fields"),
+        ("/v1/responses", "parts"),
+        ("/v1/responses", "multiple"),
+        ("/v1/responses", "unknown_fields"),
+    ],
+)
+def test_completion_payload_openai_compatibility_scenarios(path: str, scenario: str) -> None:
+    prompt = "instructions\nSNAPSHOT_BEGIN\n" + json.dumps(snapshot()) + "\nSNAPSHOT_END"
+    payload = completion_payload(path, prompt, scenario)
+    if path.endswith("/responses"):
+        assert "output" in payload
+    else:
+        assert "choices" in payload
+
+
+def test_bom_and_malformed_exchange_are_raw_fixtures() -> None:
+    prompt = "instructions\nSNAPSHOT_BEGIN\n" + json.dumps(snapshot()) + "\nSNAPSHOT_END"
+    status, body = completion_exchange("/v1/chat/completions", prompt, "bom_utf8")
+    assert status == 200
+    assert body.startswith(b"\xef\xbb\xbf")
+
+    status, body = completion_exchange("/v1/chat/completions", prompt, "malformed_json")
+    assert status == 200
+    assert body == b"{not-json"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "status"),
+    [("http_429", 429), ("http_500", 500)],
+)
+def test_upstream_failure_scenarios_are_deterministic(scenario: str, status: int) -> None:
+    prompt = "instructions\nSNAPSHOT_BEGIN\n" + json.dumps(snapshot()) + "\nSNAPSHOT_END"
+    actual_status, body = completion_exchange("/v1/chat/completions", prompt, scenario)
+    assert actual_status == status
+    assert json.loads(body)["error"]["code"] == scenario
+
+
+def test_oversized_content_exceeds_product_limit() -> None:
+    prompt = "instructions\nSNAPSHOT_BEGIN\n" + json.dumps(snapshot()) + "\nSNAPSHOT_END"
+    payload = completion_payload("/v1/chat/completions", prompt, "oversized_content")
+    content = payload["choices"][0]["message"]["content"]
+    assert len(content.encode("utf-8")) == MAX_LLM_CONTENT_BYTES + 1
 
 
 def test_missing_snapshot_or_fact_is_rejected() -> None:

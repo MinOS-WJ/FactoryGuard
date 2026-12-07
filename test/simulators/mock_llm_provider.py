@@ -17,6 +17,22 @@ SNAPSHOT_BEGIN = "SNAPSHOT_BEGIN\n"
 SNAPSHOT_END = "\nSNAPSHOT_END"
 CONNECTIVITY_PROMPT = "Reply with exactly OK. Do not add any other text."
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_LLM_CONTENT_BYTES = 128 * 1024
+SUPPORTED_SCENARIOS = frozenset(
+    {
+        "default",
+        "parts",
+        "multiple",
+        "unknown_fields",
+        "bom_utf8",
+        "invalid_report",
+        "empty_content",
+        "malformed_json",
+        "http_429",
+        "http_500",
+        "oversized_content",
+    }
+)
 
 
 class MockProviderError(RuntimeError):
@@ -105,18 +121,162 @@ def build_mock_report(snapshot: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def completion_payload(path: str, prompt: str) -> dict[str, Any]:
-    if prompt.strip() == CONNECTIVITY_PROMPT:
-        content = "OK"
-    else:
-        content = json.dumps(
-            build_mock_report(snapshot_from_prompt(prompt)),
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+def _report_content(prompt: str) -> str:
+    return json.dumps(
+        build_mock_report(snapshot_from_prompt(prompt)),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def _split_text_parts(text: str) -> list[str]:
+    if len(text) < 3:
+        return [text]
+    first = len(text) // 3
+    second = (len(text) * 2) // 3
+    return [text[:first], text[first:second], text[second:]]
+
+
+def _wrapped_content(path: str, content: str) -> dict[str, Any]:
     if path.endswith("/responses"):
         return {"output_text": content}
     return {"choices": [{"message": {"content": content}}]}
+
+
+def _formatted_payload(path: str, content: str, scenario: str) -> dict[str, Any]:
+    parts = _split_text_parts(content)
+    if scenario == "parts":
+        if path.endswith("/responses"):
+            return {
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [
+                            {"type": "output_text", "text": part}
+                            for part in parts
+                        ]
+                        + [{"type": "image_url", "image_url": {"url": "ignored"}}],
+                    }
+                ]
+            }
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": part}
+                            for part in parts
+                        ]
+                        + [{"type": "image_url", "image_url": {"url": "ignored"}}],
+                    }
+                }
+            ]
+        }
+
+    if scenario == "multiple":
+        if path.endswith("/responses"):
+            return {
+                "output": [
+                    {"type": "message", "content": []},
+                    {
+                        "type": "message",
+                        "content": [
+                            {"type": "output_text", "text": part}
+                            for part in parts
+                        ],
+                    },
+                ]
+            }
+        return {
+            "choices": [
+                {"message": {"content": []}},
+                {
+                    "message": {
+                        "content": [
+                            {"type": "text", "text": part}
+                            for part in parts
+                        ]
+                    }
+                },
+            ]
+        }
+
+    if scenario == "unknown_fields":
+        payload = _wrapped_content(path, content)
+        payload["provider_extension"] = {"trace": "ignored"}
+        payload["usage"] = {"prompt_tokens": 1, "completion_tokens": 1}
+        if path.endswith("/responses"):
+            payload["output"] = [
+                {
+                    "type": "message",
+                    "unknown_output_field": True,
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": content,
+                            "annotations": [{"type": "url_citation"}],
+                        }
+                    ],
+                }
+            ]
+        else:
+            payload["choices"][0]["finish_reason"] = "stop"
+            payload["choices"][0]["message"]["role"] = "assistant"
+            payload["choices"][0]["message"]["content"] = [
+                {
+                    "type": "text",
+                    "text": content,
+                    "unknown_part_field": "ignored",
+                }
+            ]
+        return payload
+
+    if scenario == "empty_content":
+        if path.endswith("/responses"):
+            return {"output": [{"content": [{"type": "output_text", "text": ""}]}]}
+        return {"choices": [{"message": {"content": ""}}]}
+
+    if scenario == "invalid_report":
+        return _wrapped_content(path, "not an agent report")
+
+    if scenario == "oversized_content":
+        return _wrapped_content(path, "x" * (MAX_LLM_CONTENT_BYTES + 1))
+
+    if scenario == "default":
+        return _wrapped_content(path, content)
+    raise MockProviderError(f"unsupported response scenario: {scenario}")
+
+
+def completion_payload(path: str, prompt: str, scenario: str = "default") -> dict[str, Any]:
+    if scenario not in SUPPORTED_SCENARIOS or scenario in {
+        "malformed_json",
+        "http_429",
+        "http_500",
+        "bom_utf8",
+    }:
+        raise MockProviderError(f"unsupported JSON response scenario: {scenario}")
+    if prompt.strip() == CONNECTIVITY_PROMPT:
+        return _formatted_payload(path, "OK", "default")
+    return _formatted_payload(path, _report_content(prompt), scenario)
+
+
+def completion_exchange(path: str, prompt: str, scenario: str) -> tuple[int, bytes]:
+    if scenario == "malformed_json":
+        return 200, b"{not-json"
+    if scenario in {"http_429", "http_500"}:
+        status = 429 if scenario == "http_429" else 500
+        payload = {"error": {"code": scenario, "message": "deterministic upstream failure"}}
+        return status, json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+    if scenario == "bom_utf8":
+        content = "OK" if prompt.strip() == CONNECTIVITY_PROMPT else _report_content(prompt)
+        payload = _wrapped_content(path, content)
+    else:
+        payload = completion_payload(path, prompt, scenario)
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if scenario == "bom_utf8":
+        body = b"\xef\xbb\xbf" + body
+    return 200, body
 
 
 class MockProviderServer(ThreadingHTTPServer):
@@ -130,6 +290,7 @@ class MockProviderServer(ThreadingHTTPServer):
         self.completion_requests = 0
         self.post_requests = 0
         self.metrics_lock = threading.Lock()
+        self.scenario = "default"
 
     def record_post(self) -> None:
         with self.metrics_lock:
@@ -146,6 +307,14 @@ class MockProviderServer(ThreadingHTTPServer):
     def completion_count(self) -> int:
         with self.metrics_lock:
             return self.completion_requests
+
+    def set_scenario(self, scenario: str) -> None:
+        with self.metrics_lock:
+            self.scenario = scenario
+
+    def current_scenario(self) -> str:
+        with self.metrics_lock:
+            return self.scenario
 
     def publish_ready(self) -> None:
         if self.ready_file is None:
@@ -169,8 +338,11 @@ class MockProviderHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self._send_body(status, body)
+
+    def _send_body(self, status: int, body: bytes) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -186,12 +358,16 @@ class MockProviderHandler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "postRequests": self.server.post_count(),
                     "completionRequests": self.server.completion_count(),
+                    "scenario": self.server.current_scenario(),
                 },
             )
             return
         self._send_error(404, "not_found", "unknown mock Provider route")
 
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        if self.path.rstrip("/") == "/control/scenario":
+            self._handle_scenario_control()
+            return
         if self.path.rstrip("/") not in {"/v1/chat/completions", "/v1/responses"}:
             self._send_error(404, "not_found", "unknown mock Provider route")
             return
@@ -214,15 +390,47 @@ class MockProviderHandler(BaseHTTPRequestHandler):
         try:
             request_body = _json_object(json.loads(self.rfile.read(length)), "request body")
             prompt = extract_prompt(request_body, self.path.rstrip("/"))
-            response = completion_payload(self.path.rstrip("/"), prompt)
+            status, response_body = completion_exchange(
+                self.path.rstrip("/"), prompt, self.server.current_scenario()
+            )
         except json.JSONDecodeError, UnicodeDecodeError:
             self._send_error(400, "bad_request", "request body is not valid JSON")
             return
         except MockProviderError as exc:
             self._send_error(400, "invalid_fixture_request", str(exc))
             return
-        self.server.record_completion()
-        self._send_json(200, response)
+        if 200 <= status < 300:
+            self.server.record_completion()
+        self._send_body(status, response_body)
+
+    def _handle_scenario_control(self) -> None:
+        authorization = self.headers.get("Authorization", "")
+        if authorization != f"Bearer {self.server.secret}":
+            self._send_error(401, "unauthorized", "invalid bearer credential")
+            return
+
+        raw_length = self.headers.get("Content-Length", "")
+        if not re.fullmatch(r"[0-9]+", raw_length):
+            self._send_error(400, "bad_request", "Content-Length is required")
+            return
+        length = int(raw_length)
+        if length <= 0 or length > 64 * 1024:
+            self._send_error(413, "request_too_large", "request size is invalid")
+            return
+        try:
+            body = _json_object(json.loads(self.rfile.read(length)), "control body")
+        except json.JSONDecodeError, UnicodeDecodeError:
+            self._send_error(400, "bad_request", "request body is not valid JSON")
+            return
+        except MockProviderError as exc:
+            self._send_error(400, "invalid_fixture_request", str(exc))
+            return
+        scenario = body.get("scenario")
+        if not isinstance(scenario, str) or scenario not in SUPPORTED_SCENARIOS:
+            self._send_error(400, "invalid_scenario", "scenario is not supported")
+            return
+        self.server.set_scenario(scenario)
+        self._send_json(200, {"scenario": scenario})
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
