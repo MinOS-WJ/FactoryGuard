@@ -331,7 +331,7 @@ sudo factoryguard-uninstall
 - 真实 ONVIF/GB/T 28181/RTSP 摄像头兼容矩阵。
 - 真实摄像头 HLS AAC/非 AAC 编码矩阵、浏览器端音频播放和长时音画同步。
 - 慢客户端背压、数据/媒体模块特定崩溃、模块服务端半关闭、二进制传输中断恢复、整机磁盘满/WAL 写满和 supervisor 自身故障；通用子模块连续两次 SIGKILL 后独立重启、控制客户端发送后立即断连、fg-core 对端响应帧中途断开、备份目标不可创建/在线备份失败及 HTTP 503 传播已有 CTest 证据。
-- 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方基础路径已验证。
+- 其他企业 Provider、企业代理、SMTP/短信网关联调、SMTP STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页和现场投递回执；DeepSeek 官方 `deepseek-flash` 的 `chat_completions` 与 `responses` 已验证；余额和 429 限流未测。
 - Ubuntu 24.04 当前工作树的完整 CTest/质量门禁结果；其他 Linux 发行版、Ubuntu 22.04 及更早版本和非 x86_64 架构不进入当前发布矩阵。历史跨发行版结果不构成支持承诺。
 - tar.gz 升级/回滚、HTTPS 终止、自动升级和异常故障恢复仍未完成；历史 `.deb` 安装与升级不能替代这些结论。
 

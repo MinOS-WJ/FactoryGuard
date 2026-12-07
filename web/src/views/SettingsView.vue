@@ -25,7 +25,7 @@ const providerFormError = ref('')
 const providerForm = reactive({
   providerMode: 'chat_completions' as 'responses' | 'chat_completions',
   baseUrl: 'https://api.deepseek.com/v1',
-  model: 'deepseek-chat',
+  model: 'deepseek-flash',
   timeoutSeconds: 45,
   maxOutputTokens: 1200,
   enabled: false,
@@ -98,7 +98,7 @@ async function loadProvider() {
 function applyDeepSeekPreset() {
   providerForm.providerMode = 'chat_completions'
   providerForm.baseUrl = 'https://api.deepseek.com/v1'
-  providerForm.model = 'deepseek-chat'
+  providerForm.model = 'deepseek-flash'
   providerForm.timeoutSeconds = 45
   providerForm.maxOutputTokens = 1200
   providerFormError.value = ''
@@ -262,7 +262,7 @@ onMounted(() => Promise.all([load(), loadProvider()]))
               </el-select>
             </el-form-item>
             <el-form-item label="模型名称">
-              <el-input v-model="providerForm.model" maxlength="200" placeholder="例如 deepseek-chat" :disabled="providerSaving || providerTesting" />
+              <el-input v-model="providerForm.model" maxlength="200" placeholder="例如 deepseek-flash" :disabled="providerSaving || providerTesting" />
             </el-form-item>
             <el-form-item class="span-2" label="接口地址">
               <el-input v-model="providerForm.baseUrl" maxlength="2048" placeholder="https://api.deepseek.com/v1" :disabled="providerSaving || providerTesting">

@@ -19,7 +19,7 @@ import httpx
 
 DEFAULT_BASE_URL = "http://127.0.0.1:19996"
 DEFAULT_PROVIDER_URL = "https://api.deepseek.com/v1"
-DEFAULT_MODEL = "deepseek-chat"
+DEFAULT_MODEL = "deepseek-flash"
 SECRET_ENV = "FG_LLM_API_KEY"
 
 

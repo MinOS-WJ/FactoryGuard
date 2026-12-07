@@ -323,7 +323,7 @@ async function expectProviderSecretBoundary(page: Page) {
 
 async function configureMockProvider(page: Page) {
   const baseUrlInput = page.getByPlaceholder('https://api.deepseek.com/v1')
-  const modelInput = page.getByPlaceholder('例如 deepseek-chat')
+  const modelInput = page.getByPlaceholder('例如 deepseek-flash')
   const apiKeyInput = page.getByPlaceholder('输入 Provider API 密钥')
   const providerSwitch = page.locator('.provider-enable-row .el-switch')
   const providerSwitchInput = page.getByRole('switch')

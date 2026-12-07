@@ -1,8 +1,8 @@
 # FactoryGuard 智守 3.0 LLM 应用质量与评测设计
 
 > 文档版本：V1.0
-> 修订日期：2026-12-02
-> 文档状态：Provider/LLM 受控调用与规则降级、邮件草稿/自审核/一次性确认/Outbox 投递已实现并有本地 CTest；DeepSeek 官方基础路径已完成真实外部 smoke；意图问询、自动评测、前端邮件操作页和其他企业 SMTP 仍为设计目标
+> 修订日期：2026-12-07
+> 文档状态：Provider/LLM 受控调用与规则降级、邮件草稿/自审核/一次性确认/Outbox 投递已实现并有本地 CTest；DeepSeek 官方 `deepseek-flash` 双请求格式已完成真实外部 smoke；固定意图问询已有本地门禁，自动评测、前端邮件操作页和其他企业 SMTP 仍为设计目标
 > 适用模块：`fg-core` 的意图与回答编排、`fg-data` 的持久化、`fg-egress` 的 LLM HTTP 适配
 > 关联契约：`contracts/agent-snapshot-v1.md`、`contracts/http-api-v2-draft.md`、`contracts/ipc-v2-draft.md`
 
@@ -283,7 +283,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 - C++ 固定快照 Agent 的规则报告主链；
 - 固定 JSON validator、规则降级、报告持久化和 WebSocket 通知；
 - Provider 配置/测试路由、`egress.llm.complete`、固定快照报告的 Provider 编排和非法输出回退；
-- DeepSeek 官方 OpenAI-compatible `chat_completions` 基础路径真实 smoke：`model=deepseek-chat`、`reportMode=llm`、`generatedBy=llm`，36 项秘密泄漏检查和运行时清理通过；该单项证据不覆盖其他企业 Provider、代理、限流或现场网络；
+- DeepSeek 官方 `deepseek-flash` 双格式真实 smoke：`chat_completions` 与 `responses` 均返回 `reportMode=llm`、`generatedBy=llm`，错误 key 规则降级和恢复通过，各 49 项运行时泄漏检查和 5 项静态密钥检查通过；该证据不覆盖其他企业 Provider、余额、429 限流、代理或现场网络；
 - 2026-12-04 Playwright AI 交互门禁：真实七进程加 loopback OpenAI-compatible mock Provider，覆盖 Provider 保存/连接测试、密钥边界、固定快照报告、citation 和关闭 AI 后规则降级；mock Provider 只用于确定性自动测试；
 - 2026-12-06 固定意图问询门禁：`agent-dialogue-selftest` 覆盖六意图、长度、注入、citation 和 validator；Playwright 覆盖连续问询新快照、无历史持久化、无权限 403 和前端能力边界；
 - `agent.tool_*` 字段拒绝；
@@ -293,9 +293,9 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 
 ### 8.2 尚未实现
 
-- 真实 DeepSeek/其他企业 Provider 的固定意图问询复验；
+- 其他企业 Provider 的联调、企业代理和跨 Provider citation/coverage 回归；
+- DeepSeek 余额不足和 429 限流；
 - 可选 LLM 意图候选与固定 enum 约束；
-- 其他企业 Provider、企业代理和跨 Provider citation/coverage 回归；
 - 其他企业 SMTP/短信网关联调、SMTP STARTTLS 过程夹具和 AUTH LOGIN/OAuth2；
 - 前端邮件操作页、投递回执和现场演示闭环；
 - LLM 回放评测集、模型/prompt 版本回归和人工抽检流程。
@@ -310,7 +310,7 @@ Agent 不应自行决定“下一步查什么”。每次请求的业务事实�
 6. 固定意图问询门禁已满足并已开启；开放域对话不进入当前范围；
 7. 最后完成前端邮件操作页、投递回执和真实企业 SMTP 现场验收。
 
-固定意图问询已满足第 1 至 5 步的本地门禁；但没有真实 DeepSeek/企业 Provider 复验时，不能把 mock 或真实单次 smoke 扩大为生产级自然语言 Agent。
+固定意图问询已满足第 1 至 5 步的本地门禁，且该路径不调用 LLM；真实 DeepSeek 证据覆盖的是固定快照报告，因此不能用它替代问询门禁，也不能把 mock、单次 smoke 或固定意图扩大为开放域自然语言 Agent。
 
 ## 9. 答辩口径
 
