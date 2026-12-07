@@ -36,6 +36,9 @@ ALL_PROJECTS = ("factoryguard-supervisor", *CORE_MODULES)
 SOCKET_MODULES = ("data", "ops", "device", "media", "egress", "core")
 HLS_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}\.(?:ts|m4s)$")
 CONTENT_RANGE_PATTERN = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
+SQLITE_FILE_PATTERN = re.compile(
+    r"(?:^|/)(?:factoryguard|agent_scheduler)\.db(?:-(?:wal|shm|journal))?(?: \(deleted\))?$"
+)
 T = TypeVar("T")
 
 
@@ -480,6 +483,80 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _read_pid(path: Path, label: str) -> int:
+    if not path.is_file():
+        raise SmokeError(f"{label} PID file is missing: {path}")
+    raw = path.read_text(encoding="utf-8").strip()
+    if not raw.isdigit() or int(raw) <= 1:
+        raise SmokeError(f"{label} PID file is invalid: {path}")
+    pid = int(raw)
+    if not _pid_alive(pid):
+        raise SmokeError(f"{label} process is not alive: PID {pid}")
+    return pid
+
+
+def _read_runtime_pids(run_dir: Path) -> dict[str, int]:
+    pids = {
+        "factoryguard-supervisor": _read_pid(
+            run_dir / "supervisor.pid", "factoryguard-supervisor"
+        )
+    }
+    for module in CORE_MODULES:
+        pids[module] = _read_pid(
+            run_dir / "pids" / f"factoryguard-{module}.pid", module
+        )
+    if len(set(pids.values())) != len(pids):
+        raise SmokeError(f"runtime PID files are not unique: {pids}")
+    return pids
+
+
+def _assert_listener_ownership(port: int, expected_pid: int) -> None:
+    result = subprocess.run(
+        ["ss", "-H", "-lntp", f"sport = :{port}"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise SmokeError(f"ss failed while checking listener ownership: {result.stderr.strip()}")
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise SmokeError(f"no TCP listener found for fg-core port {port}")
+    owners = set(re.findall(r'\("([^"]+)",pid=(\d+),fd=\d+"?\)', "\n".join(lines)))
+    if owners != {("fg-core", str(expected_pid))}:
+        raise SmokeError(
+            f"fg-core port {port} has unexpected listener owners: {sorted(owners)}"
+        )
+
+
+def _assert_database_fd_ownership(pids: Mapping[str, int]) -> None:
+    owners: set[tuple[str, str]] = set()
+    for module in CORE_MODULES:
+        pid = pids[module]
+        fd_dir = Path("/proc") / str(pid) / "fd"
+        try:
+            descriptors = list(fd_dir.iterdir())
+        except OSError as exc:
+            raise SmokeError(f"cannot inspect {module} file descriptors: {exc}") from exc
+        for descriptor in descriptors:
+            try:
+                target = str(descriptor.readlink())
+            except OSError:
+                continue
+            if SQLITE_FILE_PATTERN.search(target):
+                owners.add((module, target))
+    data_owners = {target for module, target in owners if module == "fg-data"}
+    unexpected_owners = sorted(owner for owner in owners if owner[0] != "fg-data")
+    if not data_owners:
+        raise SmokeError("fg-data did not expose an open SQLite database descriptor")
+    if unexpected_owners:
+        raise SmokeError(f"non-fg-data modules hold SQLite descriptors: {unexpected_owners}")
+    core_owners = [owner for owner in owners if owner[0] == "fg-core"]
+    if core_owners:
+        raise SmokeError(f"fg-core holds SQLite descriptors: {core_owners}")
+
+
 def _read_required_files(paths: list[Path], label: str) -> None:
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
@@ -866,6 +943,14 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                 follow_redirects=False,
             ) as client:
                 _poll_health(client, config.startup_timeout_seconds)
+                runtime_pids = _read_runtime_pids(run_dir)
+                _assert_listener_ownership(port, runtime_pids["fg-core"])
+                _assert_database_fd_ownership(runtime_pids)
+                print(
+                    "[ok] seven unique C++ PIDs; only fg-core listens on the product TCP port "
+                    "and only fg-data holds SQLite descriptors",
+                    flush=True,
+                )
                 csrf_token, root_login = _bootstrap_and_login(client, data_dir)
                 if root_login.get("user", {}).get("isRoot") is not True:
                     raise SmokeError("root login did not return the application root identity")

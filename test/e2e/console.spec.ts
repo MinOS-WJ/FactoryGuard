@@ -245,6 +245,16 @@ function nextChatResponse(page: Page) {
   ))
 }
 
+async function expectKeyboardFocusOutline(locator: ReturnType<Page['locator']>) {
+  await expect(locator).toBeFocused()
+  const outline = await locator.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return { style: style.outlineStyle, width: style.outlineWidth }
+  })
+  expect(outline.style).not.toBe('none')
+  expect(Number.parseFloat(outline.width)).toBeGreaterThanOrEqual(2)
+}
+
 async function askAgent(page: Page, question: string): Promise<AgentDialoguePayload> {
   const responsePromise = nextChatResponse(page)
   await page.getByTestId('agent-chat-input').fill(question)
@@ -262,8 +272,12 @@ async function askAgentQuick(
   const responsePromise = nextChatResponse(page)
   const button = page.getByRole('button', { name: question, exact: true })
   if (viaKeyboard) {
-    await button.focus()
-    await expect(button).toBeFocused()
+    await page.getByTestId('agent-chat-input').click()
+    for (let attempts = 0; attempts < 8; attempts += 1) {
+      await page.keyboard.press('Shift+Tab')
+      if (await button.evaluate((element) => element === document.activeElement)) break
+    }
+    await expectKeyboardFocusOutline(button)
     await page.keyboard.press('Enter')
   } else {
     await button.click()
@@ -277,6 +291,10 @@ async function askAgentWithEnter(page: Page, question: string): Promise<AgentDia
   const responsePromise = nextChatResponse(page)
   const input = page.getByTestId('agent-chat-input')
   await input.fill(question)
+  await input.press('Tab')
+  await expectKeyboardFocusOutline(page.getByTestId('agent-chat-submit'))
+  await page.keyboard.press('Shift+Tab')
+  await expect(input).toBeFocused()
   await input.press('Enter')
   const response = await responsePromise
   expect(response.status()).toBe(200)

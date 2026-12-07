@@ -352,9 +352,11 @@ code { font-family: "DejaVu Sans Mono", monospace; }
 .agent-chat-quick > span { color: var(--fg-muted); font-size: 9px; font-weight: 650; }
 .agent-chat-quick button { border: 1px solid #d0d5dd; border-radius: 999px; padding: 4px 8px; background: #fff; color: #475467; font: inherit; font-size: 9px; cursor: pointer; }
 .agent-chat-quick button:hover:not(:disabled) { border-color: #99d4cb; color: var(--fg-primary); background: #f7fcfa; }
+.agent-chat-quick button:focus-visible { outline: 2px solid var(--fg-primary); outline-offset: 2px; }
 .agent-chat-quick button:disabled { cursor: not-allowed; opacity: .55; }
 .agent-chat-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
 .agent-chat-input-row .el-button { height: 32px; }
+.agent-chat-input-row .el-button:focus-visible { outline: 2px solid var(--fg-primary); outline-offset: 2px; }
 @media (max-width: 1180px) {
   .agent-report-head { align-items: flex-start; flex-direction: column; }
   .agent-status-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
