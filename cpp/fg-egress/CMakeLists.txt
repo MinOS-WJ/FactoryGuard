@@ -9,6 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network Test)
 
 add_library(fg_egress_runtime STATIC
   src/egress_service.cpp
+  src/llm_response.cpp
   src/peer_identity.cpp
 )
 target_include_directories(fg_egress_runtime PUBLIC include PRIVATE src)

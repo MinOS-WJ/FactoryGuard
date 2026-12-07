@@ -1,6 +1,7 @@
 #include "egress_service.h"
 
 #include "fg_egress.h"
+#include "llm_response.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -43,7 +44,6 @@ constexpr int kWebhookTimeoutMs = 10'000;
 constexpr qsizetype kMaxLlmPromptBytes = 640 * 1024;
 constexpr qsizetype kMaxLlmRequestBytes = 704 * 1024;
 constexpr qsizetype kMaxLlmResponseBytes = 512 * 1024;
-constexpr qsizetype kMaxLlmContentBytes = 128 * 1024;
 constexpr qsizetype kMaxProviderApiKeyBytes = 8192;
 constexpr int kDefaultLlmTimeoutSeconds = 45;
 constexpr int kMaxLlmTimeoutSeconds = 300;
@@ -534,54 +534,6 @@ QUrl llmEndpoint(const QUrl& baseUrl, const QString& providerMode) {
         ? QStringLiteral("/responses") : QStringLiteral("/chat/completions");
     endpoint.setPath(path);
     return endpoint;
-}
-
-bool extractLlmContent(const QByteArray& body, const QString& providerMode,
-                       QString* content, QString* errorMessage) {
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        *errorMessage = "provider response is not a JSON object";
-        return false;
-    }
-    const QJsonObject root = document.object();
-    QString extracted;
-    if (providerMode == QStringLiteral("responses")) {
-        extracted = root.value(QStringLiteral("output_text")).toString();
-        if (extracted.isEmpty()) {
-            for (const QJsonValue& outputValue : root.value(QStringLiteral("output")).toArray()) {
-                const QJsonObject output = outputValue.toObject();
-                if (output.isEmpty()) continue;
-                for (const QJsonValue& contentValue :
-                     output.value(QStringLiteral("content")).toArray()) {
-                    const QJsonObject part = contentValue.toObject();
-                    if (part.value(QStringLiteral("type")).toString()
-                        != QStringLiteral("output_text")) {
-                        continue;
-                    }
-                    const QString text = part.value(QStringLiteral("text")).toString();
-                    if (!text.isEmpty()) extracted += text;
-                }
-            }
-        }
-    } else {
-        const QJsonArray choices = root.value(QStringLiteral("choices")).toArray();
-        if (!choices.isEmpty()) {
-            extracted = choices.first().toObject()
-                            .value(QStringLiteral("message")).toObject()
-                            .value(QStringLiteral("content")).toString();
-        }
-    }
-    if (extracted.trimmed().isEmpty()) {
-        *errorMessage = "provider response does not contain text content";
-        return false;
-    }
-    if (extracted.toUtf8().size() > kMaxLlmContentBytes) {
-        *errorMessage = "provider response content exceeds the limit";
-        return false;
-    }
-    *content = extracted;
-    return true;
 }
 
 QByteArray llmRequestBody(const QString& providerMode, const QString& model,

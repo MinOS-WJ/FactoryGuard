@@ -1,5 +1,6 @@
 #include "egress_service.h"
 #include "fg_egress.h"
+#include "llm_response.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -34,6 +35,7 @@
 #include <sys/stat.h>
 
 using factoryguard::egress::EgressService;
+using factoryguard::egress::extractLlmContent;
 
 namespace {
 
@@ -309,6 +311,7 @@ class EgressSelftest final : public QObject {
 private slots:
     void protocolAllowlistAndPermissions();
     void webhookTransport();
+    void llmContentCompatibilityMatrix();
     void llmTransport();
     void llmProviderInputMatrix();
     void concurrentLlmCallsDoNotCrossProviderState();
@@ -470,6 +473,106 @@ void EgressSelftest::webhookTransport() {
     QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
 }
 
+void EgressSelftest::llmContentCompatibilityMatrix() {
+    struct ValidCase {
+        const char* name;
+        const char* mode;
+        QByteArray body;
+        QString expected;
+    };
+    const QList<ValidCase> validCases{
+        {"chat string", "chat_completions",
+         QByteArray(R"({"choices":[{"message":{"content":"chat-ok"}}]})"),
+         QStringLiteral("chat-ok")},
+        {"chat content parts", "chat_completions",
+         QByteArray(R"({"choices":[{"message":{"content":[{"type":"text","text":"chat"},{"type":"image_url","image_url":{}},{"type":"text","text":"-parts"}]}}]})"),
+         QStringLiteral("chat-parts")},
+        {"chat first valid choice", "chat_completions",
+         QByteArray(R"({"choices":[{"message":{"content":null}},{"message":{"content":"choice-ok"}}]})"),
+         QStringLiteral("choice-ok")},
+        {"responses top-level", "responses",
+         QByteArray(R"({"output_text":"top-ok"})"), QStringLiteral("top-ok")},
+        {"responses nested parts", "responses",
+         QByteArray(R"({"output":[{"content":[{"type":"output_text","text":"part-1"},{"type":"reasoning","text":"ignored"},{"type":"output_text","text":"-part-2"}]}]})"),
+         QStringLiteral("part-1-part-2")},
+        {"responses multiple output", "responses",
+         QByteArray(R"({"output":[{"content":[{"type":"output_text","text":"output-1"}]},{"content":[{"type":"output_text","text":"-output-2"}]}]})"),
+         QStringLiteral("output-1-output-2")},
+        {"unknown fields", "chat_completions",
+         QByteArray(R"({"id":"resp_1","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"unknown-ok","reasoning_content":"ignored"},"logprobs":null}],"usage":{"total_tokens":3},"system_fingerprint":"fp_test"})"),
+         QStringLiteral("unknown-ok")},
+        {"utf8 bom", "responses",
+         QByteArray("\xEF\xBB\xBF") + QByteArray(R"({"output_text":"bom-ok"})"),
+         QStringLiteral("bom-ok")},
+        {"surrounding whitespace", "responses",
+         QByteArray(" \r\n\t") + QByteArray(R"({"output_text":"space-ok"})") + QByteArray("\n "),
+         QStringLiteral("space-ok")},
+        {"unicode", "chat_completions",
+         QByteArray(R"({"choices":[{"message":{"content":"设备正常😀"}}]})"),
+         QStringLiteral("设备正常😀")},
+        {"unicode combining characters", "responses",
+         QByteArray(R"({"output_text":"Cafe\u0301 设备😀"})"),
+         QStringLiteral("Cafe\u0301 设备😀")}
+    };
+    for (const ValidCase& testCase : validCases) {
+        QString content;
+        QString error;
+        QVERIFY2(extractLlmContent(testCase.body, QString::fromLatin1(testCase.mode),
+                                  &content, &error),
+                 qPrintable(QStringLiteral("%1: %2")
+                                .arg(QString::fromLatin1(testCase.name), error)));
+        QCOMPARE(content, testCase.expected);
+        QVERIFY(error.isEmpty());
+    }
+
+    struct InvalidCase {
+        const char* name;
+        const char* mode;
+        QByteArray body;
+    };
+    const QList<InvalidCase> invalidCases{
+        {"json array", "chat_completions", QByteArrayLiteral("[]")},
+        {"json string", "chat_completions", QByteArrayLiteral("\"text\"")},
+        {"json scalar", "responses", QByteArrayLiteral("42")},
+        {"json null", "responses", QByteArrayLiteral("null")},
+        {"missing choices", "chat_completions", QByteArrayLiteral("{}")},
+        {"empty choices", "chat_completions", QByteArrayLiteral(R"({"choices":[]})")},
+        {"missing message", "chat_completions", QByteArrayLiteral(R"({"choices":[{}]})")},
+        {"empty chat parts", "chat_completions",
+         QByteArrayLiteral(R"({"choices":[{"message":{"content":[{"type":"image_url","image_url":{}}]}}]})")},
+        {"non-string chat text", "chat_completions",
+         QByteArrayLiteral(R"({"choices":[{"message":{"content":[{"type":"text","text":42}]}}]})")},
+        {"missing responses text", "responses", QByteArrayLiteral(R"({"output":[]})")},
+        {"non-text responses parts", "responses",
+         QByteArrayLiteral(R"({"output":[{"content":[{"type":"reasoning","text":"ignored"}]}]})")},
+        {"non-string responses text", "responses",
+         QByteArrayLiteral(R"({"output":[{"content":[{"type":"output_text","text":null}]}]})")},
+        {"whitespace only", "responses", QByteArrayLiteral(R"({"output_text":"   \n"})")}
+    };
+    for (const InvalidCase& testCase : invalidCases) {
+        QString content;
+        QString error;
+        QVERIFY2(!extractLlmContent(testCase.body, QString::fromLatin1(testCase.mode),
+                                   &content, &error),
+                 testCase.name);
+        QVERIFY(content.isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    QString content;
+    QString error;
+    QByteArray boundary = QByteArray(R"({"output_text":")")
+        + QByteArray(128 * 1024, 'x') + QByteArray(R"("})");
+    QVERIFY2(extractLlmContent(boundary, QStringLiteral("responses"), &content, &error),
+             qPrintable(error));
+    QCOMPARE(content.toUtf8().size(), qsizetype(128 * 1024));
+
+    QByteArray oversized = QByteArray(R"({"output_text":")")
+        + QByteArray(128 * 1024 + 1, 'x') + QByteArray(R"("})");
+    QVERIFY(!extractLlmContent(oversized, QStringLiteral("responses"), &content, &error));
+    QVERIFY(error.contains(QStringLiteral("limit")));
+}
+
 void EgressSelftest::llmTransport() {
     QTcpServer http;
     QVERIFY2(http.listen(QHostAddress::LocalHost, 0), qPrintable(http.errorString()));
@@ -477,6 +580,7 @@ void EgressSelftest::llmTransport() {
     QList<QByteArray> captured;
     int nextStatus = 200;
     QByteArray nextLocation;
+    QByteArray nextContentType = "application/json";
     QByteArray responseBody = R"({"output_text":"OK"})";
     QObject::connect(&http, &QTcpServer::newConnection, &http, [&] {
         while (QTcpSocket* peer = http.nextPendingConnection()) {
@@ -497,7 +601,7 @@ void EgressSelftest::llmTransport() {
                 if (nextStatus == 0) return;
                 QByteArray response = "HTTP/1.1 " + QByteArray::number(nextStatus) + " Test\r\n";
                 if (!nextLocation.isEmpty()) response += "Location: " + nextLocation + "\r\n";
-                response += "Content-Type: application/json\r\n";
+                response += "Content-Type: " + nextContentType + "\r\n";
                 response += "Content-Length: " + QByteArray::number(responseBody.size()) + "\r\n";
                 response += "Connection: close\r\n\r\n";
                 response += responseBody;
@@ -566,6 +670,62 @@ void EgressSelftest::llmTransport() {
     QCOMPARE(response.value("result").toObject().value("content").toString(),
              QStringLiteral("nested-ok"));
 
+    struct CompatibleResponse {
+        const char* name;
+        const char* providerMode;
+        QByteArray body;
+        const char* expectedContent;
+    };
+    const QList<CompatibleResponse> compatibleResponses{
+        {"chat content parts", "chat_completions",
+         QByteArray(R"({"choices":[{"message":{"content":[{"type":"text","text":"chat"},{"type":"image_url","image_url":{"url":"https://invalid.example"}},{"type":"text","text":"-parts"}]}}]})"),
+         "chat-parts"},
+        {"chat first valid choice", "chat_completions",
+         QByteArray(R"({"choices":[{"message":{"content":null}},{"message":{"content":"choice-ok"}}]})"),
+         "choice-ok"},
+        {"responses multiple text parts", "responses",
+         QByteArray(R"({"output":[{"content":[{"type":"output_text","text":"part-1"},{"type":"reasoning","text":"ignored"},{"type":"output_text","text":"-part-2"}]}]})"),
+         "part-1-part-2"},
+        {"responses multiple outputs", "responses",
+         QByteArray(R"({"output":[{"content":[{"type":"output_text","text":"output-1"}]},{"content":[{"type":"output_text","text":"-output-2"}]}]})"),
+         "output-1-output-2"},
+        {"unknown fields", "chat_completions",
+         QByteArray(R"({"id":"resp_1","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"unknown-ok","reasoning_content":"ignored"},"logprobs":null}],"usage":{"total_tokens":3},"system_fingerprint":"fp_test"})"),
+         "unknown-ok"},
+        {"utf8 bom", "responses",
+         QByteArray("\xEF\xBB\xBF") + QByteArray(R"({"output_text":"bom-ok"})"),
+         "bom-ok"},
+        {"surrounding whitespace", "responses",
+         QByteArray(" \r\n\t") + QByteArray(R"({"output_text":"space-ok"})") + QByteArray("\n "),
+         "space-ok"},
+        {"unicode", "chat_completions",
+         QByteArray(R"({"choices":[{"message":{"content":"设备正常😀"}}]})"),
+         "设备正常😀"}
+    };
+    for (const CompatibleResponse& compatible : compatibleResponses) {
+        params.insert(QStringLiteral("providerMode"), QString::fromLatin1(compatible.providerMode));
+        responseBody = compatible.body;
+        response = call(socket, "egress.llm.complete", params);
+        QVERIFY2(response.value("error").isNull(),
+                 qPrintable(QStringLiteral("%1 returned %2")
+                                .arg(QString::fromLatin1(compatible.name),
+                                     QString::fromUtf8(QJsonDocument(response).toJson(
+                                         QJsonDocument::Compact)))));
+        QCOMPARE(response.value("result").toObject().value("content").toString(),
+                 QString::fromUtf8(compatible.expectedContent));
+    }
+
+    params.insert(QStringLiteral("providerMode"), QStringLiteral("chat_completions"));
+    nextContentType = "application/json; charset=utf-8";
+    responseBody = R"({"choices":[{"message":{"content":"charset-ok"}}]})";
+    response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    QCOMPARE(response.value("result").toObject().value("content").toString(),
+             QStringLiteral("charset-ok"));
+    nextContentType = "application/json";
+
+    params.insert(QStringLiteral("providerMode"), QStringLiteral("responses"));
+
     nextStatus = 429;
     responseBody = R"({"error":{"message":"rate limited"}})";
     qsizetype capturedBeforeFailure = captured.size();
@@ -583,12 +743,16 @@ void EgressSelftest::llmTransport() {
         QCOMPARE(captured.size(), capturedBeforeFailure + 1);
     }
 
-    nextStatus = 302;
-    nextLocation = "/must-not-follow";
-    responseBody.clear();
-    response = call(socket, "egress.llm.complete", params);
-    QCOMPARE(response.value("error").toObject().value("code").toString(),
-             QStringLiteral("UPSTREAM_REDIRECT_REJECTED"));
+    for (const int status : {302, 307}) {
+        nextStatus = status;
+        nextLocation = "/must-not-follow";
+        responseBody.clear();
+        capturedBeforeFailure = captured.size();
+        response = call(socket, "egress.llm.complete", params);
+        QCOMPARE(response.value("error").toObject().value("code").toString(),
+                 QStringLiteral("UPSTREAM_REDIRECT_REJECTED"));
+        QCOMPARE(captured.size(), capturedBeforeFailure + 1);
+    }
 
     nextStatus = 200;
     nextLocation.clear();
