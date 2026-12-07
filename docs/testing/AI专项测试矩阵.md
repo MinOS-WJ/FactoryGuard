@@ -1,6 +1,6 @@
 # FactoryGuard AI 与固定意图问询专项测试矩阵
 
-> 文档版本：V1.1  
+> 文档版本：V1.2
 > 设计日期：2026-12-07  
 > 覆盖：固定意图问询、OpenAI-compatible Provider、规则降级、引用校验、密钥边界和前端 UX。
 > 执行状态：2026-12-07 当前分支的 L0/L1 CTest、两种 Provider 模式 mock 黑盒、七进程固定意图黑盒、Playwright AI UX 和全量质量门禁均通过；真实 DeepSeek `deepseek-flash` 两种格式已通过。余额/真实 429 限流仍为 `BLOCKED`。
@@ -46,7 +46,7 @@ FactoryGuard 的 AI 路径分为两类，不能混为开放域聊天：
 | AICH-033 | P1 | L3 | 500 字符输入边界 | 前端限制/提示，服务端仍独立校验 | Playwright + black-box | PASS（前端截断 501→500，后端另测 501 拒绝） |
 | AICH-034 | P1 | L3 | UNKNOWN/HTML/XSS 输入 | 用户问题按文本显示，答案不回显，不执行脚本 | Playwright | PASS（`img` 不执行、答案不回显 URL） |
 | AICH-035 | P1 | L3 | 刷新页面 | 问询历史和正文清空，不读 localStorage/sessionStorage | Playwright | PASS（刷新后 0 轮，storage 无问题原文） |
-| AICH-036 | P1 | L3 | 键盘可操作性 | 输入、提交、快捷问题均可用键盘，焦点可见 | Playwright 基础检查 | PARTIAL（Enter 与快捷按钮键盘触发通过；焦点可见样式未单独断言） |
+| AICH-036 | P1 | L3 | 键盘可操作性 | 输入、提交、快捷问题均可用键盘，焦点可见 | Playwright | PASS（通过真实 Tab/Shift+Tab 导航，提交按钮与快捷问题按钮 `:focus-visible` 轮廓至少 2px） |
 | AICH-037 | P0 | L3 | 无权限用户 | 面板不可见且直调 API 403 | Playwright | PASS（已有） |
 | AICH-038 | P1 | L3 | 分页/快照标识 | 每轮 snapshotId 与响应一致，UI 不伪造 | Playwright | PASS（快照标识与响应一致；当前问询面板无分页功能） |
 
@@ -55,7 +55,7 @@ FactoryGuard 的 AI 路径分为两类，不能混为开放域聊天：
 | ID | P | L | 场景 | 预期 | 自动化 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | AIP-001 | P0 | L1 | 两种 Provider 模式固定请求体 | endpoint/字段/参数精确匹配 | EgressSelftest | PASS（已有） |
-| AIP-002 | P0 | L1 | DeepSeek Chat/Responses 真实成功 | connectivity + 报告 + 幂等 | provider_smoke | PASS（report `fbe41da5-5c6d-4be3-9c13-c1505c0c0bea` / `eb47d6d4-4a69-4740-9b1d-5b3188e084cb`） |
+| AIP-002 | P0 | L1 | DeepSeek Chat/Responses 真实成功 | connectivity + 报告 + 幂等 | provider_smoke | PASS（report `01aa3bf8-7fcf-44c8-92cb-c1c166ff5347` / `fb7759cf-39c8-44d4-9b81-793d21dbdcd2`） |
 | AIP-003 | P0 | L1 | 错误 key 后规则降级 | 502，随后报告 `mode=rules` | provider_smoke | PASS（已有） |
 | AIP-004 | P0 | L1 | 恢复正确 key | 重新 `mode=llm` | provider_smoke | PASS（已有） |
 | AIP-005 | P0 | L2 | 非法 JSON/未知 intent/伪造 citation | 规则降级，不展示部分 LLM 输出 | CoreSelftest/EgressSelftest | PASS（已有） |

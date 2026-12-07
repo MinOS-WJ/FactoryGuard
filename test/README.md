@@ -73,7 +73,7 @@ source test/scripts/activate_toolchain.sh
 
 1. 七个 C++ 工程在 `test/build/linux/` 独立 Release 构建并运行 CTest。
 2. Ruff 检查 `test/simulators/`。
-3. mypy 检查 14 个 Python 源文件。
+3. mypy 检查 15 个 Python 源文件。
 4. pytest 运行模拟器和黑盒工具单元测试。
 5. Vue/TypeScript 生产构建。
 
@@ -86,8 +86,8 @@ runtime/python-venv/bin/python -m mypy simulators
 runtime/python-venv/bin/python -m pytest -q simulators/tests
 ```
 
-期望当前基线：7/7 模块构建、14/14 CTest、Ruff 通过、mypy 14 个源文件通过、
-pytest 36 项通过、Vue 构建通过。
+期望当前基线：7/7 模块构建、14/14 CTest、Ruff 通过、mypy 15 个源文件通过、
+pytest 46 项通过、Vue 构建通过。
 
 ## 黑盒与浏览器测试
 

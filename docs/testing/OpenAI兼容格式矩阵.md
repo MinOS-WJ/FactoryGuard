@@ -1,6 +1,6 @@
 # FactoryGuard OpenAI-compatible Provider 格式矩阵
 
-> 文档版本：V1.1  
+> 文档版本：V1.2
 > 设计日期：2026-12-07  
 > 适用代码：`fg-egress` LLM 传输与 `fg-core` `/api/agent/provider*`  
 > 目标：验证 DeepSeek 及常见 OpenAI-compatible 服务的请求、响应、错误和边界兼容性，同时保持严格 allow-list、响应上限与安全降级。
@@ -69,8 +69,8 @@
 
 | ID | P | L | 场景 | 预期 | 自动化 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| OA-050 | P0 | L4 | `deepseek-flash` + `chat_completions` | connectivity、固定快照报告、幂等、密钥扫描通过 | `provider_smoke.py` | PASS（2026-12-07，report `fbe41da5-5c6d-4be3-9c13-c1505c0c0bea`） |
-| OA-051 | P0 | L4 | `deepseek-flash` + `responses` | 同上 | `provider_smoke.py` | PASS（2026-12-07，report `eb47d6d4-4a69-4740-9b1d-5b3188e084cb`） |
+| OA-050 | P0 | L4 | `deepseek-flash` + `chat_completions` | connectivity、固定快照报告、幂等、密钥扫描通过 | `provider_smoke.py` | PASS（2026-12-07，report `01aa3bf8-7fcf-44c8-92cb-c1c166ff5347`） |
+| OA-051 | P0 | L4 | `deepseek-flash` + `responses` | 同上 | `provider_smoke.py` | PASS（2026-12-07，report `fb7759cf-39c8-44d4-9b81-793d21dbdcd2`） |
 | OA-052 | P1 | L4 | 错误 key、规则降级与恢复 | 502 后规则报告，恢复后 `mode=llm` | `provider_smoke.py --exercise-failure` | PASS（两种格式） |
 | OA-053 | P1 | L4 | 真实余额不足/429 限流 | 不伪成功，可审计降级 | 外部控制 | BLOCKED（无法安全构造账户限额） |
 
