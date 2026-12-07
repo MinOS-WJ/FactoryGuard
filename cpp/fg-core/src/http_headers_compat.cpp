@@ -12,7 +12,13 @@ namespace factoryguard::core {
 
 QByteArray requestHeader(const QHttpServerRequest& request, const QByteArray& name) {
 #if defined(FG_QT_HAS_HTTP_HEADERS)
-    return request.headers().value(name).toByteArray();
+    if (name.compare("Content-Type", Qt::CaseInsensitive) == 0) {
+        const QByteArray contentType =
+            request.headers().value(QHttpHeaders::WellKnownHeader::ContentType).toByteArray();
+        return contentType.isEmpty() ? request.value(name) : contentType;
+    }
+    const QByteArray value = request.headers().value(name).toByteArray();
+    return value.isEmpty() ? request.value(name) : value;
 #else
     return request.value(name);
 #endif

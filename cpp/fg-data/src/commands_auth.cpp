@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
+#include <algorithm>
 
 static void err(ProjectError& e,const QString& c,const QString& m,bool r=false){e.code=c;e.message=m;e.retryable=r;}
 
@@ -76,11 +77,25 @@ QJsonObject DataStore::methodAuthLogin(const QJsonObject& p, ProjectError& e){
 QJsonObject DataStore::methodAuthValidate(const QJsonObject& p, ProjectError& e){
     const QString token=p.value("token").toString(); if(token.isEmpty()){err(e,"UNAUTHORIZED","missing session");return {};}
     sqlite3_stmt* s=nullptr;
-    if(!prepare(db_,"SELECT user_id,expires_at FROM auth_session WHERE token_hash=?",&s,nullptr)){err(e,"INTERNAL","session query failed");return {};}
+    if(!prepare(db_,"SELECT user_id,csrf_token,expires_at FROM auth_session WHERE token_hash=?",&s,nullptr)){err(e,"INTERNAL","session query failed");return {};}
     sqlite3_bind_text(s,1,hashToken(token).toUtf8().constData(),-1,SQLITE_TRANSIENT);
     if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);err(e,"UNAUTHORIZED","invalid session");return {};}
-    const QString uid=text(s,0); const QDateTime exp=QDateTime::fromString(text(s,1),Qt::ISODateWithMs);sqlite3_finalize(s);
+    const QString uid=text(s,0),storedCsrf=text(s,1);
+    const QDateTime exp=QDateTime::fromString(text(s,2),Qt::ISODateWithMs);sqlite3_finalize(s);
     if(!exp.isValid()||exp<=QDateTime::currentDateTimeUtc()){err(e,"UNAUTHORIZED","session expired");return {};}
+    if(p.contains("csrfToken")){
+        const QJsonValue supplied=p.value("csrfToken");
+        const QByteArray actual=supplied.isString()?supplied.toString().toUtf8():QByteArray();
+        const QByteArray expected=storedCsrf.toUtf8();
+        unsigned char diff=static_cast<unsigned char>(actual.size()!=expected.size());
+        const qsizetype length=std::max(actual.size(),expected.size());
+        for(qsizetype i=0;i<length;++i){
+            const unsigned char a=i<actual.size()?static_cast<unsigned char>(actual.at(i)):0;
+            const unsigned char b=i<expected.size()?static_cast<unsigned char>(expected.at(i)):0;
+            diff|=static_cast<unsigned char>(a^b);
+        }
+        if(diff!=0){err(e,"FORBIDDEN","CSRF validation failed");return {};}
+    }
     return userContext(uid,e);
 }
 

@@ -138,9 +138,20 @@ bool DataStore::selftest(QString* error){
     const QJsonObject login=methodAuthLogin(QJsonObject{{"username","selftest-root"},{"password","StrongTestPassword1!"}},loginError);
     if(loginError.isError()||!login.contains("sessionToken")){if(error)*error=loginError.message;return false;}
     const QString token=login.value("sessionToken").toString();
+    const QString csrf=login.value("csrfToken").toString();
     ProjectError validateError;
-    const QJsonObject context=methodAuthValidate(QJsonObject{{"token",token}},validateError);
+    const QJsonObject context=methodAuthValidate(QJsonObject{{"token",token},{"csrfToken",csrf}},validateError);
     if(validateError.isError()||!context.value("user").toObject().value("isRoot").toBool()){if(error)*error=validateError.message;return false;}
+    ProjectError wrongCsrfError;
+    methodAuthValidate(QJsonObject{{"token",token},{"csrfToken","wrong-csrf-token"}},wrongCsrfError);
+    if(wrongCsrfError.code!="FORBIDDEN"){if(error)*error="invalid CSRF token was accepted";return false;}
+    ProjectError secondLoginError;
+    const QJsonObject secondLogin=methodAuthLogin(QJsonObject{{"username","selftest-root"},{"password","StrongTestPassword1!"}},secondLoginError);
+    const QString secondCsrf=secondLogin.value("csrfToken").toString();
+    if(secondLoginError.isError()||secondCsrf.isEmpty()){if(error)*error="second session login failed";return false;}
+    ProjectError crossSessionCsrfError;
+    methodAuthValidate(QJsonObject{{"token",token},{"csrfToken",secondCsrf}},crossSessionCsrfError);
+    if(crossSessionCsrfError.code!="FORBIDDEN"){if(error)*error="cross-session CSRF token was accepted";return false;}
     ProjectError userCreateError;
     const QJsonObject userCreated=methodUsers("user.create",QJsonObject{
         {"requesterUserId","user-root"},{"username","selftest-operator"},{"displayName","Selftest operator"},

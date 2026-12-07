@@ -521,6 +521,11 @@ public:
         authContexts_.insert(token, context);
     }
 
+    void setCsrfBinding(const QString& token, const QString& csrfToken) {
+        QMutexLocker locker(&mutex_);
+        csrfBindings_.insert(token, csrfToken);
+    }
+
     void removeAuthContext(const QString& token) {
         QMutexLocker locker(&mutex_);
         authContexts_.remove(token);
@@ -559,13 +564,19 @@ protected:
             QJsonObject result;
             QJsonObject error;
             if (method == QStringLiteral("auth.validate")) {
-                const QString token = request.value(QStringLiteral("params")).toObject()
-                                          .value(QStringLiteral("token")).toString();
+                const QJsonObject params = request.value(QStringLiteral("params")).toObject();
+                const QString token = params.value(QStringLiteral("token")).toString();
                 QMutexLocker locker(&mutex_);
                 const auto context = authContexts_.constFind(token);
                 if (context == authContexts_.constEnd()) {
                     error = QJsonObject{{"code", QStringLiteral("UNAUTHORIZED")},
                                         {"message", QStringLiteral("session expired")},
+                                        {"retryable", false}};
+                } else if (params.contains(QStringLiteral("csrfToken")) && csrfBindings_.contains(token)
+                           && params.value(QStringLiteral("csrfToken")).toString()
+                                  != csrfBindings_.value(token)) {
+                    error = QJsonObject{{"code", QStringLiteral("FORBIDDEN")},
+                                        {"message", QStringLiteral("CSRF validation failed")},
                                         {"retryable", false}};
                 } else {
                     result = context.value();
@@ -596,6 +607,7 @@ private:
     QString socketPath_;
     QMutex mutex_;
     QHash<QString, QJsonObject> authContexts_;
+    QHash<QString, QString> csrfBindings_;
     QHash<QString, QJsonObject> methodResults_;
     QSemaphore ready_;
     std::atomic_bool stopRequested_{false};
@@ -621,7 +633,8 @@ private slots:
     void websocketEventAuthorization();
     void ipcClientRoundTrip();
     void authenticationAndSessionFlow();
-    void loginRateLimit();
+    void csrfTokenIsBoundToSession();
+    void httpInputBoundariesAndLoginRateLimit();
     void userAdministrationRoutes();
     void systemIntegrityAndBackupRoutes();
     void opsRoutes();
@@ -698,7 +711,13 @@ HttpResult CoreSelftest::request(const QByteArray& method, const QString& path,
         ? QStringLiteral("http://127.0.0.1:%1%2").arg(targetPort).arg(path)
         : url(path);
     QNetworkRequest networkRequest{QUrl(requestUrl)};
-    for (const auto& [name, value] : headers) networkRequest.setRawHeader(name, value);
+    for (const auto& [name, value] : headers) {
+        if (name.compare("Content-Type", Qt::CaseInsensitive) == 0) {
+            networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, value);
+        } else {
+            networkRequest.setRawHeader(name, value);
+        }
+    }
     QNetworkReply* reply = nullptr;
     if (method == "HEAD") reply = manager.head(networkRequest);
     else if (method == "GET") reply = manager.get(networkRequest);
@@ -1191,6 +1210,11 @@ void CoreSelftest::websocketEventAuthorization() {
              QStringLiteral("session.revoked"));
 
     dataServer.removeAuthContext(tokenOutOfScope);
+    const HttpResult revokedSession = request(
+        "GET", QStringLiteral("/api/me"), {{"Cookie", "fg_session=" + tokenOutOfScope.toUtf8()}},
+        {}, authzPort);
+    QCOMPARE(revokedSession.status, 401);
+    QVERIFY(revokedSession.body.contains("UNAUTHORIZED"));
     QCOMPARE(ingest(), 200);
     QTRY_VERIFY_WITH_TIMEOUT(outOfScopeDisconnected.count() > 0, 5000);
     QTRY_COMPARE_WITH_TIMEOUT(rootMessages.count(), 4, 5000);
@@ -1401,7 +1425,62 @@ void CoreSelftest::authenticationAndSessionFlow() {
                           QStringLiteral("auth.logout"), QStringLiteral("auth.validate")}));
 }
 
-void CoreSelftest::loginRateLimit() {
+void CoreSelftest::csrfTokenIsBoundToSession() {
+    const QJsonObject context{{"user", QJsonObject{{"id", QStringLiteral("user-root")},
+                                                    {"username", QStringLiteral("root")},
+                                                    {"isRoot", true}}},
+                              {"permissions", QJsonArray{}},
+                              {"siteIds", QJsonArray{}},
+                              {"authzVersion", 1}};
+    const QString socketPath = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
+    DynamicIpcServer dataServer(
+        socketPath,
+        QHash<QString, QJsonObject>{{QStringLiteral("session-a"), context},
+                                    {QStringLiteral("session-b"), context}},
+        QHash<QString, QJsonObject>{{QStringLiteral("auth.logout"),
+                                     QJsonObject{{"loggedOut", true}}}});
+    dataServer.setCsrfBinding(QStringLiteral("session-a"), QStringLiteral("csrf-a"));
+    dataServer.setCsrfBinding(QStringLiteral("session-b"), QStringLiteral("csrf-b"));
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer authServer;
+    authServer.setStaticRoot(tempDir_.path());
+    authServer.setIpcDirectory(tempDir_.path());
+    QString error;
+    QVERIFY2(authServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 authPort = authServer.port();
+
+    const HttpResult crossSession = request(
+        "POST", QStringLiteral("/api/auth/logout"),
+        {{"Cookie", "fg_session=session-a; fg_csrf=csrf-b"},
+         {"X-CSRF-Token", "csrf-b"}}, {}, authPort);
+    QCOMPARE(crossSession.status, 403);
+    QVERIFY(crossSession.body.contains("FORBIDDEN"));
+
+    const HttpResult cookieHeaderMismatch = request(
+        "POST", QStringLiteral("/api/auth/logout"),
+        {{"Cookie", "fg_session=session-a; fg_csrf=csrf-a"},
+         {"X-CSRF-Token", "csrf-b"}}, {}, authPort);
+    QCOMPARE(cookieHeaderMismatch.status, 403);
+    QVERIFY(cookieHeaderMismatch.body.contains("FORBIDDEN"));
+
+    const HttpResult valid = request(
+        "POST", QStringLiteral("/api/auth/logout"),
+        {{"Cookie", "fg_session=session-a; fg_csrf=csrf-a"},
+         {"X-CSRF-Token", "csrf-a"}}, {}, authPort);
+    QCOMPARE(valid.status, 200);
+    QVERIFY(QJsonDocument::fromJson(valid.body).object()
+                .value(QStringLiteral("loggedOut")).toBool());
+
+    dataServer.stop();
+    QVERIFY2(dataServer.wait(6000), "CSRF IPC fixture did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+    QCOMPARE(dataServer.methods.count(QStringLiteral("auth.validate")), 2);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("auth.logout")), 1);
+}
+
+void CoreSelftest::httpInputBoundariesAndLoginRateLimit() {
     const QString socketPath = tempDir_.filePath(QStringLiteral("factoryguard-data.sock"));
     QList<IpcScriptEntry> script;
     for (int attempt = 0; attempt < 5; ++attempt) {
@@ -1422,6 +1501,32 @@ void CoreSelftest::loginRateLimit() {
     QString error;
     QVERIFY2(authServer.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
     const quint16 authPort = authServer.port();
+
+    const HttpResult oversized = request(
+        "POST", QStringLiteral("/api/auth/login"),
+        {{"Content-Type", "application/json"}},
+        QByteArray(1024 * 1024 + 1, 'x'), authPort);
+    QCOMPARE(oversized.status, 413);
+    QVERIFY(oversized.body.contains("BAD_REQUEST"));
+
+    const HttpResult unsupportedType = request(
+        "POST", QStringLiteral("/api/auth/login"),
+        {{"Content-Type", "text/plain"}},
+        R"({"username":"root","password":"StrongTestPassword1!"})", authPort);
+    QCOMPARE(unsupportedType.status, 415);
+    QVERIFY(unsupportedType.body.contains("BAD_REQUEST"));
+
+    const HttpResult invalidJson = request(
+        "POST", QStringLiteral("/api/auth/login"),
+        {{"Content-Type", "application/json"}}, "{", authPort);
+    QCOMPARE(invalidJson.status, 400);
+    QVERIFY(invalidJson.body.contains("BAD_REQUEST"));
+
+    const HttpResult jsonArray = request(
+        "POST", QStringLiteral("/api/auth/login"),
+        {{"Content-Type", "application/vnd.fg+json; charset=utf-8"}}, "[]", authPort);
+    QCOMPARE(jsonArray.status, 400);
+    QVERIFY(jsonArray.body.contains("BAD_REQUEST"));
 
     const QByteArray body(R"({"username":"rate-limit-root","password":"wrong-password-123"})");
     for (int attempt = 1; attempt <= 5; ++attempt) {
@@ -1476,7 +1581,6 @@ void CoreSelftest::userAdministrationRoutes() {
         {QStringLiteral("user.scope.set"),
          QJsonObject{{"updated", true}, {"userId", QStringLiteral("user-new")}}, {}, {}},
         validateOperator,
-        validateRoot,
     });
     dataServer.start();
     QVERIFY(dataServer.waitUntilReady());
@@ -1535,7 +1639,7 @@ void CoreSelftest::userAdministrationRoutes() {
              QStringList({QStringLiteral("auth.validate"), QStringLiteral("user.create"),
                           QStringLiteral("auth.validate"), QStringLiteral("user.permission.set"),
                           QStringLiteral("auth.validate"), QStringLiteral("user.scope.set"),
-                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate")}));
+                          QStringLiteral("auth.validate")}));
     const QJsonObject createParams = dataServer.requests.at(1)
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(createParams.value(QStringLiteral("requesterUserId")).toString(),
@@ -1584,7 +1688,6 @@ void CoreSelftest::systemIntegrityAndBackupRoutes() {
          QJsonObject{{"factoryguard", true}, {"agentScheduler", true},
                      {"backupId", QStringLiteral("20261201120000000")}}, {}, {}},
         validateOperator,
-        validateRoot,
         validateRoot,
         {QStringLiteral("system.backup"), {}, QJsonObject{{"code", QStringLiteral("UNAVAILABLE")},
                                                           {"message", QStringLiteral("database backup failed")},
@@ -1648,7 +1751,7 @@ void CoreSelftest::systemIntegrityAndBackupRoutes() {
              QStringList({QStringLiteral("auth.validate"), QStringLiteral("system.integrity"),
                           QStringLiteral("auth.validate"), QStringLiteral("system.backup"),
                           QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
-                          QStringLiteral("auth.validate"), QStringLiteral("system.backup")}));
+                          QStringLiteral("system.backup")}));
     const QJsonObject backupParams = dataServer.requests.at(3)
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(backupParams.value(QStringLiteral("requesterUserId")).toString(),
@@ -3439,7 +3542,7 @@ void CoreSelftest::agentChatAuthorizationAndValidation() {
              QStringLiteral("OPEN_INCIDENTS"));
     QCOMPARE(upperBoundBody.value(QStringLiteral("coverage")).toObject()
                  .value(QStringLiteral("complete")).toBool(), false);
-    QCOMPARE(dataServer.methods.count(QStringLiteral("auth.validate")), 10);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("auth.validate")), 9);
     QCOMPARE(dataServer.methods.count(QStringLiteral("incident.list")), 1);
     QVERIFY(!dataServer.methods.contains(QStringLiteral("agent.run.begin")));
 }
@@ -3588,7 +3691,6 @@ void CoreSelftest::notificationEmailDraftRoutes() {
             {QStringLiteral("auth.validate"), {}, {}, {}, validate},
             {QStringLiteral("auth.validate"), {}, {}, {}, validate},
             {QStringLiteral("auth.validate"), {}, {}, {}, validate},
-            {QStringLiteral("auth.validate"), {}, {}, {}, validate},
             {QStringLiteral("agent.report.get"), report, {}, {}},
             {QStringLiteral("notification.draft.create"), createdDraft, {}, {}},
             {QStringLiteral("auth.validate"), {}, {}, {}, validate},
@@ -3694,14 +3796,14 @@ void CoreSelftest::notificationEmailDraftRoutes() {
     QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
     QCOMPARE(dataServer.methods,
              QStringList({QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
-                          QStringLiteral("auth.validate"), QStringLiteral("auth.validate"),
+                          QStringLiteral("auth.validate"),
                           QStringLiteral("agent.report.get"),
                           QStringLiteral("notification.draft.create"),
                           QStringLiteral("auth.validate"), QStringLiteral("agent.report.get"),
                           QStringLiteral("notification.draft.create"),
                           QStringLiteral("auth.validate"), QStringLiteral("agent.report.get"),
                           QStringLiteral("auth.validate"), QStringLiteral("notification.draft.get")}));
-    const QJsonObject createParams = dataServer.requests.at(5)
+    const QJsonObject createParams = dataServer.requests.at(4)
                                          .value(QStringLiteral("params")).toObject();
     QCOMPARE(createParams.value(QStringLiteral("requesterUserId")).toString(),
              QStringLiteral("user-operator"));

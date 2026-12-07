@@ -143,6 +143,20 @@ QJsonObject parseJsonObject(const QHttpServerRequest& request) {
                           "request body exceeds 1 MiB"};
     }
     if (request.body().trimmed().isEmpty()) return {};
+
+    const QByteArray contentType = requestHeader(
+        request, HttpHeaders::WellKnownHeader::ContentType).toLower().trimmed();
+    const qsizetype parameterSeparator = contentType.indexOf(';');
+    const QByteArray mediaType = (parameterSeparator < 0
+                                      ? contentType
+                                      : contentType.left(parameterSeparator))
+                                     .trimmed();
+    const bool jsonContentType = mediaType == "application/json"
+        || (mediaType.startsWith("application/") && mediaType.endsWith("+json"));
+    if (!jsonContentType) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::UnsupportedMediaType,
+                          "BAD_REQUEST", "Content-Type must be application/json"};
+    }
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(request.body(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
@@ -1191,8 +1205,19 @@ QJsonObject CoreServer::requireSession(const QHttpServerRequest& request,
                           "login required"};
     }
     if (sessionToken) *sessionToken = token;
+    QJsonObject params{{"token", QString::fromLatin1(token)}};
+    if (request.method() != QHttpServerRequest::Method::Get
+        && request.method() != QHttpServerRequest::Method::Head) {
+        const QByteArray csrfCookie = cookieValue(request, "fg_csrf");
+        const QByteArray csrfHeader = requestHeader(request, QByteArray("X-CSRF-Token"));
+        if (csrfCookie.isEmpty() || csrfHeader.isEmpty() || csrfCookie != csrfHeader) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Forbidden, "FORBIDDEN",
+                              "CSRF validation failed"};
+        }
+        params.insert(QStringLiteral("csrfToken"), QString::fromLatin1(csrfCookie));
+    }
     return callData(QStringLiteral("auth.validate"),
-                    QJsonObject{{"token", QString::fromLatin1(token)}}).result;
+                    params).result;
 }
 
 void CoreServer::requireCsrf(const QHttpServerRequest& request) const {
