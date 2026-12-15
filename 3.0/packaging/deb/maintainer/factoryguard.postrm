@@ -1,0 +1,364 @@
+#!/bin/sh
+set -eu
+
+ROOT_PREFIX="${FG_DEB_ROOT_PREFIX:-}"
+TEST_MODE=0
+if [ -n "$ROOT_PREFIX" ]; then
+    TEST_MODE=1
+fi
+
+DATA_DIR="${ROOT_PREFIX}/var/lib/factoryguard"
+UNINSTALL_STATE_DIR="${ROOT_PREFIX}/var/lib/factoryguard-uninstall"
+SNAPSHOT_FILE="$UNINSTALL_STATE_DIR/factoryguard.env"
+LOG_DIR="${ROOT_PREFIX}/var/log/factoryguard"
+RUN_DIR="${ROOT_PREFIX}/run/factoryguard"
+CONFIG_DIR="${ROOT_PREFIX}/etc/factoryguard"
+ENV_FILE="$CONFIG_DIR/factoryguard.env"
+INSTALL_DIR="${ROOT_PREFIX}/usr/lib/factoryguard"
+CTL_FILE="${ROOT_PREFIX}/usr/bin/factoryguardctl"
+UNIT_FILE="${ROOT_PREFIX}/lib/systemd/system/factoryguard.service"
+SYSUSERS_FILE="${ROOT_PREFIX}/usr/lib/sysusers.d/factoryguard.conf"
+MARKER="$CONFIG_DIR/.uninstall-backup-root"
+
+config_value() {
+    key="$1"
+    [ -r "$ENV_FILE" ] || return 0
+    sed -n "s/^[[:space:]]*${key}=//p" "$ENV_FILE" | tail -n 1 | sed 's/[[:space:]]*$//'
+}
+
+validate_absolute_root() {
+    candidate="$1"
+    case "$candidate" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    [ "$candidate" != "/" ]
+}
+
+resolve_installer() {
+    candidate="${SUDO_USER:-}"
+    if [ -z "$candidate" ] || [ "$candidate" = "root" ]; then
+        candidate="root"
+    fi
+
+    entry="$(getent passwd "$candidate" 2>/dev/null || true)"
+    if [ -z "$entry" ] && [ "$candidate" != "root" ]; then
+        entry="$(getent passwd 0 2>/dev/null || true)"
+    fi
+
+    if [ -z "$entry" ]; then
+        backup_uid=0
+        backup_gid=0
+        backup_home="/root"
+        return 0
+    fi
+
+    backup_uid="$(printf '%s\n' "$entry" | cut -d: -f3)"
+    backup_gid="$(printf '%s\n' "$entry" | cut -d: -f4)"
+    backup_home="$(printf '%s\n' "$entry" | cut -d: -f6)"
+    case "$backup_uid:$backup_gid" in
+        *[!0-9:]*|:*|*:)
+            backup_uid=0
+            backup_gid=0
+            backup_home="/root"
+            ;;
+    esac
+    case "$backup_home" in
+        /*) ;;
+        *)
+            backup_uid=0
+            backup_gid=0
+            backup_home="/root"
+            ;;
+    esac
+}
+
+read_marker() {
+    [ -s "$MARKER" ] || return 1
+    marker_root="$(sed -n '1p' "$MARKER")"
+    marker_uid="$(sed -n '2p' "$MARKER")"
+    marker_gid="$(sed -n '3p' "$MARKER")"
+    marker_user_preexisting="$(sed -n '4p' "$MARKER")"
+    marker_group_preexisting="$(sed -n '5p' "$MARKER")"
+    validate_absolute_root "$marker_root" || return 1
+    case "$marker_uid:$marker_gid" in
+        *[!0-9:]*|:*|*:)
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+cleanup_installation() {
+    rm -rf -- "$DATA_DIR" "$UNINSTALL_STATE_DIR" "$LOG_DIR" "$RUN_DIR" "$CONFIG_DIR" "$INSTALL_DIR"
+    rm -f -- "$CTL_FILE" "$UNIT_FILE" "$SYSUSERS_FILE"
+    if [ "$TEST_MODE" -eq 1 ]; then
+        rmdir "$ROOT_PREFIX/usr/lib/sysusers.d" 2>/dev/null || true
+        rmdir "$ROOT_PREFIX/usr/lib" 2>/dev/null || true
+        rmdir "$ROOT_PREFIX/run" 2>/dev/null || true
+        rmdir "$ROOT_PREFIX/var/log" 2>/dev/null || true
+        rmdir "$ROOT_PREFIX/var/lib" 2>/dev/null || true
+        rmdir "$ROOT_PREFIX/etc" 2>/dev/null || true
+    fi
+}
+
+tree_digest() {
+    tree_root="$1"
+    digest_work="$(mktemp -d "${TMPDIR:-/tmp}/factoryguard-tree.XXXXXX")" || return 1
+    if ! (
+        cd "$tree_root" || exit 1
+        find . -mindepth 1 -type d -printf 'D\t%m\t%u\t%g\t%p\0' > "$digest_work/dirs" || exit 1
+        find . -type f -printf 'F\t%m\t%u\t%g\t%p\0' > "$digest_work/files-meta" || exit 1
+        find . -type l -printf 'L\t%m\t%u\t%g\t%p\t%l\0' > "$digest_work/links" || exit 1
+        find . -type f -print0 > "$digest_work/files" || exit 1
+        LC_ALL=C sort -z "$digest_work/dirs" > "$digest_work/dirs.sorted" || exit 1
+        LC_ALL=C sort -z "$digest_work/files-meta" > "$digest_work/files-meta.sorted" || exit 1
+        LC_ALL=C sort -z "$digest_work/links" > "$digest_work/links.sorted" || exit 1
+        LC_ALL=C sort -z "$digest_work/files" > "$digest_work/files.sorted" || exit 1
+        cat "$digest_work/dirs.sorted" "$digest_work/files-meta.sorted" \
+            "$digest_work/links.sorted" > "$digest_work/manifest" || exit 1
+        xargs -0 -r sha256sum < "$digest_work/files.sorted" >> "$digest_work/manifest" || exit 1
+    ); then
+        rm -rf -- "$digest_work"
+        return 1
+    fi
+    digest="$(sha256sum "$digest_work/manifest" | cut -d' ' -f1)"
+    rm -rf -- "$digest_work"
+    printf '%s\n' "$digest"
+}
+
+ensure_backup_tree_supported() {
+    supported_root="$1"
+    unsupported_entry="$(find "$supported_root" -mindepth 1 \
+        ! -type f ! -type d ! -type l -print -quit)"
+    if [ -n "$unsupported_entry" ]; then
+        echo "unsupported special file in uninstall backup source: $unsupported_entry" >&2
+        return 1
+    fi
+}
+
+file_digest() {
+    sha256sum "$1" | cut -d' ' -f1
+}
+
+write_restore_notes() {
+    restore_dir="$1"
+    cat > "$restore_dir/RESTORE.txt" <<'EOF'
+FactoryGuard uninstall backup restore notes
+===========================================
+
+The backup was copied while the FactoryGuard service was stopped. SHA256SUMS
+records every backup file except itself. Verify it before restoring:
+
+  cd <this-backup-directory>
+  sha256sum -c SHA256SUMS
+
+Install the same or a newer FactoryGuard package, then stop the service before
+restoring. The package may have created a fresh empty database during install;
+the restored database must replace it completely.
+
+  sudo systemctl stop factoryguard.service
+  sudo install -d -m 0700 -o factoryguard -g factoryguard /var/lib/factoryguard
+  sudo find /var/lib/factoryguard -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+  sudo cp -a data/. /var/lib/factoryguard/
+  sudo chown -R factoryguard:factoryguard /var/lib/factoryguard
+  sudo chmod -R go-rwx /var/lib/factoryguard
+  if [ -f config/factoryguard.env ]; then
+      sudo install -d -m 0755 /etc/factoryguard
+      sudo install -m 0644 -o root -g root config/factoryguard.env /etc/factoryguard/factoryguard.env
+  fi
+  sudo systemctl start factoryguard.service
+  sudo systemctl status factoryguard.service --no-pager
+
+The backup includes the SQLite databases, encryption key, bootstrap key,
+simulator token, media/evidence and configuration. Never upload it to Git,
+chat, a ticket or a shared directory.
+
+After restore, use the application's system-integrity check to verify the
+databases. If the original backup was taken from an already corrupted database,
+the checksum manifest can still prove the copy is faithful, but cannot make the
+database logically valid.
+EOF
+}
+
+case "${1:-}" in
+    remove|purge)
+        explicit_root="${FG_UNINSTALL_BACKUP_ROOT:-}"
+        if [ -z "$explicit_root" ]; then
+            explicit_root="$(config_value FG_UNINSTALL_BACKUP_ROOT)"
+        fi
+        explicit_root="${explicit_root%\"}"
+        explicit_root="${explicit_root#\"}"
+        explicit_root="${explicit_root%\'}"
+        explicit_root="${explicit_root#\'}"
+
+        backup_root=""
+        backup_uid=""
+        backup_gid=""
+        user_preexisting="1"
+        group_preexisting="1"
+
+        if read_marker; then
+            backup_root="$marker_root"
+            backup_uid="$marker_uid"
+            backup_gid="$marker_gid"
+            user_preexisting="${marker_user_preexisting:-1}"
+            group_preexisting="${marker_group_preexisting:-1}"
+        fi
+
+        if [ -n "$explicit_root" ]; then
+            if ! validate_absolute_root "$explicit_root"; then
+                echo "invalid FG_UNINSTALL_BACKUP_ROOT: $explicit_root; data was not deleted" >&2
+                exit 1
+            fi
+            backup_root="$explicit_root"
+        fi
+
+        if [ -z "$backup_uid" ] || [ -z "$backup_gid" ]; then
+            resolve_installer
+        fi
+        if [ -z "$backup_root" ]; then
+            backup_root="$backup_home/factoryguard-backups"
+        fi
+
+        if ! validate_absolute_root "$backup_root"; then
+            echo "invalid uninstall backup root: $backup_root; data was not deleted" >&2
+            exit 1
+        fi
+        case "$backup_uid:$backup_gid" in
+            *[!0-9:]*|:*|*:)
+                echo "invalid uninstall backup owner; data was not deleted" >&2
+                exit 1
+                ;;
+        esac
+        if [ -L "$backup_root" ]; then
+            echo "refusing symlink uninstall backup root: $backup_root; data was not deleted" >&2
+            exit 1
+        fi
+        case "$backup_root/" in
+            "$DATA_DIR/"*|"$UNINSTALL_STATE_DIR/"*|"$LOG_DIR/"*|"$RUN_DIR/"*|"$CONFIG_DIR/"*|"$INSTALL_DIR/"*)
+                echo "backup root must not be inside FactoryGuard state paths: $backup_root; data was not deleted" >&2
+                exit 1
+                ;;
+        esac
+
+        if [ -d "$DATA_DIR" ] || [ -d "$LOG_DIR" ] || [ -f "$ENV_FILE" ]; then
+            if [ "$TEST_MODE" -eq 0 ]; then
+                install -d -m 0755 -o root -g root "$backup_root"
+            else
+                install -d -m 0755 "$backup_root"
+            fi
+            stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+            staging_dir="$(mktemp -d "$backup_root/.factoryguard-backup-${stamp}.XXXXXX")"
+            staging_name="${staging_dir##*/}"
+            backup_dir="$backup_root/${staging_name#.}"
+            (
+                set -e
+                trap 'backup_status=$?; if [ "$backup_status" -ne 0 ]; then rm -rf -- "$staging_dir" "$backup_dir"; echo "FactoryGuard uninstall backup failed; original data was preserved" >&2; fi' EXIT
+                [ -d "$staging_dir" ] && [ ! -L "$staging_dir" ]
+                mkdir -p "$staging_dir/data" "$staging_dir/config" "$staging_dir/logs"
+                if [ -d "$DATA_DIR" ]; then
+                    ensure_backup_tree_supported "$DATA_DIR"
+                    cp -a "$DATA_DIR/." "$staging_dir/data/"
+                fi
+                if [ -d "$LOG_DIR" ]; then
+                    ensure_backup_tree_supported "$LOG_DIR"
+                    cp -a "$LOG_DIR/." "$staging_dir/logs/"
+                fi
+                config_source=""
+                if [ -f "$SNAPSHOT_FILE" ]; then
+                    config_source="$SNAPSHOT_FILE"
+                    cp -p "$config_source" "$staging_dir/config/factoryguard.env"
+                elif [ -f "$ENV_FILE" ]; then
+                    config_source="$ENV_FILE"
+                    cp -p "$config_source" "$staging_dir/config/factoryguard.env"
+                fi
+
+                # The service is stopped, so byte-for-byte tree hashes must match
+                # before the source is eligible for deletion.
+                if [ -d "$DATA_DIR" ]; then
+                    source_digest="$(tree_digest "$DATA_DIR")"
+                    copy_digest="$(tree_digest "$staging_dir/data")"
+                    [ "$source_digest" = "$copy_digest" ] || {
+                        echo "FactoryGuard uninstall backup data verification failed" >&2
+                        exit 1
+                    }
+                fi
+                if [ -d "$LOG_DIR" ]; then
+                    source_digest="$(tree_digest "$LOG_DIR")"
+                    copy_digest="$(tree_digest "$staging_dir/logs")"
+                    [ "$source_digest" = "$copy_digest" ] || {
+                        echo "FactoryGuard uninstall backup log verification failed" >&2
+                        exit 1
+                    }
+                fi
+                if [ -n "$config_source" ]; then
+                    [ "$(file_digest "$config_source")" = "$(file_digest "$staging_dir/config/factoryguard.env")" ] || {
+                        echo "FactoryGuard uninstall backup config verification failed" >&2
+                        exit 1
+                    }
+                fi
+
+                package_version="$(dpkg-query -W -f='${Version}' factoryguard 2>/dev/null || true)"
+                [ -n "$package_version" ] || package_version="unknown"
+                {
+                    printf '%s\n' 'FactoryGuard uninstall backup'
+                    printf 'created_at_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+                    printf 'package_version=%s\n' "$package_version"
+                    printf 'source_data=%s\n' "$DATA_DIR"
+                    printf 'source_logs=%s\n' "$LOG_DIR"
+                    printf 'source_config=%s\n' "$ENV_FILE"
+                    printf '%s\n' 'verification=file-symlink-directory-metadata-digest-match'
+                    printf '%s\n' 'restore_instructions=RESTORE.txt'
+                    printf '%s\n' 'file_manifest=SHA256SUMS'
+                    printf '%s\n' 'This backup can contain credentials, media and evidence.'
+                } > "$staging_dir/BACKUP-INFO.txt"
+                write_restore_notes "$staging_dir"
+                (
+                    set -e
+                    cd "$staging_dir"
+                    find . -type f ! -path './SHA256SUMS' -print0 \
+                        | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+                    sha256sum -c SHA256SUMS >/dev/null
+                )
+                chmod 0700 "$staging_dir"
+                chmod -R go-rwx "$staging_dir"
+                sync -f "$staging_dir"
+                mv -T "$staging_dir" "$backup_dir"
+                if [ "$TEST_MODE" -eq 0 ]; then
+                    chown -R "$backup_uid:$backup_gid" "$backup_dir"
+                fi
+                sync -f "$backup_dir"
+                sync -f "$backup_root"
+            )
+            echo "FactoryGuard uninstall backup created: $backup_dir"
+        else
+            echo "FactoryGuard uninstall: no runtime data to back up"
+        fi
+
+        cleanup_installation
+
+        if [ "$TEST_MODE" -eq 0 ] || [ "${FG_DEB_TEST_ACCOUNT_CLEANUP:-0}" = "1" ]; then
+            if [ "$user_preexisting" = "0" ] && command -v getent >/dev/null 2>&1 \
+                && getent passwd factoryguard >/dev/null 2>&1; then
+                if command -v userdel >/dev/null 2>&1; then
+                    userdel factoryguard >/dev/null 2>&1 || \
+                        echo "warning: could not remove factoryguard system user" >&2
+                fi
+            fi
+            if [ "$group_preexisting" = "0" ] && command -v getent >/dev/null 2>&1 \
+                && getent group factoryguard >/dev/null 2>&1; then
+                if command -v groupdel >/dev/null 2>&1; then
+                    groupdel factoryguard >/dev/null 2>&1 || \
+                        echo "warning: could not remove factoryguard system group" >&2
+                fi
+            fi
+        fi
+        ;;
+esac
+
+if [ "$TEST_MODE" -eq 0 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+exit 0

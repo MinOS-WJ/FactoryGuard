@@ -1,0 +1,21 @@
+---
+# FactoryGuard high-signal C++ static-analysis baseline.
+#
+# Keep this list deliberately narrow. Broader bugprone-* checks are useful for
+# focused reviews, but produce too much noise to make a reliable merge gate.
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-dangling-handle,
+  bugprone-infinite-loop,
+  bugprone-lambda-function-name,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-missing-comma,
+  bugprone-suspicious-semicolon,
+  bugprone-unchecked-optional-access,
+  bugprone-unhandled-self-assignment,
+  bugprone-undefined-memory-manipulation,
+  bugprone-use-after-move
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'cpp/(factoryguard-supervisor|fg-core|fg-data|fg-device|fg-media|fg-ops|fg-egress)/(include|src)/.*'
+FormatStyle: none

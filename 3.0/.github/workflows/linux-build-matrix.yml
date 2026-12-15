@@ -1,0 +1,51 @@
+name: Linux C++ build matrix
+
+on:
+  pull_request:
+  push:
+    branches:
+      - develop
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-cpp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04 / GCC
+            image: ubuntu:24.04
+            prep: |
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates
+          - name: Ubuntu 26.04 / GCC
+            image: ubuntu:26.04
+            prep: |
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates
+    container:
+      image: ${{ matrix.image }}
+      options: --user root
+    steps:
+      - name: Install checkout prerequisites
+        run: ${{ matrix.prep }}
+
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies
+        run: ./test/scripts/install_linux_build_deps.sh
+
+      - name: Build seven modules from scratch
+        run: ./test/scripts/test_cpp_linux_matrix.sh --build-only
