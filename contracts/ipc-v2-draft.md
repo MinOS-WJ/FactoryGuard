@@ -1,6 +1,6 @@
 # FactoryGuard IPC v2 Draft
 
-- 状态：`IMPLEMENTED FOR PRODUCT RUNTIME FRAMES / DRAFT METHODS`
+- 状态：`IMPLEMENTED FOR PRODUCT RUNTIME FRAMES / DRAFT METHODS`；3.1 增量方法为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`ipc/v2`
 - 冻结日期：2026-11-30
 - 适用范围：纯 C++ v2 产品运行时
@@ -491,3 +491,110 @@ v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 3. HLS 分片和 MP4 Range 的字节流经过背压、取消和慢客户端测试。
 4. `rg` 证明 v2 产品路径不存在 Agent tool-call 方法。
 5. 完整 E2E 通过，且停止后无 PID、进程组、socket 或端口残留。
+
+## 12. 3.1 多源接入与 AI 辅助目标方法（TARGET / NOT IMPLEMENTED）
+
+本节定义 FactoryGuard 3.1 Phase 0 的 `fg-data` 目标方法族，当前尚未实现。所有方法仍由 `fg-core` 通过各自 UDS 调用，不新增 `fg-ingress`、`fg-integration` 或共享 C++ 接口库；`fg-core` 不打开 SQLite，不读取媒体/证据文件，也不接收 Source Secret 明文。
+
+### 12.1 SourceType、Source、Point 与凭据
+
+- `source_type.list`
+- `source_type.get`
+- `source_type.create`
+- `source.list`
+- `source.get`
+- `source.create`
+- `source.update`
+- `source.disable`
+- `source.health.get`
+- `source.point.list`
+- `source.credential.create`
+- `source.credential.rotate`
+- `source.credential.disable`
+- `source.credential.list`
+
+规则：
+
+- `source_type.create`、`source.credential.create/rotate/disable` 仅 root 可调用；`fg-core` 先校验会话和权限，`fg-data` 再校验 `requesterUserId`、Site 范围和 root 身份。
+- `source_type + version` 不可变；被引用的版本不得删除；SourceType Manifest 只允许声明式白名单字段，禁止 C++、SQL、Shell、脚本、任意 URL、路径或动态库。
+- `source.credential.create/rotate` 的明文 Secret 只能在当次响应中返回一次；`fg-data` 以 AES-256-GCM 密文保存，`fg-core` 不得缓存、记录或转发到浏览器以外的路径。`source.credential.list` 只返回摘要。
+- 不存在返回 Source Secret 明文或密文的通用 IPC 方法；Ingress 校验在 `fg-data` 内部完成。
+
+### 12.2 Ingress 接收、Nonce 与原始消息箱
+
+- `ingress.message.accept`
+- `ingress.batch.accept`
+- `ingress.receipt.get`
+- `ingress.raw.get`
+- `ingress.nonce.prune`
+
+规则：
+
+- `fg-core` 将受长度限制的原始请求体、Source 认证头和 traceId 传给 `fg-data`；`ingress.message.accept`/`ingress.batch.accept` 在 `fg-data` 内完成凭据解密、常量时间 HMAC 校验、时间窗校验、Nonce 去重、Source/Site/Area 绑定、`messageId` 幂等和 `ingress_message` 落库。
+- 认证失败返回 `401 UNAUTHORIZED`，越权绑定返回 `403 FORBIDDEN`，语义校验失败返回 `422 VALIDATION_FAILED`；日志与错误详情不得包含 Secret、完整签名或完整原始报文。
+- 接收成功必须返回持久化 receipt，随后才进入异步或受控同步规范化；规范化失败保留原始消息，状态为 `FAILED`/`RETRYING`，不得删除原始证据。
+- `ingress.raw.get` 只供 `fg-core` 内部规范化/重试编排使用，绝不经浏览器或静态资源暴露；`ingress.nonce.prune` 只清理超过认证时间窗和重放保护期限的 Nonce。
+- 合法重试（同一 `messageId`、新 timestamp/nonce）必须返回已有 receipt，不重复写原始消息或重复触发规则。
+
+### 12.3 遥测与规则
+
+- `telemetry.sample.ingest`
+- `telemetry.sample.query`
+- `telemetry.summary.query`
+- `telemetry.retention.cleanup`
+- `risk.rule.list`
+- `risk.rule.create`
+- `risk.rule.update`
+- `risk.rule.enable`
+- `risk.rule.disable`
+- `risk.evaluate`
+- `risk.state.get`
+- `risk.trigger.commit`
+- `risk.trigger.list`
+
+规则：
+
+- `telemetry.sample.ingest` 只接受规范化后的样本，校验 SourceType 版本、Point 类型/范围/单位/质量码，并按 `(source_id, sample_id)` 或 `(source_id, source_point_id, observed_at, value_hash)` 去重。
+- 规则评估是确定性计算；LLM 不能触发、覆盖或绕过规则结论。`risk.trigger.commit` 必须在 `fg-data` 事务内完成查重、未关闭险情查找、创建/关联险情、写入 `risk_trigger`/`incident_source` 和审计。
+- 规则定义与启停复用既有权限 `event_rule.manage` + Site 范围，不新增规则管理权限。
+- 清理任务不得删除审计、规则触发记录、险情来源关系或证据摘要。
+
+### 12.4 统一险情、多源来源与证据索引
+
+- `incident.manual.create`
+- `incident_source.link`
+- `incident_source.list`
+- `incident_provider_evidence.create`
+- `incident_provider_evidence.update`
+- `incident_provider_evidence.list`
+- `incident.timeline`
+
+规则：
+
+- `incident.area_id` 必填，`incident.channel_id` 可空，`incident.primary_source_id` 可空；视频只是可选来源，不是险情硬约束。
+- `incident_source` 只接受合法 `(sourceKind, sourceId, relationType)`，同一关系重复提交返回已有关系；不同 Site/Area 的 Source 不得误关联。
+- 视频证据文件仍由 `evidence_clip` 和 `fg-media` 负责；`evidence_clip.channel_id` 保持必填。传感器、事件集合、人工上报和系统快照通过 `incident_provider_evidence` 建立统一证据索引，不将非视频数据伪装成视频频道。
+- `fg-media` 不解析传感器 JSON，`fg-device` 不承担所有工业协议；私有协议由外部 Adapter 转换为 `factoryguard.ingress/v1`。
+
+### 12.5 AI Assist 运行与决定
+
+- `ai_assist.context.get`
+- `ai_assist.run.begin`
+- `ai_assist.run.finish`
+- `ai_assist.run.get`
+- `ai_assist.decision.record`
+
+规则：
+
+- `ai_assist.run.begin` 必须按 `(requesterUserId, idempotencyKey)` 幂等，返回已有运行或 `CONFLICT`；不得把失败键自动重启。
+- `ai_assist.context.get` 只返回服务端白名单、按 Site/Incident 授权裁剪的最小上下文；不得返回密码、API Key、Token、Secret、Cookie、UDS、绝对路径、RTSP URL、SQL、HTML、完整原始报文或无上限遥测。
+- `fg-core` 构建固定上下文和 `contextHash`，调用既有 `egress.llm.complete`；输出通过 exact-key schema、citation、覆盖度、动作白名单、长度和敏感信息校验后，才可调用 `ai_assist.run.finish` 持久化为 `COMPLETED`；校验失败、超时或 Provider 不可用记录为 `DEGRADED`/`FAILED` 并给出固定规则降级摘要。
+- `ai_assist.decision.record` 只记录人工 `ACCEPTED`/`REJECTED`，同一 `(runId, suggestionId)` 只能有一个最终决定；不得自动改变险情状态、自动通知或自动控制设备。
+- 继续复用 `egress.llm.complete`，不新增任意 URL 代理、工具调用或自主查询方法；第 8 节禁止的 `agent.tool_*`、`agent.context.*` 仍然不得出现。
+
+### 12.6 实现门禁
+
+1. `fg-data` 方法族具备权限、Site/Area 隔离、幂等、冲突和审计 CTest；`fg-core` 不接触 SQLite 或媒体文件。
+2. `SO_PEERCRED`、socket 权限、请求体上限和错误脱敏覆盖 3.1 新方法。
+3. Source Secret 解密、HMAC、Nonce 去重和原始消息落库只在 `fg-data`；负向测试证明 Secret 不进入 `fg-core` 响应、日志或事件。
+4. 规则、险情关联、AI 运行/决定和迁移均有正负向测试；所有未验证项继续保持 `TARGET / NOT IMPLEMENTED`。

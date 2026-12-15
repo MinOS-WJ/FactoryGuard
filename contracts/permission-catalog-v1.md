@@ -50,6 +50,14 @@ The code-owned catalog is seeded into `fg-data`. Root implicitly owns all permis
 | system | system.permission.manage | yes | yes |
 | system | deployment.config.manage | yes | yes |
 | system | backup.restore | yes | yes |
+| source | source.view | no | no |
+| source | source.manage | yes | no |
+| source | source.credential.manage | yes | yes |
+| telemetry | telemetry.view | no | no |
+| ai | ai.incident.draft | no | no |
+| ai | ai.incident.assess | no | no |
+| ai | ai.incident.decide | yes | no |
+| ai | ai.handover.generate | yes | no |
 
 Dependency rules enforced by the C++ product runtime (`fg-core` and `fg-data`):
 
@@ -60,3 +68,7 @@ Dependency rules enforced by the C++ product runtime (`fg-core` and `fg-data`):
 - Email confirmation requires `agent.report.view`, `agent.notification.draft`/`agent.notification.send` as applicable, and `integration.smtp.send`; none is implied by another permission.
 - Root exclusively configures the SMTP transport and recipient-domain allow-list.
 - Only root can grant/revoke permissions or set user site scopes.
+- `source.credential.manage` is a root-only management permission; credential rotation and Source disable are root-only. Root implicitly owns all permissions; no role templates exist.
+- 3.1 AI and Source permissions still require per-user, per-permission-key, per-Site grants. `telemetry.view` and Source query permissions never bypass Site scope.
+- `ai.handover.generate` is a P1 target permission and must not be claimed as implemented or granted as a P0 capability before its phase gate passes.
+- The management label is a permission-catalog grouping hint; it does not create a role or imply any permission.

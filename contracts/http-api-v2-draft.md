@@ -244,3 +244,83 @@ Agent 细节见 `agent-snapshot-v1.md` 和自然语言 Agent 设计文档。
 5. WebSocket 鉴权、心跳、撤销和慢客户端测试。
 6. Agent 运行入口只接受固定 `reportType`/`siteId`，不存在自由 tool-call API。
 7. 完整 E2E 和停止回收通过后，才可从 Draft 标记为 Frozen。
+
+## 11. 3.1 多源安全接入与 AI 辅助目标路由（TARGET / NOT IMPLEMENTED）
+
+本节定义 FactoryGuard 3.1 Phase 0 的 HTTP 目标增量。以下路由全部为 `TARGET / NOT IMPLEMENTED`，当前产品不提供这些接口。路径、权限、错误码和审计要求必须与 `ingress-v1.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`incident-assist-v1.md`、`permission-catalog-v1.md` 和 `error-codes.md` 保持一致。
+
+通用要求：
+
+- 机器 Ingress 使用 Source HMAC/mTLS 认证，不使用浏览器 Session、Cookie、CSRF 或用户权限表；浏览器管理路由使用既有会话、CSRF、权限和 Site 范围校验。
+- Source 凭据以 AES-256-GCM 密文保存在 `fg-data`；Ingress 凭据解密、常量时间 HMAC 比较、时间窗校验、Nonce 去重、Site/Area 绑定和原始消息落库都在 `fg-data` 内完成。`fg-core` 不读取或解密已存 Secret，不缓存、不写入日志/审计/事件；仅可在 root 凭据创建或轮换的当次响应中透传 `fg-data` 生成的一次性明文 Secret。
+- 所有 LLM 调用路由必须支持 `Idempotency-Key`，按 `(requesterUserId, idempotencyKey)` 幂等；同键同请求返回原运行，不同正文返回 `409 CONFLICT`。
+- AI 是无状态固定上下文流程：`AI(mode, authorized_context, policy_pack) -> validated_output`。不存在历史对话、tool schema、tool-call loop、自主查询、身份切换、自动通知或自动处置；AI 不能触发规则、创建/关闭险情、改变险情状态或控制设备。
+- 语义校验失败返回 `422 VALIDATION_FAILED`；结构/类型错误返回 `400 BAD_REQUEST`；越权或跨 Site 不泄漏对象存在性；错误响应、日志和审计不得包含 Secret、完整签名、Token、完整 prompt 或完整原始请求体。
+
+### 11.1 机器 Ingress
+
+| Method | Path | 认证/权限 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/ingress/v1/messages` | Source HMAC/mTLS | 接收单条 `telemetry`、`event`、`heartbeat` 或 `status` 标准信封 |
+| POST | `/api/ingress/v1/batches` | Source HMAC/mTLS | 接收最多 500 条标准信封；逐项独立处理并返回每项 receipt/错误 |
+| GET | `/api/ingress/v1/receipts/{id}` | 消息所属 Source 签名凭据或 root | 查询接收状态、幂等结果和规范化处理状态 |
+
+Ingress 约束：
+
+- 请求头使用 `X-FG-Source-Id`、`X-FG-Credential-Id`、`X-FG-Timestamp`、`X-FG-Nonce` 和 `X-FG-Signature`；签名原文与时间窗按 `ingress-v1.md`。
+- 单条消息最大 1 MiB；批量最多 500 项；JSON 深度、数组长度、字符串长度和 `extensions` 声明必须受限。
+- 相同 timestamp/nonce/signature 重放返回 `401 UNAUTHORIZED` 或 `403 FORBIDDEN`；同一 Source 使用新 timestamp/nonce 重试同一 `messageId` 属合法幂等重试，返回已有 receipt，不重复写原始消息或重复触发规则。
+- 接收成功返回持久化 receipt；原始消息先落库，再由 `fg-core` 受控触发规范化。响应不得回显 Secret、完整签名、原始大段 payload 或其他 Source 信息。
+- 批量请求允许部分成功，响应必须逐项标明 `ACCEPTED`/`DUPLICATE`/`REJECTED` 和稳定错误码，不得把部分失败伪装成整体成功。
+- Source 停用、凭据撤销、跨 Site/Area 绑定、未声明 SourceType/Point/扩展字段、类型/单位/范围错误必须拒绝并进入脱敏审计。
+
+### 11.2 Source 与 SourceType 管理
+
+| Method | Path | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/source-types` | 已登录用户只读 | 返回已注册 SourceType 的声明式元数据，不返回可执行逻辑 |
+| POST | `/api/source-types` | root | 注册不可变 `sourceType + version` Manifest |
+| GET | `/api/sources` | `source.view` + Site | 列出授权 Site 内 Source 摘要 |
+| POST | `/api/sources` | root 或 `source.manage` + Site | 创建 Source、Point 绑定和初始凭据状态 |
+| PUT | `/api/sources/{id}` | root 或 `source.manage` + Site | 更新展示、绑定或停用状态；不可原地修改 SourceType 版本 |
+| POST | `/api/sources/{id}/rotate-credential` | root（`source.credential.manage`，root-only） | 创建新 `ACTIVE` 凭据并停用旧凭据；一次性返回新 Secret |
+| POST | `/api/sources/{id}/disable` | root（`source.credential.manage`，root-only） | 软停用 Source；停止接收新消息，保留历史与审计 |
+| GET | `/api/sources/{id}/health` | `source.view` + Site | 返回授权 Site 内的健康、延迟、缺号和拒绝统计 |
+
+Source 约束：
+
+- `sourceType + version` 不可变；仍被 Source 引用的版本不得删除；SourceType Manifest 不得包含 C++、SQL、Shell、脚本、任意 URL、路径、动态库或 Webhook。
+- 查询接口只返回 `hasSecret`、凭据状态、过期时间、CIDR/指纹摘要等元数据，不返回明文 Secret、密文、签名或 Token。
+- 凭据创建/轮换的一次性明文 Secret 只出现在当次响应中，不得进入普通日志、审计详情、WebSocket 事件、前端持久状态或后续查询。
+- `source.view`、`source.manage` 和 `telemetry.view` 均逐用户、逐 permission key、逐 Site 授权，不引入角色模板。
+- `source.credential.manage` 为 root-only 管理权限；root 隐式拥有全部权限。
+
+### 11.3 人工上报与 AI 辅助
+
+| Method | Path | 权限 | 说明 |
+| --- | --- | --- | --- |
+| POST | `/api/incidents/manual` | `incident.report` + Site | 人工上报并创建险情；可引用已完成的 AI 草稿运行 |
+| POST | `/api/incidents/ai/draft` | `ai.incident.draft` + Site | 将人工自由文本整理为结构化险情草稿；不创建险情 |
+| POST | `/api/incidents/{id}/ai/assess` | `incident.view` + `ai.incident.assess` + Site | 基于固定多源上下文生成研判和动作建议 |
+| POST | `/api/incidents/{id}/ai/resolution-draft` | `incident.handle` + P1 对应 AI 权限（待冻结） | P1 目标：整理处置结果草稿，当前未实现 |
+| GET | `/api/ai/runs/{id}` | 运行所有者、root 或按契约明确授权 | 查询 AI 运行状态、校验结果和固定降级摘要 |
+| POST | `/api/ai/runs/{id}/decisions` | `ai.incident.decide` + Incident 权限 + Site | 记录人工 `ACCEPTED`/`REJECTED` 决定；不得自动改变险情状态 |
+| POST | `/api/ai/handover` | `ai.handover.generate` + Site | P1 目标：生成班次交接摘要，当前未实现 |
+
+人工上报与 AI 约束：
+
+- `POST /api/incidents/manual` 创建险情并写入 `incident_source`、人工上报证据索引和审计；AI 草稿运行只能由同一用户、同一 Site 在成功校验且未消费时引用，并发重复消费返回 `409 CONFLICT`。
+- `INCIDENT_DRAFT` 输出必须通过 exact-key schema、Site/Area 校验、长度和敏感内容校验；草稿不是险情，不得自动保存、自动触发规则或自动通知。
+- `INCIDENT_ASSESS` 只能读取服务端白名单裁剪后的授权上下文，并绑定 `incidentVersion` 和 `contextHash`；fact/citation、动作代码、覆盖度和状态字段必须逐项校验。
+- 未知 factId、未知动作代码、上下文或版本不匹配、URL/SQL/HTML/脚本/路径/Secret 注入、覆盖度不完整却声称正常，均拒绝整份输出，不得部分保留。
+- Provider 不可用、超时、限流、非法 JSON 或 validator 失败时返回固定规则降级摘要，标记 `generatedBy=rules` 或 `DEGRADED`，不影响险情列表、详情、受理、处置和证据下载。
+- 人工决定只记录 `ACCEPTED`/`REJECTED` 和审计；同一 `(runId, suggestionId)` 只能有一次最终决定。决定不得自动改变险情状态、自动通知或自动控制设备。
+- AI 运行与决定持久化不得保存 Secret、完整 prompt、完整原始上下文或完整敏感人工文本；日志、审计和 WebSocket 事件同样不得泄漏。
+
+### 11.4 实现门禁
+
+1. 所有路由具备路由级权限、Site 范围、CSRF（浏览器路由）、幂等、冲突、审计和错误脱敏测试。
+2. Ingress 负向测试覆盖错误签名、过期时间戳、重复 Nonce、跨 Source/Site/Area、未声明类型/Point/单位/范围、超长扩展和批量部分成功。
+3. Source 管理负向测试证明 Secret 不以明文/密文出现在查询响应、日志、审计、WebSocket 或普通 IPC 事件中。
+4. AI 负向测试覆盖 exact schema、未知引用/动作、版本不匹配、prompt injection、敏感信息、跨用户/跨 Site、Provider 超时/429/非法 JSON 和规则降级。
+5. 未完成上述测试前，本节所有接口保持 `TARGET / NOT IMPLEMENTED`，不得写入当前状态文档或前端“已实现”说明。

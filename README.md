@@ -1,16 +1,36 @@
-# FactoryGuard 智守 3.0
+# FactoryGuard 智守 3.1（开发中）
 
-FactoryGuard 智守 3.0 是面向 Linux x86_64 的 NVR、险情处置和安全态势平台。
-正式运行与预编译交付基线为 **Ubuntu 26.04 LTS x86_64**；Ubuntu 24.04 LTS
-仅保留为最低源码兼容构建基线。Ubuntu 22.04 及更早版本、其他发行版和非
-x86_64 架构不在本阶段支持范围内。
+FactoryGuard 智守 3.1 面向 Linux x86_64，是 FactoryGuard 3.0 产品的下一阶段：在纯 C++ 七进程底座上，将系统从“视频监控中心”升级为“多源工业安全事件接入、关联研判和人工处置平台”。
 
-详细边界见
-[`Linux 平台支持基线`](docs/architecture/FactoryGuard_智守3.0_Linux平台支持基线.md)。
+- **当前分支**：`develop`，FactoryGuard 3.1 活跃开发。
+- **当前阶段**：Phase 0 已完成，Phase 1（Source 注册与 Ingress 接收）尚未开始。
+- **3.0 归档**：`master:3.0/`，源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`；3.0 开发已结束。
+- **当前代码基线**：本分支仍保留 3.0 的 C++/Vue/测试实现作为 3.1 改造起点；除 Phase 0 文档和契约外，3.1 的多源接入、遥测、规则、统一险情和 AI 辅助业务均**尚未实现**。
+- **正式运行与预编译基线**：Ubuntu 26.04 LTS x86_64；Ubuntu 24.04 LTS 仅保留为最低源码兼容构建基线。
+
+详细边界见 [`3.1 设计基线`](docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md) 和 [`3.0 Linux 平台支持基线`](docs/architecture/FactoryGuard_智守3.0_Linux平台支持基线.md)。
 
 ## 当前状态
 
-产品后端为纯 C++ 七进程总分结构：
+### 3.1 Phase 0（已完成）
+
+Phase 0 只产出契约、迁移设计和架构基线，不写 3.1 业务代码：
+
+- 统一 Ingress、SourceType/Source、Telemetry、RiskRule、Incident/AI Assist 目标契约；
+- HTTP、IPC、权限目录和错误码目标增量；
+- SQLite 迁移设计、备份/事务/回滚/保留策略；
+- 3.1 架构设计基线和基线验证记录。
+
+入口：
+
+- [`docs/architecture/FactoryGuard_智守3.1_Phase0基线.md`](docs/architecture/FactoryGuard_智守3.1_Phase0基线.md)
+- [`docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`](docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)
+- [`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`](docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md)
+- [`contracts/README.md`](contracts/README.md)
+
+### 3.0 归档基线（历史事实）
+
+3.0 已归档到 `master:3.0/`。产品后端为纯 C++ 七进程总分结构：
 
 ```text
 factoryguard-supervisor
@@ -22,29 +42,20 @@ factoryguard-supervisor
 └── fg-egress    LLM、Webhook、SMTP、短信、URL allow-list
 ```
 
-- `factoryguard-supervisor` 只负责启动顺序、进程组、信号、PID、日志、socket
-  回收和独立重启，不代理业务请求。
+- `factoryguard-supervisor` 只负责启动顺序、进程组、信号、PID、日志、socket 回收和独立重启，不代理业务请求。
 - 业务模块只通过受权限保护的 Linux Unix Domain Socket 与 `fg-core` 通信。
-- 只有 `fg-data` 打开 SQLite；只有 `fg-media` 读取媒体/证据并链接系统 libav；
-  只有 `fg-device` 接摄像头协议；只有 `fg-egress` 发起外部应用网络请求。
-- Agent 使用固定状态快照、固定提示词和固定 JSON 报告；不存在 tool-call、
-  自主查询、历史会话、设备控制或自动处置。
-- Python、Node.js、Playwright、MediaMTX 和合成媒体仅用于测试，不属于产品
-  运行时、安装载荷或网络路径。
+- 只有 `fg-data` 打开 SQLite；只有 `fg-media` 读取媒体/证据并链接系统 libav；只有 `fg-device` 接摄像头协议；只有 `fg-egress` 发起外部应用网络请求。
+- 3.0 固定快照 Agent 不提供 tool-call、自主查询、历史会话、设备控制或自动处置；3.1 AI 辅助继续保持无状态固定上下文，不引入对话记忆、工具循环或自动处置。
+- Python、Node.js、Playwright、MediaMTX 和合成媒体仅用于测试，不属于产品运行时、安装载荷或网络路径。
 
-当前已验证合成 RTSP/HLS、AAC 解码、事件/险情、MP4 证据、权限、固定快照
-Agent、固定意图 AI 问询、OpenAI-compatible Provider 正常/异常契约、四路
-30 分钟稳定性，以及最终 clean tar.gz 的本机安装、监听配置、七进程启动、
-卸载前备份、完整清理、重装恢复和恢复后启动。仍未经真实验收的项目包括两小时
-稳定性、tar.gz 升级/回滚、真实摄像头和厂商协议矩阵、真实企业 AI/SMTP/短信
-网关、另一台干净 Ubuntu 26.04 主机的安装/卸载恢复。
+3.0 基线已验证合成 RTSP/HLS、AAC 解码、事件/险情、MP4 证据、权限、固定快照 Agent、固定意图 AI 问询、OpenAI-compatible Provider 正常/异常契约、四路 30 分钟稳定性，以及历史 clean tar.gz 的本机安装、监听配置、七进程启动、卸载前备份、完整清理、重装恢复和恢复后启动。仍未经真实验收的项目包括两小时稳定性、tar.gz 升级/回滚、真实摄像头和厂商协议矩阵、真实企业 AI/SMTP/短信网关、另一台干净 Ubuntu 26.04 主机的安装/卸载恢复；这些结论只属于 3.0 基线，不能用于宣称 3.1 已完成。
 
 ## 仓库目录
 
 ```text
-contracts/                      当前 v2 契约与历史兼容契约
+contracts/                      3.0 当前契约、历史 v1 与 3.1 Phase 0 目标契约
 cpp/factoryguard-supervisor/    生命周期管理
-cpp/fg-core/                    唯一浏览器 HTTP/WS 入口和业务编排
+cpp/fg-core/                    唯一外部 HTTP/WS 入口和业务编排
 cpp/fg-data/                    唯一 SQLite 模块
 cpp/fg-device/                  设备协议、发现与媒体票据
 cpp/fg-media/                   libav、HLS、录像与 MP4 证据
@@ -57,18 +68,14 @@ test/                           全部测试脚本、模拟器、E2E、素材和
 docs/                           架构、审核、测试和迁移文档
 ```
 
-`test/` 的完整目录和命令见 [`test/README.md`](test/README.md)。其中
-`test/runtime/`、`test/build/` 和 `test/artifacts/` 均被 Git 忽略；
-`test/fixtures/videos/` 只提交说明和校验和，不提交生成视频。
+`test/` 的完整目录和命令见 [`test/README.md`](test/README.md)。其中 `test/runtime/`、`test/build/` 和 `test/artifacts/` 均被 Git 忽略；`test/fixtures/videos/` 只提交说明和校验和，不提交生成视频。
 
 ## 原生构建依赖
 
-C++ 产品使用目标机发行版的原生工具链和共享库，不携带独立 GCC/Clang、
-Qt、OpenSSL 或 libav：
+C++ 产品使用目标机发行版的原生工具链和共享库，不携带独立 GCC/Clang、Qt、OpenSSL 或 libav：
 
 - C++20、CMake 3.22+、Qt 6.4+、OpenSSL 3、系统 libav/FFmpeg。
-- Ubuntu 26.04.1 当前基线：GCC/G++ 15.2.0、CMake 4.2.3、Ninja 1.13.2、
-  pkg-config 2.5.1、Qt 6.10.2、OpenSSL 3.5.5、FFmpeg 8.0.1。
+- Ubuntu 26.04.1 当前基线：GCC/G++ 15.2.0、CMake 4.2.3、Ninja 1.13.2、pkg-config 2.5.1、Qt 6.10.2、OpenSSL 3.5.5、FFmpeg 8.0.1。
 - SQLite 使用仓库内固定 amalgamation，只编译进 `fg-data`。
 - FFmpeg CLI 只用于测试素材生成和人工排障，不是产品媒体主链路。
 
@@ -82,9 +89,7 @@ cd /home/fgdev/workspace/FactoryGuard
 
 ## 固定测试工具链
 
-Node.js、Python、Playwright 和前端依赖固定在 `test/runtime/`，版本事实来源为
-`test/toolchains.lock`、`test/.node-version`、`test/.python-version`、
-`test/requirements-test.lock` 和 `web/package-lock.json`。
+Node.js、Python、Playwright 和前端依赖固定在 `test/runtime/`，版本事实来源为 `test/toolchains.lock`、`test/.node-version`、`test/.python-version`、`test/requirements-test.lock` 和 `web/package-lock.json`。
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
@@ -94,9 +99,7 @@ node --version
 python --version
 ```
 
-`setup_toolchain.sh` 只支持 Linux x86_64；下载归档先校验 SHA-256，再安装到
-`test/runtime/node/`、`test/runtime/python/`、`test/runtime/python-venv/`、
-`test/runtime/web/node_modules/` 和 `test/runtime/playwright/`。
+`setup_toolchain.sh` 只支持 Linux x86_64；下载归档先校验 SHA-256，再安装到 `test/runtime/node/`、`test/runtime/python/`、`test/runtime/python-venv/`、`test/runtime/web/node_modules/` 和 `test/runtime/playwright/`。
 
 ## 构建与基础门禁
 
@@ -110,12 +113,11 @@ source test/scripts/activate_toolchain.sh
 
 门禁包括：
 
-1. 七个独立 C++ 工程的 Release 构建和 14 项 CTest。
+1. 七个独立 C++ 工程的 Release 构建和既有 CTest。
 2. Ruff、mypy 和 pytest。
 3. Vue/TypeScript 生产构建。
 
-当前基线为 `14/14` CTest、Ruff/mypy 通过、`46 passed` Python 测试和 Vue
-生产构建通过。
+Phase 0 基线在 3.0 提交 `735c90a6daa3a598f409e15e2176f448cb6e7001` 上为 `14/14` CTest、Ruff/mypy 通过、`46 passed` Python 测试和 Vue 生产构建通过。该结果只证明既有 3.0 基线通过，不代表 3.1 业务已实现；本轮未执行项见 [`3.1 Phase 0 基线`](docs/architecture/FactoryGuard_智守3.1_Phase0基线.md)。
 
 单独执行 Python 检查：
 
@@ -136,17 +138,13 @@ source test/scripts/activate_toolchain.sh
 test/runtime/python-venv/bin/python test/simulators/full_flow_smoke.py
 ```
 
-前端 E2E 会构建 Vue，启动隔离的七个 C++ 进程、MediaMTX、合成 RTSP 和
-loopback mock AI Provider，再由 Playwright Chromium 验证登录、实时预览、
-Provider 保存、Agent 报告和规则降级：
+前端 E2E 会构建 Vue，启动隔离的七个 C++ 进程、MediaMTX、合成 RTSP 和 loopback mock AI Provider，再由 Playwright Chromium 验证登录、实时预览、Provider 保存、Agent 报告和规则降级：
 
 ```bash
 ./test/scripts/test_web_e2e.sh
 ```
 
-mock Provider 使用测试内随机密钥，只验证确定性代码链路，不代表真实企业 AI
-服务。E2E 截图、日志和 Playwright 临时结果不作为交付物；仓库整理后只保留
-最终 tar.gz 和 `.sha256`。
+mock Provider 使用测试内随机密钥，只验证确定性代码链路，不代表真实企业 AI 服务。E2E 截图、日志和 Playwright 临时结果不作为交付物；仓库整理后只保留最终 tar.gz 和 `.sha256`。
 
 重型质量门禁：
 
@@ -154,33 +152,27 @@ mock Provider 使用测试内随机密钥，只验证确定性代码链路，不
 ./test/scripts/verify_quality.sh --all
 ```
 
-## 构建 Ubuntu 26.04 预编译 tar.gz
+## 3.0 基线预编译 tar.gz（不是 3.1 产物）
 
-正式交付物是 Ubuntu 26.04 LTS x86_64 预编译 tar.gz，不是 `.deb`。最终包必须
-从 clean commit 在 Ubuntu 26.04 原生构建机生成：
+正式交付物是 Ubuntu 26.04 LTS x86_64 预编译 tar.gz，不是 `.deb`。以下流程和文件名属于已归档的 3.0 基线；3.1 尚未生成新的正式安装包，必须在对应阶段完成后重新构建和验收：
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
 ./scripts/package_linux.sh --smoke
 ```
 
-最终目录只保留一版包和校验和：
+3.0 归档前最终目录只保留一版包和校验和：
 
 ```text
 test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
 test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-归档必须从最终 clean commit 生成。实际 commit、构建时间和工具链版本记录在包内
-`BUILD-INFO.txt`；实际大小和 SHA-256 以同目录 `.sha256` 清单为准，文档不再
-硬编码会随最终提交变化的历史哈希。
+归档必须从最终 clean commit 生成。实际 commit、构建时间和工具链版本记录在包内 `BUILD-INFO.txt`；实际大小和 SHA-256 以同目录 `.sha256` 清单为准，文档不再硬编码会随最终提交变化的历史哈希。
 
-打包中间目录为 `test/build/package/`，成功或失败后由脚本清理。包内包含七个
-C++ ELF、Vue 生产构建、预检/启停/smoke 脚本、安装器、卸载器、systemd unit、
-构建信息和动态依赖清单；不包含 Python、Node.js、Playwright、MediaMTX、
-数据库、密钥、日志、媒体、证据、FFmpeg CLI 或构建目录。
+打包中间目录为 `test/build/package/`，成功或失败后由脚本清理。包内包含七个 C++ ELF、Vue 生产构建、预检/启停/smoke 脚本、安装器、卸载器、systemd unit、构建信息和动态依赖清单；不包含 Python、Node.js、Playwright、MediaMTX、数据库、密钥、日志、媒体、证据、FFmpeg CLI 或构建目录。
 
-## 安装
+## 3.0 基线安装与卸载说明（历史）
 
 ```bash
 cd test/artifacts
@@ -190,8 +182,7 @@ cd FactoryGuard-3.0.0-ubuntu-26.04-x86_64
 sudo ./install.sh --install-runtime-deps
 ```
 
-默认只监听 `127.0.0.1:9995`。安装时可设置监听地址、端口、浏览器 origin 和
-卸载备份根：
+默认只监听 `127.0.0.1:9995`。安装时可设置监听地址、端口、浏览器 origin 和卸载备份根：
 
 ```bash
 sudo ./install.sh \
@@ -202,9 +193,7 @@ sudo ./install.sh \
   --backup-root /home/example/factoryguard-backups
 ```
 
-绑定 `0.0.0.0` 或 `::` 时必须提供 `--public-origin`。生产环境应由反向代理终止
-HTTPS，并设置 `FG_COOKIE_SECURE=true`。LLM、SMTP、短信、Provider、设备密码
-和令牌不得写入 `/etc/factoryguard/factoryguard.env`。
+绑定 `0.0.0.0` 或 `::` 时必须提供 `--public-origin`。生产环境应由反向代理终止 HTTPS，并设置 `FG_COOKIE_SECURE=true`。LLM、SMTP、短信、Provider、设备密码和令牌不得写入 `/etc/factoryguard/factoryguard.env`。
 
 主要安装布局：
 
@@ -228,46 +217,30 @@ sudo factoryguardctl restart
 sudo factoryguardctl logs
 ```
 
-## 卸载、备份与恢复
-
-```bash
-sudo factoryguard-uninstall
-```
-
-卸载器先停止并禁用服务、确认七个产品进程退出，再把
-`/var/lib/factoryguard/`、`/var/log/factoryguard/` 和
-`/etc/factoryguard/` 备份到安装用户 HOME：
+卸载器先停止并禁用服务、确认七个产品进程退出，再把 `/var/lib/factoryguard/`、`/var/log/factoryguard/` 和 `/etc/factoryguard/` 备份到安装用户 HOME：
 
 ```text
 /home/<安装用户>/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
 ```
 
-root 安装时默认使用 `/root/factoryguard-backups/`；也可以通过安装参数
-`--backup-root` 指定其他绝对路径。只有复制、权限/元数据摘要、文件 SHA-256、
-`fsync` 和原子改名全部成功后，卸载器才删除原安装内容。失败时保留原数据和
-安装，便于重试。
+root 安装时默认使用 `/root/factoryguard-backups/`；也可以通过安装参数 `--backup-root` 指定其他绝对路径。只有复制、权限/元数据摘要、文件 SHA-256、`fsync` 和原子改名全部成功后，卸载器才删除原安装内容。失败时保留原数据和安装，便于重试。
 
-备份目录为 `0700`，可能包含数据库、主密钥、bootstrap token、媒体和证据，
-不得上传到 Git、聊天工具、工单或共享目录。`RESTORE.txt` 和 `SHA256SUMS`
-位于每个备份目录内。卸载器会清理 `/opt/factoryguard/`、`/etc/factoryguard/`、
-`/var/lib/factoryguard/`、`/var/log/factoryguard/`、`/run/factoryguard/`、
-systemd unit、`factoryguardctl` 和卸载 helper；只删除由本安装器创建的
-`factoryguard` 用户和组。
+备份目录为 `0700`，可能包含数据库、主密钥、bootstrap token、媒体和证据，不得上传到 Git、聊天工具、工单或共享目录。`RESTORE.txt` 和 `SHA256SUMS` 位于每个备份目录内。卸载器会清理 `/opt/factoryguard/`、`/etc/factoryguard/`、`/var/lib/factoryguard/`、`/var/log/factoryguard/`、`/run/factoryguard/`、systemd unit、`factoryguardctl` 和卸载 helper；只删除由本安装器创建的 `factoryguard` 用户和组。
 
-详细说明见 [`packaging/linux/README.md`](packaging/linux/README.md) 和
-[`Ubuntu 部署设计`](docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md)。
+详细说明见 [`packaging/linux/README.md`](packaging/linux/README.md) 和 [`Ubuntu 部署设计`](docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md)。
 
 ## 文档
 
-- [`docs/architecture/README.md`](docs/architecture/README.md)：架构文档索引。
-- [`FactoryGuard_智守3.0_纯C++实现状态.md`](docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md)：实现与未验证边界。
-- [`docs/testing/验收报告.md`](docs/testing/验收报告.md)：已执行验证记录。
+- [`docs/architecture/README.md`](docs/architecture/README.md)：架构文档索引与 3.1/3.0 状态边界。
+- [`docs/architecture/FactoryGuard_智守3.1_Phase0基线.md`](docs/architecture/FactoryGuard_智守3.1_Phase0基线.md)：3.1 Phase 0 产出与验证记录。
+- [`docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`](docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)：3.1 架构设计基线。
+- [`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`](docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md)：3.1 数据库迁移设计。
+- [`FactoryGuard_智守3.0_纯C++实现状态.md`](docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md)：3.0 历史实现与未验证边界。
+- [`docs/testing/验收报告.md`](docs/testing/验收报告.md)：3.0 已执行验证记录。
 - [`docs/testing/C++质量门禁.md`](docs/testing/C++质量门禁.md)：C++ 质量门禁。
 - [`docs/testing/前端E2E测试.md`](docs/testing/前端E2E测试.md)：Playwright E2E。
 - [`test/README.md`](test/README.md)：测试目录、运行时和测试命令。
 
 ## 许可
 
-项目自有源码使用根目录 MIT 许可。Qt、OpenSSL、系统 libav、SQLite 和前端
-依赖按各自许可证处理；最终 Linux 分发组合必须在发布前复核，并记录在
-`THIRD_PARTY_NOTICES.md`。
+项目自有源码使用根目录 MIT 许可。Qt、OpenSSL、系统 libav、SQLite 和前端依赖按各自许可证处理；最终 Linux 分发组合必须在发布前复核，并记录在 `THIRD_PARTY_NOTICES.md`。

@@ -1,6 +1,6 @@
 # Contracts
 
-本目录保存纯 C++ v2 当前契约，以及为追溯和显式兼容测试保留的历史 v1 契约。v1 不得描述为当前产品入口。
+本目录保存纯 C++ v2 当前契约、FactoryGuard 3.1 Phase 0 目标契约，以及为追溯和显式兼容测试保留的历史 v1 契约。v1 不得描述为当前产品入口。3.1 目标契约统一标记为 `DRAFT / TARGET / NOT IMPLEMENTED`，不得写成已实现能力。
 
 ## 历史契约：v1 兼容
 
@@ -18,3 +18,15 @@
 - `http-api-v2-draft.md`：由 fg-core 提供的 HTTP/WebSocket、HLS 与证据代理。
 
 v2 文件中的 `TARGET / NOT IMPLEMENTED` 或逐项 `IMPLEMENTED / PARTIAL` 标记必须与状态文档、CTest 和黑盒证据一致。契约变更必须同步 C++、前端、测试和审核文档；不得把目标方法写成当前能力，也不得把 v1 兼容帧包装成“统一 v2 已完成”。
+
+## 3.1 Phase 0 目标契约（DRAFT / TARGET / NOT IMPLEMENTED）
+
+以下文件定义 FactoryGuard 3.1 多源安全接入与 AI 辅助的 Phase 0 目标边界，当前均尚未实现。只有对应阶段的 CTest、黑盒验收和状态文档更新完成后，才能把具体条目改为 `IMPLEMENTED`。
+
+- `ingress-v1.md`：统一机器 Ingress、Source HMAC/mTLS 认证、重放与幂等、原始消息箱和批量接收。
+- `source-type-v1.md`：不可变 SourceType Manifest、内置类型、Source/Point/Credential/Health 模型和私有协议 Adapter 边界。
+- `telemetry-v1.md`：遥测样本、去重、时间与缺测、有限查询、LLM 聚合摘要和保留策略。
+- `risk-rule-v1.md`：确定性风险规则、状态恢复、两源时间窗、触发去重和险情关联。
+- `incident-assist-v1.md`：统一险情、多源证据、人工上报和无状态 AI 草稿/研判/人工决定流程。
+
+对应的 HTTP、IPC、权限和错误码目标增量分别记录在 `http-api-v2-draft.md` 第 11 节、`ipc-v2-draft.md` 第 12 节、`permission-catalog-v1.md` 和 `error-codes.md`。

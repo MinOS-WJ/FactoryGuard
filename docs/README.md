@@ -1,19 +1,32 @@
 # Documentation Index
 
-## 架构文档
+> 当前分支：`develop`（FactoryGuard 3.1 活跃开发）
+> 3.0 归档位置：`master:3.0/`（源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`）
+> 当前状态：3.1 Phase 0 文档与目标契约完成；Phase 1 尚未开始，3.1 业务未实现
+
+## 3.1 活跃开发入口
 
 先阅读 `architecture/README.md`。该文件定义架构目录的阅读顺序、唯一职责和当前文档状态标记规则。
 
-- `architecture/README.md`：架构文档导航和维护边界。
+- `architecture/README.md`：架构文档导航、版本状态和维护边界。
+- `architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`：3.1 七进程边界、模块责任、Ingress/Source 安全、确定性规则、无状态 AI 和阶段门禁。
+- `architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`：3.1 迁移前备份、事务化迁移、旧表调整、校验、回滚测试和数据保留。
+- `architecture/FactoryGuard_智守3.1_Phase0基线.md`：Phase 0 产出、基线验证结果、未执行项和 Phase 1 入口。
+- `../contracts/README.md`：3.0 当前契约与 3.1 `DRAFT / TARGET / NOT IMPLEMENTED` 目标契约索引。
+
+## 3.0 历史架构与归档参考
+
+以下文档描述 3.0 基线事实，3.0 已结束开发并归档到 `master:3.0/`；这些文档不是 3.1 已实现能力。
+
 - `architecture/ADR-001-pure-cpp-backend.md`：纯 C++ 总分拓扑决策、替代方案和后果。
 - `architecture/FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md`：2.0 单进程故障证据、重写决策、迁移过程、结构性收益和未量化风险。
-- `architecture/FactoryGuard_智守3.0_纯C++实现状态.md`：当前实现、已验证项和未完成门禁的单一事实来源。
-- `architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`：固定意图问询、授权快照、外发草稿、自审核和确认流程的设计与实现边界。
+- `architecture/FactoryGuard_智守3.0_纯C++实现状态.md`：3.0 实现、已验证项和未完成门禁。
+- `architecture/FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`：3.0 固定意图问询、授权快照、外发草稿、自审核和确认流程。
 - `architecture/FactoryGuard_智守3.0_LLM应用质量与评测设计.md`：LLM 应用任务、上下文、输出校验、质量评测和版本回归。
 - `architecture/FactoryGuard_智守3.0_可信模块身份与秘密边界.md`：UDS 来源身份、授权双门禁、Agent 写入范围和秘密边界。
-- `architecture/FactoryGuard_智守3.0_数据流与业务设计.md`：业务对象、状态机、事务、数据责任和端到端业务流。
+- `architecture/FactoryGuard_智守3.0_数据流与业务设计.md`：3.0 业务对象、状态机、事务、数据责任和端到端业务流。
 - `architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md`：Ubuntu 工具链、构建、启动停止、二进制测试包和部署边界。
-- `architecture/FactoryGuard_智守3.0开发目标与实施计划.md`：后续里程碑、执行顺序和验收门禁。
+- `architecture/FactoryGuard_智守3.0开发目标与实施计划.md`：3.0 后续里程碑、执行顺序和验收门禁。
 
 ## 决议记录
 
@@ -33,8 +46,8 @@
 ## 测试与审核
 
 - `../test/README.md`：测试脚本、模拟器、便携 Node.js/Python/Playwright 运行时、素材和最终 tar.gz 的统一入口。
-- `testing/验收报告.md`：当前 Ubuntu 工作区实际执行结果、未执行项和已知风险。
-- `testing/已知问题.md`：当前 P1 风险和未完成能力。
+- `testing/验收报告.md`：3.0 基线实际执行结果、未执行项和已知风险。
+- `testing/已知问题.md`：当前未完成能力和风险。
 - `testing/C++质量门禁.md`：ASan/UBSan/LSan、Valgrind Memcheck 和 clang-tidy 的规则、命令与实测边界。
 - `testing/前端E2E测试.md`：Playwright Chromium、隔离七进程运行时和浏览器覆盖范围。
 - `reviews/00_审核流程.md`：两名审核人共同覆盖四个审核域的主责与交叉复核规则。
@@ -45,12 +58,12 @@
 
 ## 契约
 
-- `../contracts/README.md`：v2 当前契约与历史 v1 兼容契约的索引。
-- `../contracts/ipc-v1.md`、`../contracts/http-api-v1.md`：仅供历史追溯和显式兼容测试，不是当前产品入口。
-- `../contracts/ipc-v2-draft.md`：v2 星型 IPC。
-- `../contracts/http-api-v2-draft.md`：v2 fg-core HTTP/WebSocket。
-- `../contracts/agent-snapshot-v1.md`：固定快照 Agent。
+- `../contracts/README.md`：3.0 当前契约、历史 v1 契约与 3.1 Phase 0 目标契约索引。
+- `../contracts/ingress-v1.md`、`../contracts/source-type-v1.md`、`../contracts/telemetry-v1.md`、`../contracts/risk-rule-v1.md`、`../contracts/incident-assist-v1.md`：3.1 目标契约，均为 `DRAFT / TARGET / NOT IMPLEMENTED`。
+- `../contracts/ipc-v2-draft.md`：v2 星型 IPC 及第 12 节 3.1 目标方法。
+- `../contracts/http-api-v2-draft.md`：v2 fg-core HTTP/WebSocket 及第 11 节 3.1 目标路由。
+- `../contracts/agent-snapshot-v1.md`：3.0 固定快照 Agent 契约。
 
 ## 历史提示词
 
-`prompts/` 下文件是早期开发过程记录，不是当前实施契约。当前开发以 `AGENTS.md`、`architecture/README.md`、ADR、状态文档和 v2 contracts 为准。
+`prompts/` 下文件是早期开发过程记录，不是当前实施契约。当前开发以 `AGENTS.md`、`architecture/README.md`、3.1 设计基线、ADR、状态文档和 contracts 为准。
