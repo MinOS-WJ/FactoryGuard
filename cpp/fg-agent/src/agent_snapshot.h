@@ -7,7 +7,7 @@
 #include <QString>
 #include <QStringList>
 
-namespace factoryguard::core {
+namespace factoryguard::agent {
 
 struct AgentSnapshotInput {
     QJsonObject context;
@@ -35,4 +35,4 @@ struct AgentSnapshotBuildResult {
 AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input);
 QSet<QString> agentSnapshotFactIds(const QJsonObject& snapshot);
 
-} // namespace factoryguard::core
+} // namespace factoryguard::agent

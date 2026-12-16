@@ -66,7 +66,7 @@ for path in "$PYTHON_BIN" "$ROOT/web/dist/index.html"; do
     exit 2
   }
 done
-for module in factoryguard-supervisor fg-data fg-ops fg-device fg-media fg-egress fg-core; do
+for module in factoryguard-supervisor fg-data fg-ops fg-discovery fg-media fg-egress fg-agent fg-core; do
   [[ -x "$BIN_ROOT/$module" ]] || {
     echo "missing executable: $BIN_ROOT/$module" >&2
     echo "run ./test/scripts/verify_linux.sh first" >&2

@@ -20,10 +20,11 @@ PRODUCT_PROCESSES = (
     "factoryguard-supervisor",
     "fg-core",
     "fg-data",
-    "fg-device",
+    "fg-discovery",
     "fg-media",
     "fg-ops",
     "fg-egress",
+    "fg-agent",
 )
 
 

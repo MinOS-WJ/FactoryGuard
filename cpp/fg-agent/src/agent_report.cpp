@@ -12,7 +12,7 @@
 
 #include <algorithm>
 
-namespace factoryguard::core {
+namespace factoryguard::agent {
 namespace {
 
 constexpr qsizetype kMaxFindings = 20;
@@ -514,4 +514,4 @@ AgentReportValidation validateAgentReport(const QJsonObject& report,
     return AgentReportValidation{true, {}, {}};
 }
 
-} // namespace factoryguard::core
+} // namespace factoryguard::agent

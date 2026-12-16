@@ -484,7 +484,9 @@ QJsonObject DataStore::methodOps(const QString& method,const QJsonObject& p,Proj
 
 QJsonObject DataStore::methodProvider(const QString& method,const QJsonObject& p,ProjectError& e){
     if(method=="provider.config.get"){
-        const QString uid=p.value("requesterUserId").toString();if(!authorize(uid,"agent.provider.manage","",e))return {};
+        const QString uid=p.value("requesterUserId").toString();
+        const bool agentRuntime=currentCallerModule_=="fg-agent"&&(isRoot(uid)||hasPermission(uid,"agent.view"));
+        if(!agentRuntime&&!authorize(uid,"agent.provider.manage","",e))return {};
         sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT provider_mode,base_url,model,timeout_seconds,max_output_tokens,enabled,secret_cipher IS NOT NULL FROM provider_config LIMIT 1",&s,nullptr)){oerr(e,"INTERNAL","provider config query failed");return {};}if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);return QJsonObject{{"configured",false}};}QJsonObject out{{"configured",true},{"providerMode",text(s,0)},{"baseUrl",text(s,1)},{"model",text(s,2)},{"timeoutSeconds",integer(s,3)},{"maxOutputTokens",integer(s,4)},{"enabled",integer(s,5)==1},{"hasApiKey",integer(s,6)==1}};sqlite3_finalize(s);return out;
     }
     if(method=="provider.config.set"){
@@ -504,8 +506,43 @@ QJsonObject DataStore::methodProvider(const QString& method,const QJsonObject& p
         return QJsonObject{{"saved",true},{"hasApiKey",hasKey}};
     }
     if(method=="provider.secret.get"){
-        const QString uid=p.value("requesterUserId").toString();if(!authorize(uid,"agent.provider.manage","",e))return {};
+        const QString uid=p.value("requesterUserId").toString();
+        const bool agentRuntime=currentCallerModule_=="fg-agent"&&(isRoot(uid)||hasPermission(uid,"agent.view"));
+        if(!agentRuntime&&!authorize(uid,"agent.provider.manage","",e))return {};
         sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT secret_cipher FROM provider_config WHERE id='provider-default' AND enabled=1",&s,nullptr)){oerr(e,"INTERNAL","provider secret query failed");return {};}if(sqlite3_step(s)!=SQLITE_ROW||sqlite3_column_type(s,0)==SQLITE_NULL){sqlite3_finalize(s);oerr(e,"NOT_FOUND","provider key not configured");return {};}const QByteArray cipher(reinterpret_cast<const char*>(sqlite3_column_blob(s,0)),sqlite3_column_bytes(s,0));sqlite3_finalize(s);QString derr;const QByteArray plain=fgSecretUnprotect(cipher,&derr);if(plain.isEmpty()){oerr(e,"INTERNAL","provider key decrypt failed");return {};}audit(uid,"PROVIDER_SECRET_USE","PROVIDER","provider-default","SUCCESS");return QJsonObject{{"secret",QString::fromUtf8(plain)}};
+    }
+    if(method=="provider.secret.lease"){
+        if(currentCallerModule_!="fg-egress"){
+            oerr(e,"FORBIDDEN","provider secret lease is reserved for fg-egress");
+            return {};
+        }
+        const QString requestedMode=p.value("providerMode").toString();
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"SELECT provider_mode,secret_cipher FROM provider_config WHERE id='provider-default' AND enabled=1",&s,nullptr)){
+            oerr(e,"INTERNAL","provider secret lease failed");
+            return {};
+        }
+        if(sqlite3_step(s)!=SQLITE_ROW||sqlite3_column_type(s,1)==SQLITE_NULL){
+            sqlite3_finalize(s);
+            oerr(e,"NOT_FOUND","provider key not configured");
+            return {};
+        }
+        const QString configuredMode=text(s,0);
+        const QByteArray cipher(reinterpret_cast<const char*>(sqlite3_column_blob(s,1)),sqlite3_column_bytes(s,1));
+        sqlite3_finalize(s);
+        if(!requestedMode.isEmpty()&&requestedMode!=configuredMode){
+            oerr(e,"CONFLICT","provider mode changed");
+            return {};
+        }
+        QString decryptError;
+        const QByteArray plain=fgSecretUnprotect(cipher,&decryptError);
+        if(plain.isEmpty()){
+            oerr(e,"INTERNAL","provider key decrypt failed");
+            return {};
+        }
+        return QJsonObject{{"secret",QString::fromUtf8(plain)},
+                           {"providerMode",configuredMode},
+                           {"expiresAt",QDateTime::currentDateTimeUtc().addSecs(30).toString(Qt::ISODateWithMs)}};
     }
     if(method=="integration.secret.set"){
         const QString uid=p.value("requesterUserId").toString();if(!isRoot(uid)){oerr(e,"FORBIDDEN","root only");return {};}

@@ -82,8 +82,8 @@ fi
 
 rm -f "$RUN_DIR/supervisor.pid" "$RUN_DIR/factoryguard-supervisor.sock" \
   "$RUN_DIR"/factoryguard-data.sock "$RUN_DIR"/factoryguard-ops.sock \
-  "$RUN_DIR"/factoryguard-device.sock "$RUN_DIR"/factoryguard-media.sock \
-  "$RUN_DIR"/factoryguard-egress.sock "$RUN_DIR"/factoryguard-core.sock \
+  "$RUN_DIR"/factoryguard-discovery.sock "$RUN_DIR"/factoryguard-media.sock \
+  "$RUN_DIR"/factoryguard-egress.sock "$RUN_DIR"/factoryguard-agent.sock "$RUN_DIR"/factoryguard-core.sock \
   "$RUN_DIR/manifest.json"
 rmdir "$RUN_DIR/pids" 2>/dev/null || true
 echo "FactoryGuard Linux runtime stopped"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Black-box smoke test for the seven-process FactoryGuard C++ runtime."""
+"""Black-box smoke test for the eight-process FactoryGuard C++ runtime."""
 
 from __future__ import annotations
 
@@ -27,13 +27,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_MODULES = (
     "fg-data",
     "fg-ops",
-    "fg-device",
+    "fg-discovery",
     "fg-media",
     "fg-egress",
+    "fg-agent",
     "fg-core",
 )
 ALL_PROJECTS = ("factoryguard-supervisor", *CORE_MODULES)
-SOCKET_MODULES = ("data", "ops", "device", "media", "egress", "core")
+SOCKET_MODULES = ("data", "ops", "discovery", "media", "egress", "agent", "core")
 HLS_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}\.(?:ts|m4s)$")
 CONTENT_RANGE_PATTERN = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
 SQLITE_FILE_PATTERN = re.compile(
@@ -947,7 +948,7 @@ def _run_smoke_in_temp(config: SmokeConfig) -> SmokeSummary:
                 _assert_listener_ownership(port, runtime_pids["fg-core"])
                 _assert_database_fd_ownership(runtime_pids)
                 print(
-                    "[ok] seven unique C++ PIDs; only fg-core listens on the product TCP port "
+                    "[ok] eight unique C++ PIDs; only fg-core listens on the product TCP port "
                     "and only fg-data holds SQLite descriptors",
                     flush=True,
                 )
@@ -1409,7 +1410,7 @@ def _resolve_path(value: str | None, fallback: Path) -> Path:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Run the FactoryGuard seven-process C++ black-box smoke test. "
+            "Run the FactoryGuard eight-process C++ black-box smoke test. "
             "The test starts four synthetic RTSP channels, exercises HLS, evidence, "
             "WebSocket, Agent, permissions, backup and process cleanup."
         )
@@ -1427,7 +1428,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--bin-dir",
         default=os.environ.get("FG_BIN_DIR") or str(REPO_ROOT / "test" / "build" / "linux"),
-        help="directory containing the seven built product executables",
+        help="directory containing the eight built product executables",
     )
     local_mediamtx = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"
     bundled_mediamtx = REPO_ROOT / "test" / "runtime" / "mediamtx" / "mediamtx"

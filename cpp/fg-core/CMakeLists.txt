@@ -8,9 +8,6 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Network HttpServer WebSockets Test)
 
 add_library(fg_core_runtime STATIC
-  src/agent_dialogue.cpp
-  src/agent_report.cpp
-  src/agent_snapshot.cpp
   src/core_server.cpp
   src/http_headers_compat.cpp
   src/ipc_client.cpp
@@ -41,16 +38,6 @@ add_executable(fg-core-lifecycle-selftest tests/lifecycle_selftest.cpp)
 target_include_directories(fg-core-lifecycle-selftest PRIVATE include src)
 target_link_libraries(fg-core-lifecycle-selftest PRIVATE fg_core_runtime Qt6::Test)
 add_test(NAME fg-core-lifecycle-selftest COMMAND fg-core-lifecycle-selftest)
-
-add_executable(fg-core-agent-selftest tests/agent_selftest.cpp)
-target_include_directories(fg-core-agent-selftest PRIVATE include src)
-target_link_libraries(fg-core-agent-selftest PRIVATE fg_core_runtime Qt6::Test)
-add_test(NAME fg-core-agent-selftest COMMAND fg-core-agent-selftest)
-
-add_executable(fg-core-agent-dialogue-selftest tests/agent_dialogue_selftest.cpp)
-target_include_directories(fg-core-agent-dialogue-selftest PRIVATE include src)
-target_link_libraries(fg-core-agent-dialogue-selftest PRIVATE fg_core_runtime Qt6::Test)
-add_test(NAME fg-core-agent-dialogue-selftest COMMAND fg-core-agent-dialogue-selftest)
 
 add_executable(fg-core-notification-selftest tests/notification_email_selftest.cpp)
 target_include_directories(fg-core-notification-selftest PRIVATE include src)

@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
             QString peerError;
             if (!readPeerIdentity(socket->socketDescriptor(),
                                   {QStringLiteral("fg-core"),
+                                   QStringLiteral("fg-agent"),
                                    QStringLiteral("factoryguard-supervisor")},
                                   peer, &peerError)) {
                 sendPeerForbidden(socket);
@@ -221,6 +222,8 @@ int main(int argc, char** argv) {
                         else if (method == "ops.status" || method == "ops.snapshot.pull") result = snapshot(state);
                         else if (method == "ops.rules.apply") { QMutexLocker lock(&state.mutex); state.rules = params.value("rules").toArray(); result = QJsonObject{{"applied", true}}; }
                         else error = QJsonObject{{"code", "BAD_REQUEST"}, {"message", "unknown method"}, {"retryable", false}};
+                    } else if (peer.module == "fg-agent" && (method == "ops.status" || method == "ops.snapshot.pull")) {
+                        result = snapshot(state);
                     } else {
                         error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "method is not permitted for this peer"}, {"retryable", false}};
                     }

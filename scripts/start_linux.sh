@@ -133,11 +133,11 @@ bin_for() {
 }
 
 SUPERVISOR="$(bin_for factoryguard-supervisor)"
-for module in fg-data fg-ops fg-device fg-media fg-egress fg-core; do
+for module in fg-data fg-ops fg-discovery fg-media fg-egress fg-agent fg-core; do
   executable="$(bin_for "$module")"
   if [[ ! -x "$executable" ]]; then
     echo "missing executable: $executable" >&2
-    echo "build all seven C++ projects first (see README.md)" >&2
+    echo "build all eight C++ projects first (see README.md)" >&2
     exit 2
   fi
 done
@@ -217,10 +217,11 @@ cat > "$manifest" <<JSON
   "modules": [
     $(module_json fg-data "$(bin_for fg-data)" "[$(json_string --data-dir),$(json_string "$DATA_DIR")]" "[]"),
     $(module_json fg-ops "$(bin_for fg-ops)" "[]" "[]"),
-    $(module_json fg-device "$(bin_for fg-device)" "[]" "[]"),
-    $(module_json fg-media "$(bin_for fg-media)" "[$(json_string --data-dir),$(json_string "$DATA_DIR/media")]" "[$(json_string fg-data),$(json_string fg-device)]"),
+    $(module_json fg-discovery "$(bin_for fg-discovery)" "[]" "[]"),
+    $(module_json fg-media "$(bin_for fg-media)" "[$(json_string --data-dir),$(json_string "$DATA_DIR/media")]" "[$(json_string fg-data),$(json_string fg-discovery)]"),
     $(module_json fg-egress "$(bin_for fg-egress)" "[$(json_string --allow-origin),$(json_string "$PUBLIC_ORIGIN")]" "[$(json_string fg-data)]"),
-    $(module_json fg-core "$(bin_for fg-core)" "[$(json_string --host),$(json_string "$HOST"),$(json_string --port),$(json_string "$PORT"),$(json_string --web-root),$(json_string "$WEB_ROOT"),$(json_string --ipc-dir),$(json_string "$RUN_DIR"),$(json_string --run-dir),$(json_string "$RUN_DIR")]" "[$(json_string fg-data),$(json_string fg-ops),$(json_string fg-device),$(json_string fg-media),$(json_string fg-egress)]")
+    $(module_json fg-agent "$(bin_for fg-agent)" "[$(json_string --ipc-dir),$(json_string "$RUN_DIR")]" "[$(json_string fg-data),$(json_string fg-ops),$(json_string fg-discovery),$(json_string fg-media),$(json_string fg-egress)]"),
+    $(module_json fg-core "$(bin_for fg-core)" "[$(json_string --host),$(json_string "$HOST"),$(json_string --port),$(json_string "$PORT"),$(json_string --web-root),$(json_string "$WEB_ROOT"),$(json_string --ipc-dir),$(json_string "$RUN_DIR"),$(json_string --run-dir),$(json_string "$RUN_DIR")]" "[$(json_string fg-data),$(json_string fg-ops),$(json_string fg-discovery),$(json_string fg-media),$(json_string fg-egress),$(json_string fg-agent)]")
   ]
 }
 JSON
@@ -240,7 +241,7 @@ ready=0
 for _ in $(seq 1 150); do
   if [[ -f "$RUN_DIR/supervisor.pid" ]] && kill -0 "$launcher_pid" 2>/dev/null; then
     ready=1
-    for socket_name in data ops device media egress core; do
+    for socket_name in data ops discovery media egress agent core; do
       [[ -S "$RUN_DIR/factoryguard-$socket_name.sock" ]] || ready=0
     done
     if ((ready == 1)); then

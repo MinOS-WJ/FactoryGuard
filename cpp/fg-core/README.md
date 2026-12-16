@@ -1,34 +1,44 @@
 # fg-core
 
 `fg-core` is the v2 browser-facing C++ process. It owns HTTP, WebSocket, SPA
-static serving and the future HLS/evidence byte proxy. It must not open SQLite,
-read media files or connect directly to cameras.
+static serving and the HLS/evidence byte proxy. It must not open SQLite, read
+media files, connect directly to cameras, or decrypt stored Source Secrets.
 
 ## Current migration status
 
-The process is no longer an M1-only fixture. It already has HTTP/WebSocket
-routes and UDS clients for the main browser flows, but the product cutover is
-still incomplete. The authoritative status table is
-`docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md`.
+The authoritative status is
+[`FactoryGuard_智守3.1_Phase1实现与验证.md`](../../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md).
+Phase 1 Source/Ingress routes are implemented; Phase 2+ capabilities remain
+`TARGET / NOT IMPLEMENTED`.
 
 - Qt 6 `QHttpServer` on `127.0.0.1`, default port `9995`.
-- `/health` and `/api/bootstrap/status`.
-- `/ws/events` hello and ping/pong.
+- `/health` and `/api/bootstrap/status`; health aggregates `fg-data`,
+  `fg-discovery`, `fg-media`, `fg-ops`, `fg-egress`, `fg-agent`, supervisor and
+  `fg-core` itself as the eight-process runtime.
+- `/ws/events` hello, ping/pong and authorized event broadcast.
 - Secure SPA static fallback.
 - Bootstrap/login/session, channel/device, incident, HLS and evidence proxy
   routes backed by Unix Domain Socket calls.
-- Internal CTest fixtures for Keep-Alive, byte Range, chunked streaming and
-  backpressure responsiveness.
-- HLS and evidence use the existing fg-media/fg-data Unix sockets. The current
-  implementation buffers each proxied object before returning it; strict
-  streaming/backpressure remains a target, not a completed claim.
-- User write routes, site-scope writes, ops routes and aggregated seven-process
-  health are implemented.
+- Phase 1 routes for SourceType/Source/Point/Credential/Health, discovery
+  candidates, single/batch Ingress and receipt lookup. Ingress requests are
+  validated for Content-Type/charset, 1 MiB limit, UTF-8, JSON syntax and depth,
+  then the limited raw body, authentication headers and trace id are forwarded
+  to `fg-data`; `fg-core` never receives an already-stored Source Secret.
+- Fixed-snapshot Agent routes are forwarded to the independent `fg-agent`
+  process. `fg-core` performs session/CSRF/permission checks, computes the Agent
+  request hash, forwards the request and broadcasts `agent.report.ready`; it
+  does not build snapshots or call the LLM directly.
+- User write routes, site-scope writes, ops routes, system integrity/backup and
+  Provider management routes are implemented.
 - `factoryguard-core.sock` provides typed v2 `ping`, `version.get`, `doctor.get`
-  and supervisor-only `shutdown`; the runtime directory is `0700` and the
-  socket is `0600` with `SO_PEERCRED` validation.
-- Fixed-snapshot Agent routes, system integrity/backup routes and the formal
-  seven-process manifest are still being closed.
+  and supervisor-only `shutdown`; the runtime directory is `0700` and the socket
+  is `0600` with `SO_PEERCRED` validation.
+- HLS and evidence use the existing `fg-media`/`fg-data` Unix sockets. The
+  current implementation buffers each proxied object before returning it; strict
+  streaming/backpressure remains a target, not a completed claim.
+- Source credential mTLS client-certificate verification is not implemented;
+  credentials configured with `mtlsFingerprint` fail closed until that listener
+  capability is delivered.
 
 ## Build and test
 

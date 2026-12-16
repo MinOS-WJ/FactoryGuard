@@ -11,7 +11,7 @@
 
 #include <algorithm>
 
-namespace factoryguard::core {
+namespace factoryguard::agent {
 namespace {
 
 constexpr qsizetype kMaxQuestionCodePoints = 500;
@@ -449,4 +449,4 @@ AgentDialogueValidation validateAgentDialogue(const QJsonObject& dialogue,
     return AgentDialogueValidation{true, {}, {}};
 }
 
-} // namespace factoryguard::core
+} // namespace factoryguard::agent

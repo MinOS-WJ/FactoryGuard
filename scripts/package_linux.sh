@@ -28,7 +28,7 @@ BUILD=1
 RUN_SMOKE=0
 ALLOW_DIRTY=0
 KEEP_BUILD=0
-MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress)
+MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-discovery fg-media fg-egress fg-agent)
 
 usage() {
   cat <<'USAGE'
@@ -246,9 +246,10 @@ cat > "$STAGING/manifest/cpp-stack.json" <<MANIFEST
     "fg-core",
     "fg-data",
     "fg-ops",
-    "fg-device",
+    "fg-discovery",
     "fg-media",
-    "fg-egress"
+    "fg-egress",
+    "fg-agent"
   ]
 }
 MANIFEST

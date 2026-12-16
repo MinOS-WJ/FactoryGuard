@@ -77,7 +77,7 @@ if [[ ! -x "$PYTHON_BIN" || ! -x "$MEDIAMTX" ]]; then
   exit 2
 fi
 
-for module in factoryguard-supervisor fg-data fg-ops fg-device fg-media fg-egress fg-core; do
+for module in factoryguard-supervisor fg-data fg-ops fg-discovery fg-media fg-egress fg-agent fg-core; do
   if [[ ! -x "$BIN_ROOT/$module" ]]; then
     echo "missing executable: $BIN_ROOT/$module" >&2
     echo "run ./test/scripts/verify_linux.sh before the Playwright gate" >&2
@@ -204,7 +204,7 @@ if (( rtsp_ready == 0 )); then
 fi
 echo "RTSP test stream ready: rtsp://127.0.0.1:8554/ch1 ($probe)"
 
-echo "starting isolated seven-process runtime on $HOST:$PORT"
+echo "starting isolated eight-process runtime on $HOST:$PORT"
 started=1
 "$ROOT/scripts/preflight_linux.sh" >/dev/null
 "$ROOT/scripts/start_linux.sh" >/dev/null
@@ -219,7 +219,7 @@ payload = json.load(open(sys.argv[1], encoding="utf-8"))
 modules = payload.get("modules", [])
 raise SystemExit(not (
     payload.get("status") == "READY"
-    and len(modules) == 7
+    and len(modules) == 8
     and all(module.get("status") == "READY" for module in modules)
 ))
 ' "$TMP_ROOT/health.json"; then
@@ -230,7 +230,7 @@ raise SystemExit(not (
   sleep 0.2
 done
 if (( health_ok == 0 )); then
-  echo "FactoryGuard E2E runtime did not reach seven-module READY health" >&2
+  echo "FactoryGuard E2E runtime did not reach eight-module READY health" >&2
   cat "$TMP_ROOT/health.json" >&2 2>/dev/null || true
   exit 4
 fi

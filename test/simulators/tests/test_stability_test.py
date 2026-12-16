@@ -57,10 +57,11 @@ def _healthy_sample() -> dict[str, Any]:
         "factoryguard-supervisor",
         "fg-core",
         "fg-data",
-        "fg-device",
+        "fg-discovery",
         "fg-media",
         "fg-ops",
         "fg-egress",
+        "fg-agent",
     ]
     pids = {name: index + 100 for index, name in enumerate(names)}
     processes = {
@@ -80,7 +81,7 @@ def _healthy_sample() -> dict[str, Any]:
     }
 
 
-def test_sample_processes_requires_all_seven_observable_processes() -> None:
+def test_sample_processes_requires_all_eight_observable_processes() -> None:
     sample = _healthy_sample()
 
     assert sample_processes_ok(sample) is True

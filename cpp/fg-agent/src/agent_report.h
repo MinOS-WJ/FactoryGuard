@@ -3,7 +3,7 @@
 #include <QJsonObject>
 #include <QString>
 
-namespace factoryguard::core {
+namespace factoryguard::agent {
 
 struct AgentReportBuildResult {
     QJsonObject report;
@@ -22,4 +22,4 @@ AgentReportBuildResult parseLlmReport(const QString& content, const QJsonObject&
 AgentReportValidation validateAgentReport(const QJsonObject& report,
                                           const QJsonObject& snapshot);
 
-} // namespace factoryguard::core
+} // namespace factoryguard::agent

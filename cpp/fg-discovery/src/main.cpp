@@ -1,4 +1,4 @@
-#include "fg_device.h"
+#include "fg_discovery.h"
 #include "peer_identity.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -101,7 +101,58 @@ static QJsonArray simulatedDevices(){
     }
     return devices;
 }
-
+static QJsonArray discoverDevices();
+static QJsonArray simulatedSourceCandidates(){
+    QJsonArray candidates;
+    const QJsonArray cameras=simulatedDevices();
+    for(const auto& value:cameras){
+        QJsonObject item=value.toObject();
+        const QString externalId=item.value("externalId").toString();
+        item["candidateId"]="candidate-"+externalId.section(':',-1);
+        item["stableIdentity"]="onvif:"+externalId;
+        item["sourceKind"]="camera";
+        item["suggestedSourceType"]="camera";
+        item["suggestedSourceTypeVersion"]=1;
+        item["suggestedName"]=item.value("name").toString();
+        item["capabilities"]=QJsonArray{"heartbeat","status","event"};
+        item["renameable"]=true;
+        candidates.append(item);
+    }
+    candidates.append(QJsonObject{
+        {"candidateId","candidate-sim-water-01"},{"stableIdentity","simulated:water-sensor-01"},
+        {"sourceKind","sensor"},{"protocol","SIMULATED"},{"name","模拟水位传感器 01"},
+        {"suggestedName","模拟水位传感器 01"},{"suggestedSourceType","water_level"},
+        {"suggestedSourceTypeVersion",1},{"capabilities",QJsonArray{"telemetry","heartbeat","alarm"}},
+        {"manufacturer","FactoryGuard"},{"model","FG-SIM-WATER"},{"address","127.0.0.1"},
+        {"available",true},{"renameable",true}
+    });
+    candidates.append(QJsonObject{
+        {"candidateId","candidate-sim-fire-01"},{"stableIdentity","simulated:fire-panel-01"},
+        {"sourceKind","sensor"},{"protocol","SIMULATED"},{"name","模拟消防主机 01"},
+        {"suggestedName","模拟消防主机 01"},{"suggestedSourceType","fire_alarm"},
+        {"suggestedSourceTypeVersion",1},{"capabilities",QJsonArray{"event","heartbeat","status","alarm"}},
+        {"manufacturer","FactoryGuard"},{"model","FG-SIM-FIRE"},{"address","127.0.0.1"},
+        {"available",true},{"renameable",true}
+    });
+    return candidates;
+}
+static QJsonArray cameraSourceCandidates(){
+    QJsonArray candidates;
+    for(const auto& value:discoverDevices()){
+        QJsonObject item=value.toObject();
+        const QString externalId=item.value("externalId").toString();
+        item["candidateId"]="candidate-"+externalId.section(':',-1);
+        item["stableIdentity"]="onvif:"+externalId;
+        item["sourceKind"]="camera";
+        item["suggestedSourceType"]="camera";
+        item["suggestedSourceTypeVersion"]=1;
+        item["suggestedName"]=item.value("name").toString();
+        item["capabilities"]=QJsonArray{"heartbeat","status","event"};
+        item["renameable"]=true;
+        candidates.append(item);
+    }
+    return candidates;
+}
 static QJsonArray discoverDevices(){
     QUdpSocket socket;
     if(!socket.bind(QHostAddress::AnyIPv4,0,QUdpSocket::ShareAddress)){
@@ -149,7 +200,7 @@ static QJsonArray discoverDevices(){
             });
         }
     }
-    if(found.isEmpty() && qEnvironmentVariable("FG_DEVICE_SIMULATOR_FALLBACK") == "1"){
+    if(found.isEmpty() && qEnvironmentVariable("FG_DISCOVERY_SIMULATOR_FALLBACK") == "1"){
         return simulatedDevices();
     }
     QJsonArray devices;
@@ -157,14 +208,23 @@ static QJsonArray discoverDevices(){
     return devices;
 }
 static QJsonObject doctor(){
-    return QJsonObject{{"module","fg-device"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},{"status","READY"},
+    return QJsonObject{{"module","fg-discovery"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},{"status","READY"},
         {"started_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"checks",QJsonArray{QJsonObject{{"name","ticket_crypto"},{"status","OK"},{"message",""}},QJsonObject{{"name","simulator_map"},{"status","OK"},{"message","4 channels"},{"name","onvif_discovery"},{"status","OK"},{"message","WS-Discovery"}}}},
         {"dependencies",QJsonArray()},{"last_error",QJsonValue(QJsonValue::Null)},
-        {"capabilities",QJsonArray{"device.discover","device.media_ticket","event.candidate","device.health"}},
+        {"capabilities",QJsonArray{"source.discover","source.discovery.candidates","device.discover","device.media_ticket","event.candidate","device.health"}},
         {"metrics",QJsonObject{{"configuredChannels",4},{"activeSessions",0}}}};
 }
 static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject& error){
+    if(method=="source.discover"||method=="source.discovery.candidates"){
+        QElapsedTimer timer;timer.start();
+        QJsonArray sources=cameraSourceCandidates();
+        if(qEnvironmentVariable("FG_DISCOVERY_SIMULATOR_FALLBACK")=="1"){
+            sources=simulatedSourceCandidates();
+        }
+        return QJsonObject{{"sources",sources},{"protocol","MULTI"},{"durationMs",timer.elapsed()},
+            {"discoveredAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+    }
     if(method=="device.discover"){
         QElapsedTimer timer;timer.start();const QJsonArray devices=discoverDevices();
         return QJsonObject{{"devices",devices},{"protocol","ONVIF"},{"durationMs",timer.elapsed()},{"discoveredAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
@@ -178,10 +238,10 @@ static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject
     if(method=="event.candidate"){
         const QString ch=p.value("channelId").toString(),sourceRef=p.value("sourceRef").toString();if((sourceRef.isEmpty()?sourceFor(ch):sourceForRef(sourceRef)).isEmpty()){error=QJsonObject{{"code","NOT_FOUND"},{"message","channel source not found"},{"retryable",false}};return {};}
         const QString eventId=QUuid::createUuid().toString(QUuid::WithoutBraces),ts=QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-        return QJsonObject{{"eventId",eventId},{"channelId",ch},{"eventType",p.value("eventType").toString("intrusion")},{"severity",p.value("severity").toString("high")},{"sourceType",p.value("sourceType").toString("rtsp")},{"sourceId","fg-device-simulator"},{"sourceOccurredAt",ts},{"effectiveEventTime",ts},{"rawCode",p.value("rawCode").toString("SIM-INTRUSION")},{"dedupKey",p.value("dedupKey").toString(QString("device:%1:%2:%3").arg(ch,p.value("eventType").toString("intrusion"),ts))}};
+        return QJsonObject{{"eventId",eventId},{"channelId",ch},{"eventType",p.value("eventType").toString("intrusion")},{"severity",p.value("severity").toString("high")},{"sourceType",p.value("sourceType").toString("rtsp")},{"sourceId","fg-discovery-simulator"},{"sourceOccurredAt",ts},{"effectiveEventTime",ts},{"rawCode",p.value("rawCode").toString("SIM-INTRUSION")},{"dedupKey",p.value("dedupKey").toString(QString("device:%1:%2:%3").arg(ch,p.value("eventType").toString("intrusion"),ts))}};
     }
     if(method=="event.ingest_external"||method=="device.control")return QJsonObject{{"accepted",true},{"channelId",p.value("channelId").toString()},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
-    if(method=="device.health"){
+    if(method=="device.health"||method=="source.health"){
         const QString site=p.value("siteId").toString("site-demo");
         QJsonArray data;for(int i=1;i<=4;++i)data.append(QJsonObject{{"channelId",QString("ch-%1").arg(i)},{"status","ONLINE"},{"siteId",site},{"simulated",true}});
         return QJsonObject{{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"data",data}};
@@ -229,7 +289,7 @@ int main(int argc, char** argv) {
         const QByteArray ticket = protectTicket("selftest", &error);
         return ticket.isEmpty() ? 1 : 0;
     }
-    const QString serverName = localServerName("device");
+    const QString serverName = localServerName("discovery");
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!server.listen(serverName)) {
@@ -237,7 +297,7 @@ int main(int argc, char** argv) {
         if (!server.listen(serverName)) return 2;
     }
     QFile::setPermissions(serverName, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    fprintf(stderr, "fg-device ready\n");
+    fprintf(stderr, "fg-discovery ready\n");
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         while (QLocalSocket* socket = server.nextPendingConnection()) {
@@ -245,6 +305,7 @@ int main(int argc, char** argv) {
             QString peerError;
             if (!readPeerIdentity(socket->socketDescriptor(),
                                   {QStringLiteral("fg-core"),
+                                   QStringLiteral("fg-agent"),
                                    QStringLiteral("factoryguard-supervisor")},
                                   peer, &peerError)) {
                 sendPeerForbidden(socket);
@@ -299,7 +360,7 @@ int main(int argc, char** argv) {
                         || method == "doctor.get";
                     if (peer.module == "factoryguard-supervisor" && lifecycle) {
                         if (method == "ping") result = QJsonObject{{"pong", true}};
-                        else if (method == "version.get") result = QJsonObject{{"module", "fg-device"}, {"version", "0.1.0"}};
+                        else if (method == "version.get") result = QJsonObject{{"module", "fg-discovery"}, {"version", "0.1.0"}};
                         else result = doctor();
                     } else if (peer.module == "factoryguard-supervisor" && method == "shutdown") {
                         result = QJsonObject{{"stopping", true}};
@@ -307,12 +368,24 @@ int main(int argc, char** argv) {
                     } else if (peer.module == "fg-core") {
                         if (lifecycle) {
                             if (method == "ping") result = QJsonObject{{"pong", true}};
-                            else if (method == "version.get") result = QJsonObject{{"module", "fg-device"}, {"version", "0.1.0"}};
+                            else if (method == "version.get") result = QJsonObject{{"module", "fg-discovery"}, {"version", "0.1.0"}};
                             else result = doctor();
                         } else if (method != "shutdown") {
                             result = handle(method, request.value("params").toObject(), error);
                         } else {
                             error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "shutdown is restricted to the supervisor"}, {"retryable", false}};
+                        }
+                    } else if (peer.module == "fg-agent") {
+                        const bool allowed = method == "source.discover" || method == "source.discovery.candidates"
+                            || method == "device.discover" || method == "device.health" || method == "source.health";
+                        if (lifecycle) {
+                            if (method == "ping") result = QJsonObject{{"pong", true}};
+                            else if (method == "version.get") result = QJsonObject{{"module", "fg-discovery"}, {"version", "0.1.0"}};
+                            else result = doctor();
+                        } else if (allowed) {
+                            result = handle(method, request.value("params").toObject(), error);
+                        } else {
+                            error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "method is not permitted for fg-agent"}, {"retryable", false}};
                         }
                     } else {
                         error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "method is not permitted for this peer"}, {"retryable", false}};

@@ -6,7 +6,7 @@
 #include <QJsonObject>
 #include <QtTest>
 
-using namespace factoryguard::core;
+using namespace factoryguard::agent;
 
 namespace {
 
@@ -48,7 +48,7 @@ QJsonObject snapshotFixture() {
         QJsonObject{{"factId", QStringLiteral("device:site-demo")},
                     {"type", QStringLiteral("device_health")},
                     {"observedAt", observedAt},
-                    {"source", QStringLiteral("fg-device")},
+                    {"source", QStringLiteral("fg-discovery")},
                     {"data", QJsonObject{{"total", 4}, {"online", 3}}}},
         QJsonObject{{"factId", QStringLiteral("media:site-demo")},
                     {"type", QStringLiteral("media_health")},

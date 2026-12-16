@@ -22,7 +22,6 @@ class QWebSocket;
 
 namespace factoryguard::core {
 
-struct AgentSnapshotBuildResult;
 
 class CoreServer final : public QObject {
     Q_OBJECT
@@ -65,6 +64,26 @@ private:
     QHttpServerResponse importDevices(const QHttpServerRequest& request);
     QHttpServerResponse updateDevice(const QHttpServerRequest& request, const QString& deviceId);
     QHttpServerResponse ingestEvent(const QHttpServerRequest& request);
+    QHttpServerResponse sourceTypes(const QHttpServerRequest& request);
+    QHttpServerResponse createSourceType(const QHttpServerRequest& request);
+    QHttpServerResponse sources(const QHttpServerRequest& request);
+    QHttpServerResponse sourceDetail(const QHttpServerRequest& request, const QString& sourceId);
+    QHttpServerResponse sourceHealth(const QHttpServerRequest& request, const QString& sourceId);
+    QHttpServerResponse discoverSources(const QHttpServerRequest& request);
+    QHttpServerResponse createSource(const QHttpServerRequest& request);
+    QHttpServerResponse updateSource(const QHttpServerRequest& request, const QString& sourceId);
+    QHttpServerResponse disableSource(const QHttpServerRequest& request, const QString& sourceId);
+    QHttpServerResponse createSourceCredential(const QHttpServerRequest& request,
+                                               const QString& sourceId);
+    QHttpServerResponse rotateSourceCredential(const QHttpServerRequest& request,
+                                               const QString& sourceId);
+    QHttpServerResponse disableSourceCredential(const QHttpServerRequest& request,
+                                                const QString& sourceId,
+                                                const QString& credentialId);
+    QHttpServerResponse ingressMessage(const QHttpServerRequest& request);
+    QHttpServerResponse ingressBatch(const QHttpServerRequest& request);
+    QHttpServerResponse ingressReceipt(const QHttpServerRequest& request,
+                                       const QString& receiptId);
     QHttpServerResponse incidents(const QHttpServerRequest& request);
     QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse incidentAction(const QHttpServerRequest& request, const QString& incidentId);
@@ -106,20 +125,19 @@ private:
     QHttpServerResponse dataRead(const QHttpServerRequest& request, const QString& method,
                                  const QJsonObject& params = {}, const QString& permission = {},
                                  bool rootOnly = false);
+    QHttpServerResponse dataReadAgent(const QHttpServerRequest& request, const QString& method,
+                                      const QJsonObject& params = {}, const QString& permission = {});
     QHttpServerResponse staticResponse(const QHttpServerRequest& request) const;
     QHttpServerResponse rangeFixture(const QHttpServerRequest& request) const;
     void streamFixture(QHttpServerResponder& responder);
 
     IpcReply callData(const QString& method, const QJsonObject& params = {}) const;
-    IpcReply callDevice(const QString& method, const QJsonObject& params = {}) const;
+    IpcReply callDiscovery(const QString& method, const QJsonObject& params = {}) const;
+    IpcReply callAgent(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callMedia(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callOps(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callEgress(const QString& method, const QJsonObject& params = {}) const;
     IpcReply callSupervisor(const QString& method, const QJsonObject& params = {}) const;
-    AgentSnapshotBuildResult collectAgentSnapshot(const QJsonObject& context,
-                                                   const QString& requesterId,
-                                                   const QString& siteId,
-                                                   const QString& snapshotId) const;
     QDateTime hlsNow() const;
     void pruneHlsSessions();
     QJsonObject requireSession(const QHttpServerRequest& request, QByteArray* sessionToken = nullptr) const;
@@ -139,7 +157,8 @@ private:
     QString staticRoot_;
     QString ipcDirectory_;
     std::unique_ptr<IpcClient> dataClient_;
-    std::unique_ptr<IpcClient> deviceClient_;
+    std::unique_ptr<IpcClient> discoveryClient_;
+    std::unique_ptr<IpcClient> agentClient_;
     std::unique_ptr<IpcClient> mediaClient_;
     std::unique_ptr<IpcClient> opsClient_;
     std::unique_ptr<IpcClient> egressClient_;

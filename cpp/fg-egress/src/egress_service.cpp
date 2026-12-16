@@ -558,7 +558,8 @@ QByteArray llmRequestBody(const QString& providerMode, const QString& model,
 } // namespace
 
 EgressService::EgressService(QObject* parent)
-    : EgressService({QStringLiteral("fg-core"), QStringLiteral("factoryguard-supervisor")},
+    : EgressService({QStringLiteral("fg-core"), QStringLiteral("fg-agent"),
+                     QStringLiteral("factoryguard-supervisor")},
                     QStringLiteral("fg-core"), QStringLiteral("factoryguard-supervisor"), parent) {}
 
 EgressService::EgressService(const QStringList& allowedPeerExecutables,
@@ -712,13 +713,111 @@ bool EgressService::peerMayCall(const PeerIdentity& peer, const QString& method)
     if (!peer.trusted) return false;
     const bool lifecyclePeer = peer.module == lifecyclePeerExecutable_;
     const bool businessPeer = peer.module == businessPeerExecutable_;
-    if (!lifecyclePeer && !businessPeer) return false;
+    const bool agentPeer = peer.module == QStringLiteral("fg-agent");
+    if (!lifecyclePeer && !businessPeer && !agentPeer) return false;
     if (method == QStringLiteral("ping") || method == QStringLiteral("version.get")
         || method == QStringLiteral("doctor.get")) {
         return true;
     }
     if (method == QStringLiteral("shutdown")) return lifecyclePeer;
+    if (agentPeer) {
+        return method == QStringLiteral("egress.allowlist.check")
+            || method == QStringLiteral("egress.llm.complete");
+    }
     return businessPeer && method.startsWith(QStringLiteral("egress."));
+}
+
+QString EgressService::leaseProviderSecret(const QString& providerMode, QString* errorCode,
+                                           QString* errorMessage) const {
+    const QString configuredDir = qEnvironmentVariable("FG_IPC_DIR").trimmed();
+    const QString ipcDir = configuredDir.isEmpty() ? runtimeDirectory_
+                                                    : QFileInfo(configuredDir).absoluteFilePath();
+    const QString dataSocket = QDir(ipcDir).filePath(QStringLiteral("factoryguard-data.sock"));
+
+    QLocalSocket socket;
+    socket.connectToServer(dataSocket);
+    if (!socket.waitForConnected(3000)) {
+        if (errorCode) *errorCode = QStringLiteral("UNAVAILABLE");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease is unavailable");
+        return {};
+    }
+
+    const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QJsonObject request{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), requestId},
+        {QStringLiteral("method"), QStringLiteral("provider.secret.lease")},
+        {QStringLiteral("params"), QJsonObject{{QStringLiteral("providerMode"), providerMode}}},
+        {QStringLiteral("meta"), QJsonObject{{QStringLiteral("schemaVersion"), QStringLiteral("2.0")}}}
+    };
+    const qint64 queued = socket.write(frame(QJsonDocument(request).toJson(QJsonDocument::Compact)));
+    if (queued < 0) {
+        if (errorCode) *errorCode = QStringLiteral("UNAVAILABLE");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease write failed");
+        return {};
+    }
+    socket.flush();
+    if (socket.bytesToWrite() > 0 && !socket.waitForBytesWritten(3000)) {
+        if (errorCode) *errorCode = QStringLiteral("UNAVAILABLE");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease write failed");
+        return {};
+    }
+
+    const auto readExact = [&](qsizetype size, QByteArray& out) -> bool {
+        out.clear();
+        while (out.size() < size) {
+            if (socket.bytesAvailable() <= 0 && !socket.waitForReadyRead(3000)) return false;
+            out.append(socket.read(size - out.size()));
+        }
+        return out.size() == size;
+    };
+    QByteArray header;
+    if (!readExact(8, header) || static_cast<quint8>(header.at(0)) != 0x01
+        || header.at(1) != 0 || header.at(2) != 0 || header.at(3) != 0) {
+        if (errorCode) *errorCode = QStringLiteral("UNAVAILABLE");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease returned an invalid frame");
+        return {};
+    }
+    const quint32 length = static_cast<quint8>(header.at(4))
+        | (static_cast<quint32>(static_cast<quint8>(header.at(5))) << 8)
+        | (static_cast<quint32>(static_cast<quint8>(header.at(6))) << 16)
+        | (static_cast<quint32>(static_cast<quint8>(header.at(7))) << 24);
+    if (length == 0 || length > 1024 * 1024) {
+        if (errorCode) *errorCode = QStringLiteral("UNAVAILABLE");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease frame is invalid");
+        return {};
+    }
+    QByteArray payload;
+    if (!readExact(static_cast<qsizetype>(length), payload)) {
+        if (errorCode) *errorCode = QStringLiteral("UNAVAILABLE");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease response was truncated");
+        return {};
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
+    payload.fill('\0');
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        if (errorCode) *errorCode = QStringLiteral("UNAVAILABLE");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease response is invalid");
+        return {};
+    }
+    const QJsonObject response = document.object();
+    const QJsonValue error = response.value(QStringLiteral("error"));
+    if (error.isObject()) {
+        if (errorCode) *errorCode = error.toObject().value(QStringLiteral("code")).toString(
+            QStringLiteral("UNAVAILABLE"));
+        if (errorMessage) *errorMessage = error.toObject().value(QStringLiteral("message")).toString(
+            QStringLiteral("fg-data secret lease failed"));
+        return {};
+    }
+    const QString secret = response.value(QStringLiteral("result")).toObject()
+                               .value(QStringLiteral("secret")).toString();
+    if (!validProviderApiKey(secret)) {
+        if (errorCode) *errorCode = QStringLiteral("INTERNAL");
+        if (errorMessage) *errorMessage = QStringLiteral("fg-data secret lease returned an invalid key");
+        return {};
+    }
+    return secret;
 }
 
 void EgressService::handleFrame(QLocalSocket* socket, const QByteArray& payload,
@@ -789,8 +888,9 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
     if (method == "egress.llm.complete") {
         static const QSet<QString> allowedFields{
             QStringLiteral("baseUrl"), QStringLiteral("providerMode"),
-            QStringLiteral("model"), QStringLiteral("apiKey"), QStringLiteral("prompt"),
-            QStringLiteral("timeoutSeconds"), QStringLiteral("maxOutputTokens")
+            QStringLiteral("model"), QStringLiteral("apiKey"), QStringLiteral("secretMode"),
+            QStringLiteral("prompt"), QStringLiteral("timeoutSeconds"),
+            QStringLiteral("maxOutputTokens")
         };
         for (auto it = params.begin(); it != params.end(); ++it) {
             if (!allowedFields.contains(it.key())) {
@@ -801,12 +901,33 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
         }
         for (const QString& field : QStringList{
                  QStringLiteral("baseUrl"), QStringLiteral("providerMode"),
-                 QStringLiteral("model"), QStringLiteral("apiKey"), QStringLiteral("prompt")}) {
+                 QStringLiteral("model"), QStringLiteral("prompt")}) {
             if (!params.value(field).isString()) {
                 sendResponse(socket, id, {},
                              ipcError("BAD_REQUEST", "LLM request fields have invalid types"));
                 return;
             }
+        }
+        if (params.contains(QStringLiteral("apiKey")) && !params.value(QStringLiteral("apiKey")).isString()) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "LLM request fields have invalid types"));
+            return;
+        }
+        if (params.contains(QStringLiteral("secretMode")) && !params.value(QStringLiteral("secretMode")).isString()) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "LLM request fields have invalid types"));
+            return;
+        }
+        const QString secretMode = params.value(QStringLiteral("secretMode")).toString();
+        if (!secretMode.isEmpty() && secretMode != QStringLiteral("provider_lease")) {
+            sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "unsupported secret mode"));
+            return;
+        }
+        if (secretMode == QStringLiteral("provider_lease")
+            && params.contains(QStringLiteral("apiKey"))) {
+            sendResponse(socket, id, {},
+                         ipcError("BAD_REQUEST", "LLM request must use one credential mode"));
+            return;
         }
 
         const QString providerMode = params.value(QStringLiteral("providerMode")).toString();
@@ -827,7 +948,22 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
             sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid model identifier"));
             return;
         }
-        const QString apiKey = params.value(QStringLiteral("apiKey")).toString();
+        QString apiKey;
+        if (secretMode == QStringLiteral("provider_lease")) {
+            QString leaseCode;
+            QString leaseMessage;
+            apiKey = leaseProviderSecret(providerMode, &leaseCode, &leaseMessage);
+            if (apiKey.isEmpty()) {
+                sendResponse(socket, id, {},
+                             ipcError(leaseCode.isEmpty() ? QStringLiteral("UNAVAILABLE") : leaseCode,
+                                      leaseMessage.isEmpty() ? QStringLiteral("provider secret lease failed")
+                                                             : leaseMessage,
+                                      leaseCode == QStringLiteral("UNAVAILABLE")));
+                return;
+            }
+        } else {
+            apiKey = params.value(QStringLiteral("apiKey")).toString();
+        }
         if (!validProviderApiKey(apiKey)) {
             sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "invalid provider API key"));
             return;
@@ -868,7 +1004,10 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
         request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
         request.setRawHeader("Accept", "application/json");
         request.setRawHeader("User-Agent", "FactoryGuard-egress/0.1");
-        request.setRawHeader("Authorization", "Bearer " + apiKey.toUtf8());
+        QByteArray apiKeyBytes = apiKey.toUtf8();
+        request.setRawHeader("Authorization", "Bearer " + apiKeyBytes);
+        apiKeyBytes.fill('\0');
+        apiKey.fill(QChar());
 
         QNetworkReply* reply = network_->post(request, body);
         QEventLoop loop;

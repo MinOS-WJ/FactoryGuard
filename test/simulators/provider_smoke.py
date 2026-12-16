@@ -174,7 +174,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Run a sanitized DeepSeek/OpenAI-compatible Provider smoke test against "
-            "a fresh seven-process FactoryGuard runtime."
+            "a fresh eight-process FactoryGuard runtime."
         )
     )
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)

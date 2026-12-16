@@ -61,7 +61,7 @@ OutboxWorker::OutboxWorker(QString ipcDirectory, QObject* parent)
           QStringLiteral("data"), socketPath(ipcDirectory_, QStringLiteral("data")),
           timings_.requestTimeoutMs)),
       deviceClient_(std::make_unique<IpcClient>(
-          QStringLiteral("device"), socketPath(ipcDirectory_, QStringLiteral("device")),
+          QStringLiteral("discovery"), socketPath(ipcDirectory_, QStringLiteral("discovery")),
           timings_.requestTimeoutMs)),
       mediaClient_(std::make_unique<IpcClient>(
           QStringLiteral("media"), socketPath(ipcDirectory_, QStringLiteral("media")),
@@ -79,7 +79,7 @@ void OutboxWorker::setTimingsForTest(const Timings& timings) {
         QStringLiteral("data"), socketPath(ipcDirectory_, QStringLiteral("data")),
         timings_.requestTimeoutMs);
     deviceClient_ = std::make_unique<IpcClient>(
-        QStringLiteral("device"), socketPath(ipcDirectory_, QStringLiteral("device")),
+        QStringLiteral("discovery"), socketPath(ipcDirectory_, QStringLiteral("discovery")),
         timings_.requestTimeoutMs);
     mediaClient_ = std::make_unique<IpcClient>(
         QStringLiteral("media"), socketPath(ipcDirectory_, QStringLiteral("media")),
@@ -271,7 +271,7 @@ QString OutboxWorker::ensureHlsSession(const QString& channelId) {
     const QString ticketValue = ticket.value(QStringLiteral("ticket")).toString();
     if (ticketValue.isEmpty()) {
         throw IpcClientError(QStringLiteral("UNAVAILABLE"),
-                             QStringLiteral("fg-device returned an empty media ticket"), true);
+                             QStringLiteral("fg-discovery returned an empty media ticket"), true);
     }
 
     const QJsonObject opened = mediaClient_->call(

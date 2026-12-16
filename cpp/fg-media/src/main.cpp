@@ -86,6 +86,7 @@ int main(int argc, char** argv) {
             QString peerError;
             if (!readPeerIdentity(socket->socketDescriptor(),
                                   {QStringLiteral("fg-core"),
+                                   QStringLiteral("fg-agent"),
                                    QStringLiteral("factoryguard-supervisor")},
                                   peer, &peerError)) {
                 sendPeerForbidden(socket);
@@ -147,7 +148,7 @@ int main(int argc, char** argv) {
                         } else {
                             error = QJsonObject{{"code", "FORBIDDEN"}, {"message", "shutdown is restricted to the supervisor"}, {"retryable", false}};
                         }
-                    } else if (peer.module == "fg-core") {
+                    } else if (peer.module == "fg-core" || (peer.module == "fg-agent" && method == "media.status")) {
                         MediaError mediaError;
                         result = service.handle(method, request.value("params").toObject(), mediaError, binary);
                         if (mediaError.isError()) error = QJsonObject{{"code", mediaError.code}, {"message", mediaError.message}, {"retryable", mediaError.retryable}};

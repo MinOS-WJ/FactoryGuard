@@ -107,6 +107,14 @@ QJsonObject DataStore::methodAuthLogout(const QJsonObject& p, ProjectError& e){
 }
 
 QJsonObject DataStore::methodAuthz(const QString& method,const QJsonObject& p,ProjectError& e){
+    if(method=="auth.context"){
+        const QString requester=p.value("requesterUserId").toString();
+        const QString target=p.value("userId").toString(requester);
+        if(requester.isEmpty()||target.isEmpty()||!isRoot(requester)&&requester!=target){
+            err(e,"FORBIDDEN","permission denied");return {};
+        }
+        return userContext(target,e);
+    }
     if(method=="authz.catalog"){
         const QString requester=p.value("requesterUserId").toString();
         if(!isRoot(requester)){err(e,"FORBIDDEN","only root can read permission catalog");return {};}

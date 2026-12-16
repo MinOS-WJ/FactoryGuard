@@ -31,7 +31,7 @@ BUILD=1
 RUN_SMOKE=0
 ALLOW_DIRTY=0
 ARCH="$(dpkg --print-architecture 2>/dev/null || true)"
-MODULES=(factoryguard-supervisor fg-core fg-data fg-device fg-media fg-egress fg-ops)
+MODULES=(factoryguard-supervisor fg-core fg-data fg-discovery fg-media fg-egress fg-agent fg-ops)
 
 usage() {
   cat <<'EOF'
@@ -325,7 +325,7 @@ Priority: optional
 Homepage: https://github.com/MinOS-WJ/FactoryGuard
 Description: FactoryGuard 智守 3.0 local installation package
  Multi-process C++ factory safety runtime with a fixed-snapshot, auditable
- Agent report path. The package installs the seven product processes, the
+ Agent report path. The package installs the eight product processes, the
  Vue production assets, a systemd unit and non-secret runtime configuration.
 EOF
 printf '%s\n' '/etc/factoryguard/factoryguard.env' > "$PKGROOT/DEBIAN/conffiles"

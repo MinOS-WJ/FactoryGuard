@@ -39,6 +39,8 @@ signals:
 private:
     void acceptConnections();
     bool peerMayCall(const PeerIdentity& peer, const QString& method) const;
+    QString leaseProviderSecret(const QString& providerMode, QString* errorCode,
+                                QString* errorMessage) const;
     void handleFrame(QLocalSocket* socket, const QByteArray& payload,
                      const PeerIdentity& peer);
     void dispatch(QLocalSocket* socket, const QJsonValue& id, const QString& method,

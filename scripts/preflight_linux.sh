@@ -23,7 +23,7 @@ url_host() {
 }
 DEFAULT_PUBLIC_ORIGIN="http://$(url_host "$HOST"):$PORT"
 PUBLIC_ORIGIN="${FG_PUBLIC_ORIGIN:-$DEFAULT_PUBLIC_ORIGIN}"
-MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress)
+MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-discovery fg-media fg-egress fg-agent)
 
 if [[ -z "$HOST" ]]; then
   echo "FG_HOST must not be empty; use a numeric IPv4 or IPv6 address" >&2

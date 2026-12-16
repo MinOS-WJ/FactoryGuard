@@ -1,10 +1,7 @@
 #include "core_server.h"
 #include "outbox_worker.h"
 
-#include "agent_dialogue.h"
-#include "agent_report.h"
 #include "http_headers_compat.h"
-#include "agent_snapshot.h"
 #include "fg_core.h"
 #include "notification_email.h"
 
@@ -53,11 +50,6 @@ constexpr qint64 kHlsSessionLifetimeSeconds = 15 * 60;
 constexpr qint64 kEventTimestampToleranceSeconds = 5 * 60;
 constexpr qsizetype kMaxWebSocketClients = 128;
 constexpr qint64 kMaxWebSocketBacklogBytes = 1024 * 1024;
-constexpr int kDefaultProviderTimeoutSeconds = 45;
-constexpr int kDefaultProviderMaxOutputTokens = 1200;
-constexpr int kMaxProviderTimeoutSeconds = 300;
-constexpr int kMaxProviderOutputTokens = 32 * 1024;
-constexpr qsizetype kMaxProviderApiKeyBytes = 8192;
 
 struct ByteRange {
     bool requested = false;
@@ -98,6 +90,8 @@ QHttpServerResponse ipcErrorResponse(const IpcClientError& error) {
     else if (error.code == QStringLiteral("FORBIDDEN")) status = QHttpServerResponse::StatusCode::Forbidden;
     else if (error.code == QStringLiteral("NOT_FOUND")) status = QHttpServerResponse::StatusCode::NotFound;
     else if (error.code == QStringLiteral("CONFLICT")) status = QHttpServerResponse::StatusCode::Conflict;
+    else if (error.code == QStringLiteral("VALIDATION_FAILED"))
+        status = QHttpServerResponse::StatusCode::UnprocessableEntity;
     else if (error.code == QStringLiteral("RATE_LIMITED")) status = QHttpServerResponse::StatusCode::TooManyRequests;
     else if (error.code == QStringLiteral("TIMEOUT")) status = QHttpServerResponse::StatusCode::GatewayTimeout;
     else if (error.code == QStringLiteral("UNAVAILABLE")) status = QHttpServerResponse::StatusCode::ServiceUnavailable;
@@ -174,6 +168,170 @@ void requireAllowedFields(const QJsonObject& body, const QSet<QString>& allowedF
     }
 }
 
+
+constexpr qsizetype kMaxIngressBodyBytes = 1024 * 1024;
+constexpr int kMaxJsonDepth = 12;
+
+int jsonValueDepth(const QJsonValue& value, int depth = 0) {
+    if (depth > kMaxJsonDepth) return depth;
+    if (value.isObject()) {
+        int maximum = depth;
+        const QJsonObject object = value.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            maximum = std::max(maximum, jsonValueDepth(it.value(), depth + 1));
+            if (maximum > kMaxJsonDepth) break;
+        }
+        return maximum;
+    }
+    if (value.isArray()) {
+        int maximum = depth;
+        for (const QJsonValue& item : value.toArray()) {
+            maximum = std::max(maximum, jsonValueDepth(item, depth + 1));
+            if (maximum > kMaxJsonDepth) break;
+        }
+        return maximum;
+    }
+    return depth;
+}
+
+bool validUtf8(const QByteArray& bytes) {
+    return QString::fromUtf8(bytes).toUtf8() == bytes;
+}
+
+QByteArray requestMediaType(const QHttpServerRequest& request) {
+    const QByteArray contentType = requestHeader(
+        request, HttpHeaders::WellKnownHeader::ContentType).toLower().trimmed();
+    const qsizetype separator = contentType.indexOf(';');
+    return (separator < 0 ? contentType : contentType.left(separator)).trimmed();
+}
+
+bool jsonContentTypeHasSupportedCharset(const QHttpServerRequest& request) {
+    const QByteArray contentType = requestHeader(
+        request, HttpHeaders::WellKnownHeader::ContentType).trimmed();
+    const QList<QByteArray> parameters = contentType.split(';');
+    for (qsizetype index = 1; index < parameters.size(); ++index) {
+        const QByteArray parameter = parameters.at(index).trimmed();
+        const qsizetype equals = parameter.indexOf('=');
+        if (equals <= 0) continue;
+        if (parameter.left(equals).trimmed().toLower() != "charset") continue;
+        QByteArray charset = parameter.mid(equals + 1).trimmed().toLower();
+        if (charset.size() >= 2 && charset.startsWith('"') && charset.endsWith('"')) {
+            charset = charset.mid(1, charset.size() - 2);
+        }
+        if (charset != "utf-8" && charset != "utf8") return false;
+    }
+    return true;
+}
+
+QJsonObject parseIngressObject(const QHttpServerRequest& request) {
+    if (request.body().size() > kMaxIngressBodyBytes) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::PayloadTooLarge, "BAD_REQUEST",
+                          "ingress body exceeds 1 MiB"};
+    }
+    const QByteArray mediaType = requestMediaType(request);
+    if (!(mediaType == "application/json"
+          || (mediaType.startsWith("application/") && mediaType.endsWith("+json")))
+        || !jsonContentTypeHasSupportedCharset(request)) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::UnsupportedMediaType, "BAD_REQUEST",
+                          "Content-Type must be application/json; charset=utf-8"};
+    }
+    if (request.body().trimmed().isEmpty()) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                          "ingress body must be JSON"};
+    }
+    if (!validUtf8(request.body())) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                          "ingress body must be UTF-8"};
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(request.body(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                          "invalid ingress JSON"};
+    }
+    if (jsonValueDepth(document.object()) > kMaxJsonDepth) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                          "ingress JSON exceeds maximum depth"};
+    }
+    return document.object();
+}
+
+void requireBatchShape(const QJsonObject& body) {
+    for (auto it = body.begin(); it != body.end(); ++it) {
+        if (it.key() != QStringLiteral("schemaVersion") && it.key() != QStringLiteral("messages")) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "request contains an unsupported field"};
+        }
+    }
+    if (body.value(QStringLiteral("schemaVersion")).toString()
+            != QStringLiteral("factoryguard.ingress/batch-v1")
+        || !body.value(QStringLiteral("messages")).isArray()) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                          "invalid batch envelope"};
+    }
+    const QJsonArray messages = body.value(QStringLiteral("messages")).toArray();
+    if (messages.isEmpty() || messages.size() > 500) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                          "batch must contain 1 to 500 messages"};
+    }
+}
+
+QJsonObject ingressAuthHeaders(const QHttpServerRequest& request) {
+    const auto read = [&](const QByteArray& name, qsizetype maximum) -> QString {
+        const QByteArray value = requestHeader(request, name);
+        if (value.size() > maximum) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
+                              "invalid ingress authentication"};
+        }
+        return QString::fromUtf8(value);
+    };
+    return QJsonObject{
+        {QStringLiteral("sourceId"), read("X-FG-Source-Id", 64)},
+        {QStringLiteral("credentialId"), read("X-FG-Credential-Id", 128)},
+        {QStringLiteral("timestamp"), read("X-FG-Timestamp", 20)},
+        {QStringLiteral("nonce"), read("X-FG-Nonce", 128)},
+        {QStringLiteral("signature"), read("X-FG-Signature", 64)}
+    };
+}
+
+QString ingressTraceId(const QHttpServerRequest& request) {
+    const QByteArray supplied = requestHeader(request, "X-FG-Trace-Id");
+    const QString trace = QString::fromUtf8(supplied);
+    static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"));
+    if (!trace.isEmpty() && trace.size() <= 128 && pattern.match(trace).hasMatch()) return trace;
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+QJsonObject ingressParams(const QHttpServerRequest& request, const QByteArray& rawBody) {
+    return QJsonObject{{QStringLiteral("rawBody"), QString::fromUtf8(rawBody)},
+                       {QStringLiteral("authHeaders"), ingressAuthHeaders(request)},
+                       {QStringLiteral("remoteAddress"), request.remoteAddress().toString()},
+                       {QStringLiteral("traceId"), ingressTraceId(request)}};
+}
+
+void rejectClientIdentityFields(const QJsonObject& body) {
+    if (body.contains(QStringLiteral("requesterUserId"))) {
+        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                          "request contains an unsupported field"};
+    }
+}
+
+bool contextIsRoot(const QJsonObject& context) {
+    return context.value(QStringLiteral("user")).toObject()
+        .value(QStringLiteral("isRoot")).toBool();
+}
+
+QString contextUserId(const QJsonObject& context) {
+    return context.value(QStringLiteral("user")).toObject()
+        .value(QStringLiteral("id")).toString();
+}
+
+QHttpServerResponse oneTimeSecretResponse(const QJsonObject& object) {
+    QHttpServerResponse response = jsonResponse(object);
+    setResponseHeader(response, "Pragma", "no-cache");
+    return response;
+}
+
 bool notificationIdentifier(const QString& value, qsizetype maxLength = 128) {
     static const QRegularExpression pattern(
         QStringLiteral("^[A-Za-z0-9:._-]{1,128}$"));
@@ -227,140 +385,6 @@ QJsonValue redactOperationalValue(const QJsonValue& value) {
         return output;
     }
     return value;
-}
-
-QJsonObject sanitizedProviderConfig(const QJsonObject& source) {
-    if (!source.value(QStringLiteral("configured")).toBool()) {
-        return QJsonObject{{"configured", false}};
-    }
-    return QJsonObject{
-        {"configured", true},
-        {"providerMode", source.value(QStringLiteral("providerMode")).toString()},
-        {"baseUrl", source.value(QStringLiteral("baseUrl")).toString()},
-        {"model", source.value(QStringLiteral("model")).toString()},
-        {"timeoutSeconds", source.value(QStringLiteral("timeoutSeconds")).toInt()},
-        {"maxOutputTokens", source.value(QStringLiteral("maxOutputTokens")).toInt()},
-        {"enabled", source.value(QStringLiteral("enabled")).toBool()},
-        {"hasApiKey", source.value(QStringLiteral("hasApiKey")).toBool()}
-    };
-}
-
-bool hasControlCharacters(const QString& value) {
-    return std::any_of(value.cbegin(), value.cend(), [](QChar character) {
-        const ushort code = character.unicode();
-        return code < 0x20 || code == 0x7f;
-    });
-}
-
-QString validatedProviderBaseUrl(const QString& candidate) {
-    const QString trimmed = candidate.trimmed();
-    if (trimmed.isEmpty() || trimmed.size() > 2048 || trimmed != candidate
-        || hasControlCharacters(trimmed) || trimmed.contains(QChar(' '))) {
-        return {};
-    }
-    const QUrl url(trimmed, QUrl::StrictMode);
-    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
-        || url.hasQuery() || url.hasFragment()) {
-        return {};
-    }
-    const QString scheme = url.scheme().toLower();
-    const QHostAddress address(url.host());
-    const bool loopback = address.isLoopback()
-        || url.host().compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0;
-    if (scheme != QStringLiteral("https")
-        && !(scheme == QStringLiteral("http") && loopback)) {
-        return {};
-    }
-    for (const QString& segment : url.path().split(QChar('/'))) {
-        if (segment == QStringLiteral(".") || segment == QStringLiteral("..")) return {};
-    }
-    static const QRegularExpression pathPattern(
-        QStringLiteral("^(?:/[A-Za-z0-9._~-]+)*/?$"));
-    if (!pathPattern.match(url.path()).hasMatch()) return {};
-    return trimmed;
-}
-
-QJsonObject validatedProviderConfig(const QJsonObject& body) {
-    static const QSet<QString> allowedFields{
-        QStringLiteral("providerMode"), QStringLiteral("baseUrl"), QStringLiteral("model"),
-        QStringLiteral("apiKey"), QStringLiteral("timeoutSeconds"),
-        QStringLiteral("maxOutputTokens"), QStringLiteral("enabled")
-    };
-    for (auto it = body.begin(); it != body.end(); ++it) {
-        if (!allowedFields.contains(it.key())) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                              "provider config contains an unsupported field"};
-        }
-    }
-
-    const QString providerMode = body.value(QStringLiteral("providerMode")).toString();
-    if (providerMode != QStringLiteral("responses")
-        && providerMode != QStringLiteral("chat_completions")) {
-        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                          "providerMode must be responses or chat_completions"};
-    }
-    const QString baseUrl = validatedProviderBaseUrl(
-        body.value(QStringLiteral("baseUrl")).toString());
-    if (baseUrl.isEmpty()) {
-        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                          "baseUrl must be HTTPS, or loopback HTTP for a test fixture"};
-    }
-
-    const QString model = body.value(QStringLiteral("model")).toString().trimmed();
-    static const QRegularExpression modelPattern(
-        QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"));
-    if (!modelPattern.match(model).hasMatch()) {
-        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                          "model must be a bounded model identifier"};
-    }
-    if (!body.value(QStringLiteral("enabled")).isBool()) {
-        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                          "enabled must be a boolean"};
-    }
-
-    const QJsonValue timeoutValue = body.value(QStringLiteral("timeoutSeconds"));
-    const QJsonValue outputValue = body.value(QStringLiteral("maxOutputTokens"));
-    const double timeoutNumber = timeoutValue.isUndefined()
-        ? kDefaultProviderTimeoutSeconds : timeoutValue.toDouble(-1);
-    const double outputNumber = outputValue.isUndefined()
-        ? kDefaultProviderMaxOutputTokens : outputValue.toDouble(-1);
-    if ((!timeoutValue.isUndefined() && !timeoutValue.isDouble())
-        || (!outputValue.isUndefined() && !outputValue.isDouble())
-        || timeoutNumber != std::floor(timeoutNumber)
-        || outputNumber != std::floor(outputNumber)
-        || timeoutNumber < 1 || timeoutNumber > kMaxProviderTimeoutSeconds
-        || outputNumber < 1 || outputNumber > kMaxProviderOutputTokens) {
-        throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                          "provider timeout or output token limit is out of range"};
-    }
-
-    QJsonObject params{
-        {"providerMode", providerMode},
-        {"baseUrl", baseUrl},
-        {"model", model},
-        {"timeoutSeconds", static_cast<int>(timeoutNumber)},
-        {"maxOutputTokens", static_cast<int>(outputNumber)},
-        {"enabled", body.value(QStringLiteral("enabled")).toBool()}
-    };
-    if (body.contains(QStringLiteral("apiKey"))) {
-        if (!body.value(QStringLiteral("apiKey")).isString()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                              "apiKey must be a string"};
-        }
-        const QString apiKey = body.value(QStringLiteral("apiKey")).toString();
-        const bool invalidKey = !apiKey.isEmpty()
-            && (apiKey.toUtf8().size() > kMaxProviderApiKeyBytes
-                || std::any_of(apiKey.cbegin(), apiKey.cend(), [](QChar character) {
-                       const ushort code = character.unicode();
-                       return code < 0x21 || code > 0x7e;
-                   }));
-        if (invalidKey) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
-                              "apiKey exceeds the allowed format"};
-        }
-        if (!apiKey.isEmpty()) params.insert(QStringLiteral("apiKey"), apiKey);
-    }
-    return params;
 }
 
 QString cookieAttributes(bool secure) {
@@ -477,7 +501,8 @@ void CoreServer::setIpcDirectory(const QString& path) {
         return QDir(ipcDirectory_).filePath(QStringLiteral("factoryguard-%1.sock").arg(module));
     };
     dataClient_ = std::make_unique<IpcClient>(QStringLiteral("data"), socketPath(QStringLiteral("data")), 15'000);
-    deviceClient_ = std::make_unique<IpcClient>(QStringLiteral("device"), socketPath(QStringLiteral("device")), 10'000);
+    discoveryClient_ = std::make_unique<IpcClient>(QStringLiteral("discovery"), socketPath(QStringLiteral("discovery")), 10'000);
+    agentClient_ = std::make_unique<IpcClient>(QStringLiteral("agent"), socketPath(QStringLiteral("agent")), 310'000);
     mediaClient_ = std::make_unique<IpcClient>(QStringLiteral("media"), socketPath(QStringLiteral("media")), 90'000);
     opsClient_ = std::make_unique<IpcClient>(QStringLiteral("ops"), socketPath(QStringLiteral("ops")), 10'000);
     egressClient_ = std::make_unique<IpcClient>(QStringLiteral("egress"),
@@ -592,6 +617,56 @@ void CoreServer::registerCommonRoutes() {
                   });
     server_.route(QStringLiteral("/api/events/ingest"), QHttpServerRequest::Method::Post,
                   [this](const QHttpServerRequest& request) { return ingestEvent(request); });
+    server_.route(QStringLiteral("/api/source-types"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return sourceTypes(request); });
+    server_.route(QStringLiteral("/api/source-types"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return createSourceType(request); });
+    server_.route(QStringLiteral("/api/sources"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return sources(request); });
+    server_.route(QStringLiteral("/api/sources"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return createSource(request); });
+    server_.route(QStringLiteral("/api/sources/discover"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return discoverSources(request); });
+    server_.route(QStringLiteral("/api/sources/<arg>"), QHttpServerRequest::Method::Get,
+                  [this](const QString& sourceId, const QHttpServerRequest& request) {
+                      return sourceDetail(request, sourceId);
+                  });
+    server_.route(QStringLiteral("/api/sources/<arg>"), QHttpServerRequest::Method::Put,
+                  [this](const QString& sourceId, const QHttpServerRequest& request) {
+                      return updateSource(request, sourceId);
+                  });
+    server_.route(QStringLiteral("/api/sources/<arg>/health"), QHttpServerRequest::Method::Get,
+                  [this](const QString& sourceId, const QHttpServerRequest& request) {
+                      return sourceHealth(request, sourceId);
+                  });
+    server_.route(QStringLiteral("/api/sources/<arg>/disable"), QHttpServerRequest::Method::Post,
+                  [this](const QString& sourceId, const QHttpServerRequest& request) {
+                      return disableSource(request, sourceId);
+                  });
+    server_.route(QStringLiteral("/api/sources/<arg>/credentials"),
+                  QHttpServerRequest::Method::Post,
+                  [this](const QString& sourceId, const QHttpServerRequest& request) {
+                      return createSourceCredential(request, sourceId);
+                  });
+    server_.route(QStringLiteral("/api/sources/<arg>/rotate-credential"),
+                  QHttpServerRequest::Method::Post,
+                  [this](const QString& sourceId, const QHttpServerRequest& request) {
+                      return rotateSourceCredential(request, sourceId);
+                  });
+    server_.route(QStringLiteral("/api/sources/<arg>/credentials/<arg>/disable"),
+                  QHttpServerRequest::Method::Post,
+                  [this](const QString& sourceId, const QString& credentialId,
+                         const QHttpServerRequest& request) {
+                      return disableSourceCredential(request, sourceId, credentialId);
+                  });
+    server_.route(QStringLiteral("/api/ingress/v1/messages"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return ingressMessage(request); });
+    server_.route(QStringLiteral("/api/ingress/v1/batches"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return ingressBatch(request); });
+    server_.route(QStringLiteral("/api/ingress/v1/receipts/<arg>"), QHttpServerRequest::Method::Get,
+                  [this](const QString& receiptId, const QHttpServerRequest& request) {
+                      return ingressReceipt(request, receiptId);
+                  });
     server_.route(QStringLiteral("/api/incidents"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return incidents(request); });
     server_.route(QStringLiteral("/api/incidents/<arg>/actions"), QHttpServerRequest::Method::Post,
@@ -948,8 +1023,10 @@ QJsonObject CoreServer::operationalHealthSnapshot() const {
                 [this] { return callSupervisor(QStringLiteral("supervisor.status")); });
     appendProbe(QStringLiteral("fg-data"),
                 [this] { return callData(QStringLiteral("doctor.get")); });
-    appendProbe(QStringLiteral("fg-device"),
-                [this] { return callDevice(QStringLiteral("doctor.get")); });
+    appendProbe(QStringLiteral("fg-discovery"),
+                [this] { return callDiscovery(QStringLiteral("doctor.get")); });
+    appendProbe(QStringLiteral("fg-agent"),
+                [this] { return callAgent(QStringLiteral("doctor.get")); });
     appendProbe(QStringLiteral("fg-media"),
                 [this] { return callMedia(QStringLiteral("doctor.get")); });
     appendProbe(QStringLiteral("fg-ops"),
@@ -1145,12 +1222,20 @@ IpcReply CoreServer::callData(const QString& method, const QJsonObject& params) 
     return dataClient_->call(method, params);
 }
 
-IpcReply CoreServer::callDevice(const QString& method, const QJsonObject& params) const {
-    if (!deviceClient_) {
+IpcReply CoreServer::callDiscovery(const QString& method, const QJsonObject& params) const {
+    if (!discoveryClient_) {
         throw IpcClientError(QStringLiteral("UNAVAILABLE"),
-                             QStringLiteral("fg-device IPC is not configured"), true);
+                             QStringLiteral("fg-discovery IPC is not configured"), true);
     }
-    return deviceClient_->call(method, params);
+    return discoveryClient_->call(method, params);
+}
+
+IpcReply CoreServer::callAgent(const QString& method, const QJsonObject& params) const {
+    if (!agentClient_) {
+        throw IpcClientError(QStringLiteral("UNAVAILABLE"),
+                             QStringLiteral("fg-agent IPC is not configured"), true);
+    }
+    return agentClient_->call(method, params);
 }
 
 IpcReply CoreServer::callMedia(const QString& method, const QJsonObject& params) const {
@@ -1484,7 +1569,7 @@ QHttpServerResponse CoreServer::discoverDevices(const QHttpServerRequest& reques
         requireCsrf(request);
         requirePermission(context, QStringLiteral("device.manage"));
 
-        QJsonObject discovered = callDevice(QStringLiteral("device.discover")).result;
+        QJsonObject discovered = callDiscovery(QStringLiteral("source.discover")).result;
         const QString requesterId = context.value(QStringLiteral("user")).toObject()
                                         .value(QStringLiteral("id")).toString();
         const QJsonObject managed = callData(QStringLiteral("topology.devices"),
@@ -1498,7 +1583,7 @@ QHttpServerResponse CoreServer::discoverDevices(const QHttpServerRequest& reques
             }
         }
 
-        QJsonArray devices = discovered.value(QStringLiteral("devices")).toArray();
+        QJsonArray devices = discovered.value(QStringLiteral("sources")).toArray();
         for (qsizetype index = 0; index < devices.size(); ++index) {
             QJsonObject device = devices.at(index).toObject();
             const QString managedId = managedByExternalId.value(
@@ -1507,6 +1592,7 @@ QHttpServerResponse CoreServer::discoverDevices(const QHttpServerRequest& reques
             device.insert(QStringLiteral("managedDeviceId"), managedId);
             devices.replace(index, device);
         }
+        discovered.insert(QStringLiteral("sources"), devices);
         discovered.insert(QStringLiteral("devices"), devices);
         return jsonResponse(discovered);
     } catch (const HttpFailure& failure) {
@@ -1621,7 +1707,7 @@ QHttpServerResponse CoreServer::ingestEvent(const QHttpServerRequest& request) {
                               "channelId is required"};
         }
 
-        const QJsonObject candidate = callDevice(QStringLiteral("event.candidate"), body).result;
+        const QJsonObject candidate = callDiscovery(QStringLiteral("event.candidate"), body).result;
         QJsonObject eventParams = candidate;
         eventParams.insert(QStringLiteral("requesterUserId"), actor);
         eventParams.insert(QStringLiteral("payload"), body.value(QStringLiteral("payload")).toObject());
@@ -1659,6 +1745,244 @@ QHttpServerResponse CoreServer::ingestEvent(const QHttpServerRequest& request) {
                                                            {"siteId", incident.value(QStringLiteral("siteId"))},
                                                            {"occurredAt", incident.value(QStringLiteral("occurredAt"))}}}});
         return jsonResponse(QJsonObject{{"event", event}, {"incident", incident}});
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+
+QHttpServerResponse CoreServer::sourceTypes(const QHttpServerRequest& request) {
+    return dataRead(request, QStringLiteral("source_type.list"));
+}
+
+QHttpServerResponse CoreServer::createSourceType(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireRoot(context);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        QJsonObject params = body;
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("source_type.create"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::sources(const QHttpServerRequest& request) {
+    const QUrlQuery query(request.url());
+    QJsonObject params;
+    const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
+    if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
+    return dataRead(request, QStringLiteral("source.list"), params, QStringLiteral("source.view"));
+}
+
+QHttpServerResponse CoreServer::sourceDetail(const QHttpServerRequest& request,
+                                             const QString& sourceId) {
+    if (sourceId.isEmpty()) {
+        return errorResponse(QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                             "source not found");
+    }
+    return dataRead(request, QStringLiteral("source.get"),
+                    QJsonObject{{QStringLiteral("sourceId"), sourceId}},
+                    QStringLiteral("source.view"));
+}
+
+QHttpServerResponse CoreServer::sourceHealth(const QHttpServerRequest& request,
+                                             const QString& sourceId) {
+    if (sourceId.isEmpty()) {
+        return errorResponse(QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                             "source not found");
+    }
+    return dataRead(request, QStringLiteral("source.health.get"),
+                    QJsonObject{{QStringLiteral("sourceId"), sourceId}},
+                    QStringLiteral("source.view"));
+}
+
+QHttpServerResponse CoreServer::discoverSources(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, QStringLiteral("source.manage"));
+        QJsonObject result = callDiscovery(QStringLiteral("source.discover")).result;
+        result.insert(QStringLiteral("candidateCount"),
+                      static_cast<int>(result.value(QStringLiteral("sources")).toArray().size()));
+        return jsonResponse(result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::createSource(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        if (!contextIsRoot(context)) {
+            const QString siteId = body.value(QStringLiteral("siteId")).toString();
+            requirePermission(context, QStringLiteral("source.manage"), siteId);
+        }
+        QJsonObject params = body;
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return oneTimeSecretResponse(
+            callData(QStringLiteral("source.create"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::updateSource(const QHttpServerRequest& request,
+                                             const QString& sourceId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        if (!contextIsRoot(context)) {
+            requirePermission(context, QStringLiteral("source.manage"));
+        }
+        QJsonObject params = body;
+        params.insert(QStringLiteral("sourceId"), sourceId);
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("source.update"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::disableSource(const QHttpServerRequest& request,
+                                              const QString& sourceId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireRoot(context);
+        const QJsonObject result = callData(
+            QStringLiteral("source.disable"),
+            QJsonObject{{QStringLiteral("sourceId"), sourceId},
+                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result;
+        return jsonResponse(result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::createSourceCredential(const QHttpServerRequest& request,
+                                                       const QString& sourceId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireRoot(context);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        QJsonObject params = body;
+        params.insert(QStringLiteral("sourceId"), sourceId);
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return oneTimeSecretResponse(
+            callData(QStringLiteral("source.credential.create"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::rotateSourceCredential(const QHttpServerRequest& request,
+                                                       const QString& sourceId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireRoot(context);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        QJsonObject params = body;
+        params.insert(QStringLiteral("sourceId"), sourceId);
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return oneTimeSecretResponse(
+            callData(QStringLiteral("source.credential.rotate"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::disableSourceCredential(const QHttpServerRequest& request,
+                                                        const QString& sourceId,
+                                                        const QString& credentialId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireRoot(context);
+        if (sourceId.isEmpty() || credentialId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "sourceId and credentialId are required"};
+        }
+        const QJsonObject result = callData(
+            QStringLiteral("source.credential.disable"),
+            QJsonObject{{QStringLiteral("sourceId"), sourceId},
+                        {QStringLiteral("credentialId"), credentialId},
+                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result;
+        return jsonResponse(result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::ingressMessage(const QHttpServerRequest& request) {
+    try {
+        parseIngressObject(request);
+        const QJsonObject params = ingressParams(request, request.body());
+        const QJsonObject result = callData(
+            QStringLiteral("ingress.message.accept"), params).result;
+        const bool duplicate = result.value(QStringLiteral("duplicate")).toBool();
+        return jsonResponse(result, duplicate
+                                         ? QHttpServerResponse::StatusCode::Ok
+                                         : QHttpServerResponse::StatusCode::Accepted);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::ingressBatch(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject body = parseIngressObject(request);
+        requireBatchShape(body);
+        const QJsonObject params = ingressParams(request, request.body());
+        return jsonResponse(callData(QStringLiteral("ingress.batch.accept"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::ingressReceipt(const QHttpServerRequest& request,
+                                               const QString& receiptId) {
+    try {
+        if (receiptId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "receiptId is required"};
+        }
+        QJsonObject params;
+        if (!cookieValue(request, "fg_session").isEmpty()) {
+            const QJsonObject context = requireSession(request);
+            requireRoot(context);
+            params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        } else {
+            params = ingressParams(request, QByteArray{});
+        }
+        params.insert(QStringLiteral("receiptId"), receiptId);
+        return jsonResponse(callData(QStringLiteral("ingress.receipt.get"), params).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -1857,14 +2181,14 @@ QHttpServerResponse CoreServer::createHlsSession(const QHttpServerRequest& reque
                               "channel is disabled"};
         }
 
-        const QJsonObject ticket = callDevice(
+        const QJsonObject ticket = callDiscovery(
             QStringLiteral("device.media_ticket"),
             QJsonObject{{"channelId", channelId},
                         {"sourceRef", channel.value(QStringLiteral("sourceRef")).toString()},
                         {"action", QStringLiteral("preview")}}).result;
         if (ticket.value(QStringLiteral("ticket")).toString().isEmpty()) {
             throw IpcClientError(QStringLiteral("UNAVAILABLE"),
-                                 QStringLiteral("fg-device returned an empty media ticket"), true);
+                                 QStringLiteral("fg-discovery returned an empty media ticket"), true);
         }
         const QJsonObject opened = callMedia(
             QStringLiteral("media.hls_open"),
@@ -2120,8 +2444,8 @@ QHttpServerResponse CoreServer::restartModule(const QHttpServerRequest& request,
         requireCsrf(request);
         requireRoot(context);
         static const QSet<QString> restartable{
-            QStringLiteral("fg-data"), QStringLiteral("fg-device"), QStringLiteral("fg-media"),
-            QStringLiteral("fg-ops"), QStringLiteral("fg-egress")
+            QStringLiteral("fg-data"), QStringLiteral("fg-discovery"), QStringLiteral("fg-media"),
+            QStringLiteral("fg-agent"), QStringLiteral("fg-ops"), QStringLiteral("fg-egress")
         };
         if (!restartable.contains(moduleName)) {
             throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
@@ -2137,92 +2461,12 @@ QHttpServerResponse CoreServer::restartModule(const QHttpServerRequest& request,
     }
 }
 
-AgentSnapshotBuildResult CoreServer::collectAgentSnapshot(
-    const QJsonObject& context, const QString& requesterId, const QString& siteId,
-    const QString& snapshotId) const {
-    AgentSnapshotInput snapshotInput;
-    snapshotInput.context = context;
-    snapshotInput.snapshotId = snapshotId;
-    snapshotInput.siteId = siteId;
-    snapshotInput.generatedAt = QDateTime::currentDateTimeUtc();
-
-    try {
-        const QJsonObject incidentsResult = callData(
-            QStringLiteral("incident.list"),
-            QJsonObject{{"requesterUserId", requesterId},
-                        {"siteId", siteId},
-                        {"limit", 50}}).result;
-        snapshotInput.incidents = incidentsResult.value(QStringLiteral("incidents")).toArray();
-        snapshotInput.dataSourceAvailable = true;
-
-        QJsonArray evidence;
-        for (const QJsonValue& value : snapshotInput.incidents) {
-            const QJsonObject incident = value.toObject();
-            const QString incidentId = incident.value(QStringLiteral("id")).toString();
-            const QString severity = incident.value(QStringLiteral("severity")).toString();
-            if (incidentId.isEmpty()
-                || (severity != QStringLiteral("high")
-                    && severity != QStringLiteral("critical"))) {
-                continue;
-            }
-            const QJsonObject detail = callData(
-                QStringLiteral("incident.detail"),
-                QJsonObject{{"requesterUserId", requesterId},
-                            {"incidentId", incidentId}}).result;
-            for (const QJsonValue& evidenceValue
-                 : detail.value(QStringLiteral("evidence")).toArray()) {
-                QJsonObject item = evidenceValue.toObject();
-                item.insert(QStringLiteral("incidentId"), incidentId);
-                evidence.append(item);
-            }
-        }
-        snapshotInput.evidence = evidence;
-    } catch (const IpcClientError& error) {
-        snapshotInput.dataSourceAvailable = false;
-        snapshotInput.incidents = {};
-        snapshotInput.evidence = {};
-        snapshotInput.notes.append(QStringLiteral("fg-data source unavailable (%1)")
-                                       .arg(error.code.left(64)));
-    }
-
-    try {
-        const QJsonObject deviceResult = callDevice(
-            QStringLiteral("device.health"), QJsonObject{{"siteId", siteId}}).result;
-        snapshotInput.devices = deviceResult.value(QStringLiteral("data")).toArray();
-        snapshotInput.deviceSourceAvailable = true;
-    } catch (const IpcClientError& error) {
-        snapshotInput.notes.append(QStringLiteral("fg-device source unavailable (%1)")
-                                       .arg(error.code.left(64)));
-    }
-
-    try {
-        snapshotInput.mediaStatus = callMedia(QStringLiteral("media.status")).result;
-        snapshotInput.mediaSourceAvailable = true;
-    } catch (const IpcClientError& error) {
-        snapshotInput.notes.append(QStringLiteral("fg-media source unavailable (%1)")
-                                       .arg(error.code.left(64)));
-    }
-
-    try {
-        snapshotInput.opsSnapshot = callOps(QStringLiteral("ops.snapshot.pull")).result;
-        snapshotInput.moduleHealth = snapshotInput.opsSnapshot
-                                         .value(QStringLiteral("modules")).toArray();
-        snapshotInput.opsSourceAvailable = true;
-    } catch (const IpcClientError& error) {
-        snapshotInput.notes.append(QStringLiteral("fg-ops source unavailable (%1)")
-                                       .arg(error.code.left(64)));
-    }
-
-    return buildAgentSnapshot(snapshotInput);
-}
-
 QHttpServerResponse CoreServer::agentChat(const QHttpServerRequest& request) {
     try {
         const QJsonObject context = requireSession(request);
         requireCsrf(request);
         requirePermission(context, QStringLiteral("agent.view"));
         requirePermission(context, QStringLiteral("agent.chat.use"));
-
         const QJsonObject body = parseJsonObject(request);
         requireAllowedFields(body, {QStringLiteral("siteId"), QStringLiteral("question")});
         if (body.size() != 2) {
@@ -2244,33 +2488,17 @@ QHttpServerResponse CoreServer::agentChat(const QHttpServerRequest& request) {
         }
         requirePermission(context, QStringLiteral("agent.view"), siteId);
         requirePermission(context, QStringLiteral("agent.chat.use"), siteId);
-
         const QString requesterId = context.value(QStringLiteral("user")).toObject()
                                         .value(QStringLiteral("id")).toString();
         if (requesterId.isEmpty()) {
             throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
                               "authenticated user is required"};
         }
-        const QString snapshotId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const AgentSnapshotBuildResult snapshotResult = collectAgentSnapshot(
-            context, requesterId, siteId, snapshotId);
-        if (!snapshotResult.error.isEmpty() || snapshotResult.snapshot.isEmpty()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent snapshot could not be built"};
-        }
-        const AgentDialogueBuildResult dialogueResult =
-            buildAgentDialogue(snapshotResult.snapshot, question);
-        if (!dialogueResult.error.isEmpty() || dialogueResult.dialogue.isEmpty()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent dialogue could not be built"};
-        }
-        const AgentDialogueValidation validation =
-            validateAgentDialogue(dialogueResult.dialogue, snapshotResult.snapshot);
-        if (!validation.valid) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent dialogue validation failed"};
-        }
-        return jsonResponse(dialogueResult.dialogue);
+        return jsonResponse(callAgent(
+            QStringLiteral("agent.chat"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("siteId"), siteId},
+                        {QStringLiteral("question"), question}}).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2279,33 +2507,10 @@ QHttpServerResponse CoreServer::agentChat(const QHttpServerRequest& request) {
 }
 
 QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request) {
-    bool runStarted = false;
-    QString runId;
-    QString requesterId;
-    QString idempotencyKey;
-    QString requestHash;
-
-    const auto finishFailedRun = [this, &runStarted, &runId, &requesterId,
-                                  &idempotencyKey, &requestHash](const QString& error) {
-        if (!runStarted) return;
-        try {
-            callData(QStringLiteral("agent.run.finish"),
-                     QJsonObject{{"requesterUserId", requesterId},
-                                 {"runId", runId},
-                                 {"status", QStringLiteral("FAILED")},
-                                 {"error", error.left(256)},
-                                 {"idempotencyKey", idempotencyKey},
-                                 {"requestHash", requestHash}});
-        } catch (const IpcClientError& finishError) {
-            qWarning() << "failed to finish agent run" << runId << finishError.code;
-        }
-    };
-
     try {
         const QJsonObject context = requireSession(request);
         requireCsrf(request);
         requirePermission(context, QStringLiteral("agent.view"));
-
         const QJsonObject body = parseJsonObject(request);
         static const QSet<QString> allowedFields{
             QStringLiteral("reportType"), QStringLiteral("siteId")
@@ -2326,201 +2531,42 @@ QHttpServerResponse CoreServer::runAgentReport(const QHttpServerRequest& request
             throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
                               "reportType must be situation and siteId is required"};
         }
-        const QString rawIdempotencyKey = QString::fromLatin1(
-            requestHeader(request, QByteArrayLiteral("Idempotency-Key")));
-        idempotencyKey = rawIdempotencyKey.trimmed();
-        if (rawIdempotencyKey != idempotencyKey || idempotencyKey.size() < 8
-            || !notificationIdentifier(idempotencyKey)) {
+        const QString idempotencyKey = QString::fromLatin1(
+            requestHeader(request, QByteArrayLiteral("Idempotency-Key"))).trimmed();
+        if (idempotencyKey.size() < 8 || !notificationIdentifier(idempotencyKey)) {
             throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
                               "Idempotency-Key must be 8 to 128 safe ASCII characters"};
         }
-        const QJsonObject canonicalRequest{{"reportType", reportType}, {"siteId", siteId}};
-        requestHash = QString::fromLatin1(QCryptographicHash::hash(
-            QJsonDocument(canonicalRequest).toJson(QJsonDocument::Compact),
-            QCryptographicHash::Sha256).toHex());
         requirePermission(context, QStringLiteral("agent.view"), siteId);
-
-        requesterId = context.value(QStringLiteral("user")).toObject()
-                          .value(QStringLiteral("id")).toString();
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
         if (requesterId.isEmpty()) {
             throw HttpFailure{QHttpServerResponse::StatusCode::Unauthorized, "UNAUTHORIZED",
                               "authenticated user is required"};
         }
-        const QString snapshotId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const QJsonObject begin = callData(
-            QStringLiteral("agent.run.begin"),
-            QJsonObject{{"requesterUserId", requesterId},
-                        {"siteId", siteId},
-                        {"snapshotId", snapshotId},
-                        {"reportType", reportType},
-                        {"triggerType", QStringLiteral("MANUAL")},
-                        {"idempotencyKey", idempotencyKey},
-                        {"requestHash", requestHash}}).result;
-        if (begin.value(QStringLiteral("replayed")).toBool()) {
-            const QString reportId = begin.value(QStringLiteral("reportId")).toString();
-            const QString mode = begin.value(QStringLiteral("mode")).toString();
-            const QJsonObject replayReport = begin.value(QStringLiteral("report")).toObject();
-            if (reportId.isEmpty() || (mode != QStringLiteral("llm") && mode != QStringLiteral("rules"))
-                || replayReport.value(QStringLiteral("id")).toString() != reportId
-                || replayReport.value(QStringLiteral("runId")).toString()
-                       != begin.value(QStringLiteral("runId")).toString()
-                || replayReport.value(QStringLiteral("siteId")).toString() != siteId
-                || replayReport.value(QStringLiteral("reportType")).toString() != reportType
-                || replayReport.value(QStringLiteral("generatedBy")).toString() != mode) {
-                throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                                  "replayed agent run is incomplete"};
-            }
-            return jsonResponse(QJsonObject{{"runId", begin.value(QStringLiteral("runId")).toString()},
-                                            {"reportId", reportId},
-                                            {"mode", mode},
-                                            {"report", replayReport},
-                                            {"replayed", true}});
+        const QJsonObject canonicalRequest{{QStringLiteral("reportType"), reportType},
+                                           {QStringLiteral("siteId"), siteId}};
+        const QString requestHash = QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(canonicalRequest).toJson(QJsonDocument::Compact),
+            QCryptographicHash::Sha256).toHex());
+        const QJsonObject result = callAgent(
+            QStringLiteral("agent.run"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("siteId"), siteId},
+                        {QStringLiteral("reportType"), reportType},
+                        {QStringLiteral("idempotencyKey"), idempotencyKey},
+                        {QStringLiteral("requestHash"), requestHash}}).result;
+        if (!result.value(QStringLiteral("replayed")).toBool()) {
+            broadcastEvent(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("agent.report.ready")},
+                {QStringLiteral("payload"), QJsonObject{{QStringLiteral("reportId"), result.value(QStringLiteral("reportId"))},
+                                                         {QStringLiteral("runId"), result.value(QStringLiteral("runId"))},
+                                                         {QStringLiteral("siteId"), siteId}}}});
         }
-        runId = begin.value(QStringLiteral("runId")).toString();
-        if (runId.isEmpty()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent run did not return a runId"};
-        }
-        runStarted = true;
-
-        const AgentSnapshotBuildResult snapshotResult =
-            collectAgentSnapshot(context, requesterId, siteId, snapshotId);
-        if (!snapshotResult.error.isEmpty() || snapshotResult.snapshot.isEmpty()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent snapshot could not be built"};
-        }
-        const QJsonObject snapshot = snapshotResult.snapshot;
-        const AgentReportBuildResult ruleReport = buildRuleReport(snapshot);
-        if (!ruleReport.error.isEmpty() || ruleReport.report.isEmpty()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent report could not be built"};
-        }
-        AgentReportBuildResult reportResult = ruleReport;
-        QString reportMode = QStringLiteral("rules");
-        bool llmPathFailed = false;
-        const QString egressSocket = QDir(ipcDirectory_)
-                                         .filePath(QStringLiteral("factoryguard-egress.sock"));
-        if (QFileInfo::exists(egressSocket)) {
-            try {
-                const QJsonObject providerConfig = callData(
-                    QStringLiteral("provider.config.get"),
-                    QJsonObject{{"requesterUserId", requesterId}}).result;
-                if (providerConfig.value(QStringLiteral("configured")).toBool()
-                    && providerConfig.value(QStringLiteral("enabled")).toBool()) {
-                    if (!providerConfig.value(QStringLiteral("hasApiKey")).toBool()) {
-                        llmPathFailed = true;
-                    } else {
-                        const QString providerBaseUrl = providerConfig.value(QStringLiteral("baseUrl")).toString();
-                        const QJsonObject allowlist = callEgress(
-                            QStringLiteral("egress.allowlist.check"),
-                            QJsonObject{{"url", providerBaseUrl}}).result;
-                        if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
-                            llmPathFailed = true;
-                        } else {
-                            const QJsonObject secret = callData(
-                                QStringLiteral("provider.secret.get"),
-                                QJsonObject{{"requesterUserId", requesterId}}).result;
-                            const QString prompt = buildAgentPrompt(snapshot);
-                            if (prompt.isEmpty()) {
-                                llmPathFailed = true;
-                            } else {
-                                const QJsonObject providerResult = callEgress(
-                                    QStringLiteral("egress.llm.complete"),
-                                    QJsonObject{
-                                        {"baseUrl", providerBaseUrl},
-                                        {"providerMode", providerConfig.value(QStringLiteral("providerMode")).toString()},
-                                        {"model", providerConfig.value(QStringLiteral("model")).toString()},
-                                        {"apiKey", secret.value(QStringLiteral("secret")).toString()},
-                                        {"prompt", prompt},
-                                        {"timeoutSeconds", providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
-                                        {"maxOutputTokens", providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
-                                    }).result;
-                                const AgentReportBuildResult llmReport = parseLlmReport(
-                                    providerResult.value(QStringLiteral("content")).toString(), snapshot);
-                                if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
-                                    reportResult = llmReport;
-                                    reportMode = QStringLiteral("llm");
-                                } else {
-                                    llmPathFailed = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (const IpcClientError& error) {
-                llmPathFailed = true;
-                qWarning() << "agent LLM path failed; using rules report" << error.code;
-            }
-        }
-        const AgentReportValidation validation =
-            validateAgentReport(reportResult.report, snapshot);
-        if (!validation.valid) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent report validation failed"};
-        }
-
-        QJsonObject createParams = reportResult.report;
-        createParams.insert(QStringLiteral("requesterUserId"), requesterId);
-        createParams.insert(QStringLiteral("runId"), runId);
-        createParams.insert(QStringLiteral("siteId"), siteId);
-        createParams.insert(QStringLiteral("coverage"),
-                            snapshot.value(QStringLiteral("coverage")));
-        const QJsonObject created =
-            callData(QStringLiteral("agent.report_create"), createParams).result;
-        const QString reportId = created.value(QStringLiteral("reportId")).toString();
-        const QJsonObject persistedReport = created.value(QStringLiteral("report")).toObject();
-        if (reportId.isEmpty() || persistedReport.value(QStringLiteral("id")).toString() != reportId
-            || persistedReport.value(QStringLiteral("runId")).toString() != runId
-            || persistedReport.value(QStringLiteral("siteId")).toString() != siteId
-            || persistedReport.value(QStringLiteral("snapshotId")).toString()
-                   != snapshot.value(QStringLiteral("snapshotId")).toString()
-            || persistedReport.value(QStringLiteral("reportType")).toString() != reportType
-            || persistedReport.value(QStringLiteral("generatedBy")).toString() != reportMode
-            || persistedReport.value(QStringLiteral("status")).toString()
-                   != QStringLiteral("PUBLISHED")) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::InternalServerError, "INTERNAL",
-                              "agent report persistence returned an incomplete view"};
-        }
-
-        const bool complete = snapshot.value(QStringLiteral("coverage")).toObject()
-                                  .value(QStringLiteral("complete")).toBool();
-        const QString runStatus = (!complete || llmPathFailed)
-            ? QStringLiteral("DEGRADED") : QStringLiteral("DONE");
-        callData(QStringLiteral("agent.run.finish"),
-                 QJsonObject{{"requesterUserId", requesterId},
-                             {"runId", runId},
-                             {"status", runStatus},
-                             {"idempotencyKey", idempotencyKey},
-                             {"requestHash", requestHash},
-                             {"reportId", reportId},
-                             {"mode", reportMode},
-                             {"error", llmPathFailed
-                                           ? QStringLiteral("LLM provider unavailable or report rejected")
-                                           : QString()}});
-        runStarted = false;
-
-        broadcastEvent(QJsonObject{
-            {"type", QStringLiteral("agent.report.ready")},
-            {"payload", QJsonObject{{"reportId", reportId},
-                                    {"runId", runId},
-                                    {"siteId", siteId}}}
-        });
-        return jsonResponse(QJsonObject{{"runId", runId},
-                                        {"reportId", reportId},
-                                        {"mode", reportMode},
-                                        {"report", persistedReport},
-                                        {"replayed", false}});
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
-        if (runStarted) {
-            finishFailedRun(QStringLiteral("%1: %2")
-                                .arg(QString::fromLatin1(failure.code),
-                                     QString::fromLatin1(failure.message)));
-        }
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
-        if (runStarted) {
-            finishFailedRun(QStringLiteral("%1: %2").arg(error.code, error.message));
-        }
         return ipcErrorResponse(error);
     }
 }
@@ -2530,12 +2576,12 @@ QHttpServerResponse CoreServer::agentSituation(const QHttpServerRequest& request
         const QJsonObject context = requireSession(request);
         requirePermission(context, QStringLiteral("agent.view"));
         const QUrlQuery query(request.url());
-        QJsonObject params{{"requesterUserId",
+        QJsonObject params{{QStringLiteral("requesterUserId"),
                             context.value(QStringLiteral("user")).toObject()
                                 .value(QStringLiteral("id")).toString()}};
         const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
         if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
-        return jsonResponse(callData(QStringLiteral("agent.situation"), params).result);
+        return jsonResponse(callAgent(QStringLiteral("agent.situation"), params).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2549,10 +2595,9 @@ QHttpServerResponse CoreServer::agentProvider(const QHttpServerRequest& request)
         requireRoot(context);
         const QString requesterId = context.value(QStringLiteral("user")).toObject()
                                         .value(QStringLiteral("id")).toString();
-        const QJsonObject result = callData(
-            QStringLiteral("provider.config.get"),
-            QJsonObject{{"requesterUserId", requesterId}}).result;
-        return jsonResponse(sanitizedProviderConfig(result));
+        return jsonResponse(callAgent(
+            QStringLiteral("agent.provider.get"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId}}).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2565,16 +2610,11 @@ QHttpServerResponse CoreServer::updateAgentProvider(const QHttpServerRequest& re
         const QJsonObject context = requireSession(request);
         requireCsrf(request);
         requireRoot(context);
-        const QJsonObject params = validatedProviderConfig(parseJsonObject(request));
-        QJsonObject callParams = params;
+        QJsonObject callParams = parseJsonObject(request);
         callParams.insert(QStringLiteral("requesterUserId"),
                           context.value(QStringLiteral("user")).toObject()
                               .value(QStringLiteral("id")).toString());
-        const QJsonObject result = callData(QStringLiteral("provider.config.set"), callParams).result;
-        return jsonResponse(QJsonObject{
-            {"saved", result.value(QStringLiteral("saved")).toBool()},
-            {"hasApiKey", result.value(QStringLiteral("hasApiKey")).toBool()}
-        });
+        return jsonResponse(callAgent(QStringLiteral("agent.provider.set"), callParams).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2593,55 +2633,9 @@ QHttpServerResponse CoreServer::testAgentProvider(const QHttpServerRequest& requ
         }
         const QString requesterId = context.value(QStringLiteral("user")).toObject()
                                         .value(QStringLiteral("id")).toString();
-        const QJsonObject config = callData(
-            QStringLiteral("provider.config.get"),
-            QJsonObject{{"requesterUserId", requesterId}}).result;
-        if (!config.value(QStringLiteral("configured")).toBool()
-            || !config.value(QStringLiteral("enabled")).toBool()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::Conflict, "CONFLICT",
-                              "provider is not configured and enabled"};
-        }
-        if (!config.value(QStringLiteral("hasApiKey")).toBool()) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::Conflict, "CONFLICT",
-                              "provider API key is not configured"};
-        }
-        const QString baseUrl = config.value(QStringLiteral("baseUrl")).toString();
-        const QJsonObject allowlist = callEgress(
-            QStringLiteral("egress.allowlist.check"),
-            QJsonObject{{"url", baseUrl}}).result;
-        if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
-            throw HttpFailure{
-                QHttpServerResponse::StatusCode::Conflict, "PROVIDER_ORIGIN_NOT_ALLOWED",
-                "provider origin is not allowed; add its scheme, host and port to "
-                "FG_EGRESS_ALLOWED_ORIGINS and restart factoryguard.service"};
-        }
-        const QJsonObject secret = callData(
-            QStringLiteral("provider.secret.get"),
-            QJsonObject{{"requesterUserId", requesterId}}).result;
-        const QJsonObject providerResult = callEgress(
-            QStringLiteral("egress.llm.complete"),
-            QJsonObject{
-                {"baseUrl", baseUrl},
-                {"providerMode", config.value(QStringLiteral("providerMode")).toString()},
-                {"model", config.value(QStringLiteral("model")).toString()},
-                {"apiKey", secret.value(QStringLiteral("secret")).toString()},
-                {"prompt", QStringLiteral("Reply with exactly OK. Do not add any other text.")},
-                {"timeoutSeconds", config.value(QStringLiteral("timeoutSeconds")).toInt()},
-                {"maxOutputTokens", std::min(32, config.value(QStringLiteral("maxOutputTokens")).toInt())}
-            }).result;
-        const QString probeContent = providerResult.value(QStringLiteral("content")).toString();
-        if (probeContent.trimmed() != QStringLiteral("OK")) {
-            throw HttpFailure{QHttpServerResponse::StatusCode::BadGateway,
-                              "PROVIDER_PROBE_REJECTED",
-                              "provider probe did not return the required OK marker"};
-        }
-        return jsonResponse(QJsonObject{
-            {"ok", true},
-            {"providerMode", config.value(QStringLiteral("providerMode")).toString()},
-            {"model", config.value(QStringLiteral("model")).toString()},
-            {"statusCode", providerResult.value(QStringLiteral("statusCode")).toInt()},
-            {"outputBytes", probeContent.toUtf8().size()}
-        });
+        return jsonResponse(callAgent(
+            QStringLiteral("agent.provider.test"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId}}).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2783,11 +2777,11 @@ QHttpServerResponse CoreServer::sendEmailNotification(const QHttpServerRequest& 
 
 QHttpServerResponse CoreServer::agentReports(const QHttpServerRequest& request) {
     const QUrlQuery query(request.url());
-    QJsonObject params{{"limit", queryLimit(query, 50, 100)}};
+    QJsonObject params{{QStringLiteral("limit"), queryLimit(query, 50, 100)}};
     const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
     if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
-    return dataRead(request, QStringLiteral("agent.reports.list"), params,
-                    QStringLiteral("agent.report.view"));
+    return dataReadAgent(request, QStringLiteral("agent.reports.list"), params,
+                         QStringLiteral("agent.report.view"));
 }
 
 QHttpServerResponse CoreServer::agentReport(const QHttpServerRequest& request,
@@ -2796,18 +2790,36 @@ QHttpServerResponse CoreServer::agentReport(const QHttpServerRequest& request,
         return errorResponse(QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
                              "report not found");
     }
-    return dataRead(request, QStringLiteral("agent.report.get"),
-                    QJsonObject{{"reportId", reportId}},
-                    QStringLiteral("agent.report.view"));
+    return dataReadAgent(request, QStringLiteral("agent.report.get"),
+                         QJsonObject{{QStringLiteral("reportId"), reportId}},
+                         QStringLiteral("agent.report.view"));
 }
 
 QHttpServerResponse CoreServer::agentFindings(const QHttpServerRequest& request) {
     const QUrlQuery query(request.url());
-    QJsonObject params{{"limit", queryLimit(query, 100, 200)}};
+    QJsonObject params{{QStringLiteral("limit"), queryLimit(query, 100, 200)}};
     const QString siteId = query.queryItemValue(QStringLiteral("siteId"), QUrl::FullyDecoded);
     if (!siteId.isEmpty()) params.insert(QStringLiteral("siteId"), siteId);
-    return dataRead(request, QStringLiteral("agent.findings.list"), params,
-                    QStringLiteral("agent.finding.view"));
+    return dataReadAgent(request, QStringLiteral("agent.findings.list"), params,
+                         QStringLiteral("agent.finding.view"));
+}
+
+QHttpServerResponse CoreServer::dataReadAgent(const QHttpServerRequest& request,
+                                              const QString& method, const QJsonObject& params,
+                                              const QString& permission) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, permission);
+        QJsonObject callParams = params;
+        callParams.insert(QStringLiteral("requesterUserId"),
+                          context.value(QStringLiteral("user")).toObject()
+                              .value(QStringLiteral("id")).toString());
+        return jsonResponse(callAgent(method, callParams).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
 }
 
 QHttpServerResponse CoreServer::dataRead(const QHttpServerRequest& request,

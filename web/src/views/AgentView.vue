@@ -482,7 +482,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
             <div><b>业务数据</b><span>险情、证据索引与场所拓扑</span></div>
             <div><b>设备状态</b><span>设备清单、通道与在线情况</span></div>
             <div><b>媒体状态</b><span>录制、HLS 与媒体模块健康</span></div>
-            <div><b>运维状态</b><span>主机指标与七模块运行状态</span></div>
+            <div><b>运维状态</b><span>主机指标与八模块运行状态</span></div>
           </div>
 
           <div class="agent-boundary-row">

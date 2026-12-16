@@ -1,5 +1,7 @@
 #pragma once
+#include <QHash>
 #include <QJsonObject>
+#include <QList>
 #include <QJsonValue>
 #include <QString>
 #include <sqlite3.h>
@@ -32,16 +34,20 @@ private:
     sqlite3* agentDb_ = nullptr;
     QString startedAt_;
     QString lastError_;
+    QString currentCallerModule_;
+    QHash<QString, QList<qint64>> ingressRateWindows_;
 
     bool exec(sqlite3* db, const QString& sql, QString* error);
     bool prepare(sqlite3* db, const QString& sql, sqlite3_stmt** stmt, QString* error);
     bool migrate(QString* error);
     bool migrateAgent(QString* error);
+    bool migratePhase1(QString* error);
     bool seed(QString* error);
     QString text(sqlite3_stmt* stmt, int col) const;
     qint64 integer(sqlite3_stmt* stmt, int col) const;
     void audit(const QString& actorId, const QString& action, const QString& resourceType,
-               const QString& resourceId, const QString& result, const QString& detail = {});
+               const QString& resourceId, const QString& result, const QString& detail = {},
+               const QString& traceId = {});
     QJsonObject userContext(const QString& userId, ProjectError& error);
     bool authorize(const QString& userId, const QString& permission, const QString& siteId, ProjectError& error);
     bool hasPermission(const QString& userId, const QString& permission);
@@ -75,4 +81,6 @@ private:
     QJsonObject methodOutbox(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodNotification(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodAudit(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodSources(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodIngress(const QString& method, const QJsonObject& p, ProjectError& e);
 };

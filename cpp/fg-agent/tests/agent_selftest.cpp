@@ -6,13 +6,13 @@
 #include <QJsonObject>
 #include <QTest>
 
-using factoryguard::core::AgentSnapshotInput;
-using factoryguard::core::agentSnapshotFactIds;
-using factoryguard::core::buildAgentPrompt;
-using factoryguard::core::buildAgentSnapshot;
-using factoryguard::core::buildRuleReport;
-using factoryguard::core::parseLlmReport;
-using factoryguard::core::validateAgentReport;
+using factoryguard::agent::AgentSnapshotInput;
+using factoryguard::agent::agentSnapshotFactIds;
+using factoryguard::agent::buildAgentPrompt;
+using factoryguard::agent::buildAgentSnapshot;
+using factoryguard::agent::buildRuleReport;
+using factoryguard::agent::parseLlmReport;
+using factoryguard::agent::validateAgentReport;
 
 namespace {
 
@@ -180,7 +180,7 @@ void AgentSelftest::snapshotTruncatesOversizedFacts() {
 
 void AgentSelftest::snapshotNotesAlwaysMakeCoverageIncomplete() {
     AgentSnapshotInput input = baseInput();
-    input.notes = QStringList{QStringLiteral("fg-device 部分响应超时")};
+    input.notes = QStringList{QStringLiteral("fg-discovery 部分响应超时")};
     const auto built = buildAgentSnapshot(input);
     QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
     const QJsonObject coverage = built.snapshot.value(QStringLiteral("coverage")).toObject();
@@ -197,7 +197,7 @@ void AgentSelftest::sourceFailuresNeverBecomeNormalFacts() {
     const QList<SourceCase> cases{
         {QStringLiteral("fg-data"), QStringLiteral("incident"),
          [](AgentSnapshotInput& input) { input.dataSourceAvailable = false; }},
-        {QStringLiteral("fg-device"), QStringLiteral("device_health"),
+        {QStringLiteral("fg-discovery"), QStringLiteral("device_health"),
          [](AgentSnapshotInput& input) { input.deviceSourceAvailable = false; }},
         {QStringLiteral("fg-media"), QStringLiteral("media_health"),
          [](AgentSnapshotInput& input) { input.mediaSourceAvailable = false; }},

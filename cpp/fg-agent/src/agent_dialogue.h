@@ -3,7 +3,7 @@
 #include <QJsonObject>
 #include <QString>
 
-namespace factoryguard::core {
+namespace factoryguard::agent {
 
 struct AgentDialogueBuildResult {
     QJsonObject dialogue;
@@ -22,4 +22,4 @@ AgentDialogueBuildResult buildAgentDialogue(const QJsonObject& snapshot,
 AgentDialogueValidation validateAgentDialogue(const QJsonObject& dialogue,
                                               const QJsonObject& snapshot);
 
-} // namespace factoryguard::core
+} // namespace factoryguard::agent

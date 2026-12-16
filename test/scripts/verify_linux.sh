@@ -15,7 +15,7 @@ if [[ ! -x "$PYTHON" ]]; then
   exit 2
 fi
 
-for module in factoryguard-supervisor fg-core fg-data fg-ops fg-device fg-media fg-egress; do
+for module in factoryguard-supervisor fg-core fg-data fg-ops fg-discovery fg-media fg-egress fg-agent; do
   echo "=== $module ==="
   build_dir="$BUILD_ROOT/$module"
   "$CMAKE" -S "$ROOT/cpp/$module" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release

@@ -130,7 +130,7 @@ import sys
 payload = json.load(sys.stdin)
 modules = payload.get("modules")
 assert payload.get("status") == "READY"
-assert isinstance(modules, list) and len(modules) == 7
+assert isinstance(modules, list) and len(modules) == 8
 assert all(item.get("running") is True and item.get("status") == "READY" for item in modules)
 ' <<<"$payload"; then
         return 0

@@ -320,7 +320,7 @@ onMounted(() => Promise.all([load(), loadProvider()]))
     </section>
 
     <section class="panel">
-      <div class="panel-head"><div><span>运行模块</span><small>七个独立 C++ 进程，业务模块可由 supervisor 独立重启</small></div><el-icon class="settings-icon"><Cpu /></el-icon></div>
+      <div class="panel-head"><div><span>运行模块</span><small>八个独立 C++ 进程，业务模块可由 supervisor 独立重启</small></div><el-icon class="settings-icon"><Cpu /></el-icon></div>
       <div v-if="modules.length" class="settings-module-grid">
         <article v-for="module in modules" :key="module.key" class="settings-module" :class="module.status">
           <div><span class="module-dot" /><b>{{ moduleLabel(moduleName(module)) }}</b><el-tag size="small" :type="moduleStatusType(module.status)">{{ moduleStatusLabel(module.status) }}</el-tag></div>

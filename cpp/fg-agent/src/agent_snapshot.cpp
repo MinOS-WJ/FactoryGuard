@@ -7,7 +7,7 @@
 
 #include <algorithm>
 
-namespace factoryguard::core {
+namespace factoryguard::agent {
 namespace {
 
 constexpr qsizetype kMaxSnapshotBytes = 512 * 1024;
@@ -104,7 +104,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
         appendNote(notes, note);
     };
     if (!input.dataSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-data"));
-    if (!input.deviceSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-device"));
+    if (!input.deviceSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-discovery"));
     if (!input.mediaSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-media"));
     if (!input.opsSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-ops"));
     if (!missingSources.isEmpty()) coverageIncomplete = true;
@@ -219,7 +219,7 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
             {"factId", QStringLiteral("device:%1").arg(input.siteId)},
             {"type", QStringLiteral("device_health")},
             {"observedAt", observedAt},
-            {"source", QStringLiteral("fg-device")},
+            {"source", QStringLiteral("fg-discovery")},
             {"data", QJsonObject{{"total", static_cast<int>(deviceCount)},
                                  {"online", static_cast<int>(online)}}}
         });
@@ -317,4 +317,4 @@ QSet<QString> agentSnapshotFactIds(const QJsonObject& snapshot) {
     return ids;
 }
 
-} // namespace factoryguard::core
+} // namespace factoryguard::agent

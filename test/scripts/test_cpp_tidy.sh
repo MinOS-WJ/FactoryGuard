@@ -7,7 +7,7 @@ TIDY_ROOT="$BUILD_ROOT/tidy"
 JOBS="${FG_JOBS:-$(nproc)}"
 CMAKE="${CMAKE:-cmake}"
 CLANG_TIDY="${CLANG_TIDY:-clang-tidy}"
-MODULES=(factoryguard-supervisor fg-core fg-data fg-device fg-media fg-ops fg-egress)
+MODULES=(factoryguard-supervisor fg-core fg-data fg-discovery fg-media fg-ops fg-egress fg-agent)
 
 for command in "$CMAKE" "$CLANG_TIDY"; do
   command -v "$command" >/dev/null 2>&1 || {

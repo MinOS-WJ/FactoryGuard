@@ -7,7 +7,7 @@ SAN_ROOT="$BUILD_ROOT/asan"
 JOBS="${FG_JOBS:-$(nproc)}"
 CMAKE="${CMAKE:-cmake}"
 CTEST="${CTEST:-ctest}"
-MODULES=(factoryguard-supervisor fg-core fg-data fg-device fg-media fg-ops fg-egress)
+MODULES=(factoryguard-supervisor fg-core fg-data fg-discovery fg-media fg-ops fg-egress fg-agent)
 
 # Treat compiler warnings as defects. The compact SQL-heavy code uses
 # deliberate single-line control flow that GCC diagnoses as misleading

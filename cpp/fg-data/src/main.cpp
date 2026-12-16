@@ -99,6 +99,8 @@ int main(int argc, char** argv) {
             QString peerError;
             if (!readPeerIdentity(static_cast<int>(socket->socketDescriptor()),
                                   {QStringLiteral("fg-core"),
+                                   QStringLiteral("fg-agent"),
+                                   QStringLiteral("fg-egress"),
                                    QStringLiteral("factoryguard-supervisor")},
                                   identity, &peerError)) {
                 ProjectError error;

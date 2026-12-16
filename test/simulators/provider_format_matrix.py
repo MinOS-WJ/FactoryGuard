@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise OpenAI-compatible response shapes through the real seven-process runtime."""
+"""Exercise OpenAI-compatible response shapes through the real eight-process runtime."""
 
 from __future__ import annotations
 

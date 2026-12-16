@@ -58,10 +58,12 @@ QJsonArray completeFormalModules(const QString& recordPath,
     return QJsonArray{
         module("fg-data", dataProtocol, {}, recordPath),
         module("fg-ops", "v2", {"fg-data"}, recordPath),
-        module("fg-device", "v2", {"fg-data"}, recordPath),
-        module("fg-media", "v2", {"fg-data", "fg-device"}, recordPath),
+        module("fg-discovery", "v2", {"fg-data"}, recordPath),
+        module("fg-media", "v2", {"fg-data", "fg-discovery"}, recordPath),
         module("fg-egress", "v2", {"fg-data"}, recordPath),
-        module("fg-core", "v2", {"fg-data", "fg-ops", "fg-device", "fg-media", "fg-egress"},
+        module("fg-agent", "v2", {"fg-data", "fg-ops", "fg-discovery", "fg-media", "fg-egress"},
+               recordPath),
+        module("fg-core", "v2", {"fg-data", "fg-ops", "fg-discovery", "fg-media", "fg-egress", "fg-agent"},
                recordPath)};
 }
 
@@ -319,10 +321,11 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
     const QJsonArray modules{
         module("fg-data", "v2", {}, record),
         module("fg-ops", "v2", {"fg-data"}, record),
-        module("fg-device", "v2", {"fg-data"}, record),
-        module("fg-media", "v2", {"fg-data", "fg-device"}, record),
+        module("fg-discovery", "v2", {"fg-data"}, record),
+        module("fg-media", "v2", {"fg-data", "fg-discovery"}, record),
         module("fg-egress", "v2", {"fg-data"}, record),
-        module("fg-core", "v2", {"fg-data", "fg-ops", "fg-device", "fg-media", "fg-egress"}, record)};
+        module("fg-agent", "v2", {"fg-data", "fg-ops", "fg-discovery", "fg-media", "fg-egress"}, record),
+        module("fg-core", "v2", {"fg-data", "fg-ops", "fg-discovery", "fg-media", "fg-egress", "fg-agent"}, record)};
     const QString manifestPath = QDir(temp.path()).filePath("manifest.json");
     QVERIFY(writeManifest(manifestPath, modules));
 
@@ -333,7 +336,7 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
     const QString runDir = QDir(temp.path()).filePath("run");
     QVERIFY2(service.listen(runDir, &error), qPrintable(error));
     QCOMPARE(service.moduleNames(),
-             QStringList({"fg-core", "fg-data", "fg-device", "fg-egress", "fg-media", "fg-ops"}));
+             QStringList({"fg-agent", "fg-core", "fg-data", "fg-discovery", "fg-egress", "fg-media", "fg-ops"}));
     QCOMPARE(QFileInfo(service.moduleSocketPath("fg-core")).fileName(),
              QStringLiteral("factoryguard-core.sock"));
 
@@ -362,8 +365,8 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
     QVERIFY2(service.startAll(&error), qPrintable(error));
     QStringList events = readRecord(record);
     QCOMPARE(events,
-             QStringList({"start:fg-data", "start:fg-ops", "start:fg-device", "start:fg-media",
-                          "start:fg-egress", "start:fg-core"}));
+             QStringList({"start:fg-data", "start:fg-ops", "start:fg-discovery", "start:fg-media",
+                          "start:fg-egress", "start:fg-agent", "start:fg-core"}));
 
     QMap<QString, qint64> pids;
     for (const QString& name : service.moduleNames()) {
@@ -383,9 +386,9 @@ void SupervisorSelftest::dependencyReadyOrderAndCleanup() {
 
     service.shutdownAll();
     events = readRecord(record);
-    QCOMPARE(events.mid(6),
-             QStringList({"stop:fg-core", "stop:fg-egress", "stop:fg-media", "stop:fg-device",
-                          "stop:fg-ops", "stop:fg-data"}));
+    QCOMPARE(events.mid(7),
+             QStringList({"stop:fg-core", "stop:fg-agent", "stop:fg-egress", "stop:fg-media",
+                          "stop:fg-discovery", "stop:fg-ops", "stop:fg-data"}));
     for (auto it = pids.cbegin(); it != pids.cend(); ++it) {
         QVERIFY2(!pidExists(it.value()), qPrintable(it.key()));
         QVERIFY(!QFileInfo::exists(QDir(runDir).filePath("pids/factoryguard-" + it.key() + ".pid")));
@@ -657,8 +660,8 @@ void SupervisorSelftest::supervisorDeathTerminatesModules() {
     QMap<QString, qint64> modulePids;
     QTRY_VERIFY_WITH_TIMEOUT(([&] {
         modulePids.clear();
-        for (const QString& name : QStringList{"fg-data", "fg-ops", "fg-device",
-                                               "fg-media", "fg-egress", "fg-core"}) {
+        for (const QString& name : QStringList{"fg-data", "fg-ops", "fg-discovery",
+                                               "fg-media", "fg-egress", "fg-agent", "fg-core"}) {
             QFile pidFile(QDir(runDir).filePath("pids/factoryguard-" + name + ".pid"));
             if (!pidFile.open(QIODevice::ReadOnly)) return false;
             bool ok = false;
@@ -666,13 +669,13 @@ void SupervisorSelftest::supervisorDeathTerminatesModules() {
             if (!ok || pid <= 1) return false;
             modulePids.insert(name, pid);
         }
-        return modulePids.size() == 6;
+        return modulePids.size() == 7;
     })(), 10000);
-    QCOMPARE(modulePids.size(), 6);
+    QCOMPARE(modulePids.size(), 7);
 
     QCOMPARE(::kill(static_cast<pid_t>(supervisor.processId()), SIGKILL), 0);
     QVERIFY(supervisor.waitForFinished(5000));
-    const QStringList names{"fg-data", "fg-ops", "fg-device", "fg-media", "fg-egress", "fg-core"};
+    const QStringList names{"fg-data", "fg-ops", "fg-discovery", "fg-media", "fg-egress", "fg-agent", "fg-core"};
     QTRY_VERIFY_WITH_TIMEOUT(([&] {
         for (const QString& name : names) {
             if (pidExists(modulePids.value(name))) return false;

@@ -8,7 +8,7 @@ JOBS="${FG_JOBS:-$(nproc)}"
 CMAKE="${CMAKE:-cmake}"
 CTEST="${CTEST:-ctest}"
 VALGRIND="${VALGRIND:-valgrind}"
-MODULES=(factoryguard-supervisor fg-core fg-data fg-device fg-media fg-ops fg-egress)
+MODULES=(factoryguard-supervisor fg-core fg-data fg-discovery fg-media fg-ops fg-egress fg-agent)
 MEMCHECK_OPTIONS="--leak-check=full --show-leak-kinds=definite,indirect --errors-for-leak-kinds=definite,indirect --error-exitcode=99"
 
 for command in "$CMAKE" "$CTEST" "$VALGRIND"; do

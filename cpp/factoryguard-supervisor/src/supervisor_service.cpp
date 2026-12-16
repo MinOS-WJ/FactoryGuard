@@ -89,8 +89,8 @@ QByteArray readExact(QLocalSocket& socket, qsizetype size, QDeadlineTimer& deadl
 
 int modulePriority(const QString& name) {
     static const QMap<QString, int> priorities{
-        {"fg-data", 10}, {"fg-ops", 20}, {"fg-device", 30}, {"fg-media", 40},
-        {"fg-egress", 50}, {"fg-core", 60}};
+        {"fg-data", 10}, {"fg-ops", 20}, {"fg-discovery", 30}, {"fg-media", 40},
+        {"fg-egress", 50}, {"fg-agent", 55}, {"fg-core", 60}};
     return priorities.value(name, 100);
 }
 
@@ -283,8 +283,9 @@ bool SupervisorService::loadManifest(const QString& path, QString* errorMessage,
 
     if (validation == ManifestValidation::Formal) {
         static const QStringList required{
-            QStringLiteral("fg-data"), QStringLiteral("fg-ops"), QStringLiteral("fg-device"),
-            QStringLiteral("fg-media"), QStringLiteral("fg-egress"), QStringLiteral("fg-core")};
+            QStringLiteral("fg-data"), QStringLiteral("fg-ops"), QStringLiteral("fg-discovery"),
+            QStringLiteral("fg-media"), QStringLiteral("fg-egress"), QStringLiteral("fg-agent"),
+            QStringLiteral("fg-core")};
         for (const QString& name : required) {
             if (!parsed.contains(name)) {
                 *errorMessage = QStringLiteral("formal manifest is missing required module: %1").arg(name);
@@ -292,7 +293,7 @@ bool SupervisorService::loadManifest(const QString& path, QString* errorMessage,
             }
         }
         if (parsed.size() != required.size()) {
-            *errorMessage = QStringLiteral("formal manifest contains modules outside the fixed six-module set");
+            *errorMessage = QStringLiteral("formal manifest contains modules outside the fixed seven-module set");
             return false;
         }
         for (auto it = parsed.cbegin(); it != parsed.cend(); ++it) {

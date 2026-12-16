@@ -13,16 +13,37 @@ bool supervisorMethodAllowed(const QString& method) {
     return method == "ping" || method == "version.get" || method == "doctor.get"
         || method == "system.health";
 }
+
+bool agentMethodAllowed(const QString& method) {
+    return method == "ping" || method == "version.get" || method == "doctor.get"
+        || method == "auth.context" || method == "authz.check"
+        || method == "incident.list" || method == "incident.detail"
+        || method == "provider.config.get" || method == "provider.config.set"
+        || method.startsWith("agent.");
+}
+
+bool egressMethodAllowed(const QString& method) {
+    return method == "ping" || method == "version.get" || method == "doctor.get"
+        || method == "provider.secret.lease";
+}
 }
 
 QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,const QJsonObject&,const PeerIdentity& caller,ProjectError& e){
     try {
         if (!caller.trusted) { e.code="FORBIDDEN"; e.message="untrusted internal caller"; return {}; }
+        currentCallerModule_ = caller.module;
         if (caller.module == "factoryguard-supervisor" && !supervisorMethodAllowed(method)) {
             e.code="FORBIDDEN"; e.message="supervisor is not allowed to call business methods"; return {};
         }
-        if (caller.module != "fg-core" && caller.module != "factoryguard-supervisor") {
+        if (caller.module != "fg-core" && caller.module != "factoryguard-supervisor"
+            && caller.module != "fg-agent" && caller.module != "fg-egress") {
             e.code="FORBIDDEN"; e.message="internal caller is not allowed to use the data socket"; return {};
+        }
+        if (caller.module == "fg-agent" && !agentMethodAllowed(method)) {
+            e.code="FORBIDDEN"; e.message="fg-agent is not allowed to call this data method"; return {};
+        }
+        if (caller.module == "fg-egress" && !egressMethodAllowed(method)) {
+            e.code="FORBIDDEN"; e.message="fg-egress is not allowed to call this data method"; return {};
         }
         if(method=="ping") return QJsonObject{{"pong",true},{"timestamp",now()}};
         if(method=="version.get") return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"schemaVersion","1.0"}};
@@ -88,12 +109,15 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
             }
             audit(requesterId,"SYSTEM_BACKUP","SYSTEM","database","SUCCESS");
             return QJsonObject{{"factoryguard",one},{"agentScheduler",two},{"backupId",stamp}};
-        }        if(method=="auth.bootstrap_status") return methodAuthBootstrapStatus(e);
+        }        if(method.startsWith("source_type.") || method.startsWith("source."))
+            return methodSources(method, params, e);
+        if(method.startsWith("ingress.")) return methodIngress(method, params, e);
+        if(method=="auth.bootstrap_status") return methodAuthBootstrapStatus(e);
         if(method=="auth.bootstrap_root") return methodAuthBootstrapRoot(params,e);
         if(method=="auth.login") return methodAuthLogin(params,e);
         if(method=="auth.validate") return methodAuthValidate(params,e);
         if(method=="auth.logout") return methodAuthLogout(params,e);
-        if(method.startsWith("authz.")) return methodAuthz(method,params,e);
+        if(method=="auth.context" || method.startsWith("authz.")) return methodAuthz(method,params,e);
         if(method.startsWith("user.")) return methodUsers(method,params,e);
         if(method.startsWith("topology.")) return methodTopology(method,params,e);
         if(method.startsWith("event.")) return methodEvents(method,params,e);

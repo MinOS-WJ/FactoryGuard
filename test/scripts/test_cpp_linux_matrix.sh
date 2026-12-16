@@ -2,12 +2,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MODULES=(factoryguard-supervisor fg-core fg-data fg-device fg-media fg-ops fg-egress)
+MODULES=(factoryguard-supervisor fg-core fg-data fg-discovery fg-media fg-ops fg-egress fg-agent)
 CMAKE="${CMAKE:-cmake}"
 CTEST="${CTEST:-ctest}"
 CXX="${CXX:-c++}"
 BUILD_ROOT="${FG_MATRIX_BUILD_ROOT:-$ROOT/test/build/linux-matrix}"
-EXPECTED_CTEST_COUNT="${FG_EXPECTED_CTEST_COUNT:-13}"
+EXPECTED_CTEST_COUNT="${FG_EXPECTED_CTEST_COUNT:-15}"
 JOBS="${FG_JOBS:-}"
 CTEST_TIMEOUT="${FG_CTEST_TIMEOUT:-180}"
 KEEP_BUILD=0
@@ -17,7 +17,7 @@ usage() {
   cat <<'HERE'
 Usage: test/scripts/test_cpp_linux_matrix.sh [--build-only] [--keep-build]
 
-Build all seven independent C++ projects from scratch and print the detected
+Build all eight independent C++ projects from scratch and print the detected
 distribution, compiler, CMake, Qt and FFmpeg versions. By default the script
 also runs CTest; --build-only performs the compile gate without tests. This
 gate intentionally does not use Node.js, Python, a pre-existing module build
@@ -30,7 +30,7 @@ Environment:
   CTEST                     CTest command (default: ctest)
   FG_JOBS                   parallel build jobs; defaults to CMake's choice
   FG_MATRIX_BUILD_ROOT      build root (default: test/build/linux-matrix)
-  FG_EXPECTED_CTEST_COUNT   required CTest count (default: 13)
+  FG_EXPECTED_CTEST_COUNT   required CTest count (default: 15)
   FG_CTEST_TIMEOUT          per-test timeout in seconds (default: 180)
 
 Options:

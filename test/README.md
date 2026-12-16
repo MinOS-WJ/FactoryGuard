@@ -1,7 +1,7 @@
 # FactoryGuard 测试与交付材料
 
 `test/` 是开发验证、自动化测试和可交付预编译包的唯一归档目录。它不属于
-产品运行时：安装后的七个 C++ 进程不会读取本目录，Python、Node.js、
+产品运行时：安装后的八个 C++ 进程不会读取本目录，Python、Node.js、
 Playwright、MediaMTX、合成视频和测试账号也不会进入 tar.gz 安装载荷。
 
 ## 目录约定
@@ -71,9 +71,9 @@ source test/scripts/activate_toolchain.sh
 
 门禁内容：
 
-1. 七个 C++ 工程在 `test/build/linux/` 独立 Release 构建并运行 CTest。
+1. 八个 C++ 工程在 `test/build/linux/` 独立 Release 构建并运行 CTest。
 2. Ruff 检查 `test/simulators/`。
-3. mypy 检查 15 个 Python 源文件。
+3. mypy 检查 16 个 Python 源文件。
 4. pytest 运行模拟器和黑盒工具单元测试。
 5. Vue/TypeScript 生产构建。
 
@@ -86,17 +86,25 @@ runtime/python-venv/bin/python -m mypy simulators
 runtime/python-venv/bin/python -m pytest -q simulators/tests
 ```
 
-期望当前基线：7/7 模块构建、14/14 CTest、Ruff 通过、mypy 15 个源文件通过、
+期望当前基线：8/8 模块构建、15/15 CTest、Ruff 通过、mypy 16 个源文件通过、
 pytest 46 项通过、Vue 构建通过。
 
 ## 黑盒与浏览器测试
 
-短时七进程全流程：
+短时八进程全流程：
 
 ```bash
 source test/scripts/activate_toolchain.sh
 test/runtime/python-venv/bin/python test/simulators/full_flow_smoke.py
 ```
+
+Phase 1 Source/Ingress 真实八进程黑盒：
+
+```bash
+test/runtime/python-venv/bin/python test/simulators/phase1_blackbox.py --bin-root /tmp/fg31-bins
+```
+
+该脚本验证 8 个真实产品进程、Source/凭据/Ingress、并发同 `messageId`、批量部分成功、限流 429、Discovery 候选、Provider Secret 单次租约和运行时 Secret/签名泄漏扫描。
 
 30 分钟四路稳定性观察：
 
@@ -108,7 +116,7 @@ sudo -n env \
   --hours 0.5 --interval 30 --base-url http://127.0.0.1:9995
 ```
 
-稳定性脚本要求七个产品进程、句柄数、四路 HLS、`/health`、`/api/ops/status`、
+稳定性脚本要求八个产品进程、句柄数、四路 HLS、`/health`、`/api/ops/status`、
 Agent 观测、证据下载、双库 integrity 和在线备份全部可观察；任一采样失败都会
 写入 `success=false`、`failures` 并以非零退出。报告位于
 `test/artifacts/stability/`，属于临时运行产物，不提交 Git。
@@ -119,7 +127,7 @@ Playwright 浏览器 E2E：
 ./test/scripts/test_web_e2e.sh
 ```
 
-E2E 会构建 Vue、启动隔离的七个 C++ 进程、MediaMTX、合成 RTSP、本地 mock
+E2E 会构建 Vue、启动隔离的八个 C++ 进程、MediaMTX、合成 RTSP、本地 mock
 AI Provider，并用 Chromium 验证登录、实时预览、AI Provider 保存、Agent 报告、
 规则降级和截图。mock Provider 使用测试内随机生成的密钥，只验证确定性代码链路，
 不代表真实企业 AI 服务。若要单独执行真实 Provider smoke，使用环境变量传递密钥，
@@ -134,7 +142,7 @@ OpenAI-compatible Provider 双模式矩阵：
 ./test/scripts/test_provider_matrix_linux.sh
 ```
 
-该脚本先执行 `verify_linux.sh` 生成七模块和 Vue 产物，再分别以 loopback mock
+该脚本先执行 `verify_linux.sh` 生成八模块和 Vue 产物，再分别以 loopback mock
 Provider 验证 `chat_completions`、`responses` 的成功探针、错误密钥、上游拒绝、
 自动规则降级、恢复、同键重放不重复调用 Provider，并扫描临时数据/运行目录中的
 密钥泄漏。矩阵还会检查 `factoryguard.db` 中 Provider 密钥为 `FGA1` 密文
@@ -196,8 +204,9 @@ test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 `.sha256` 清单为准，避免文档提交反过来改变最终包哈希。
 
 打包脚本使用 `test/build/package/`，成功后自动删除 staging 和构建输出。
-`--smoke` 会在 staging 载荷上启动七进程、检查 `/health` 和
-`/api/bootstrap/status`，再验证停止后的 PID/socket 回收。
+`--smoke` 会在 staging 载荷上启动八进程、检查 `/health` 和
+`/api/bootstrap/status`，再验证停止后的 PID/socket 回收。当前打包脚本与产物
+命名仍沿用 3.0 归档兼容路径；3.1 正式安装包与生命周期验收尚未执行。
 
 安装、监听地址修改、卸载备份与恢复说明见
 `packaging/linux/README.md` 和
@@ -210,18 +219,20 @@ FG_TARBALL_TEST_REPLACE_EXISTING=1 \
   ./test/scripts/test_tarball_lifecycle_linux.sh
 ```
 
-该脚本验证 `--no-start`、enabled/active 状态、监听地址/端口、七进程 READY、
+该脚本验证 `--no-start`、enabled/active 状态、监听地址/端口、八进程 READY、
 卸载前数据备份、SHA-256、完整清理、重装、恢复哨兵数据和恢复后启动。
 
 ## 结果边界
 
-当前已覆盖合成媒体、自动化 CTest、Python 单测、Vue 构建、Playwright、30 分钟
-稳定性和最终 clean tar.gz 的本机安装/卸载/恢复。升级/回滚、另一台干净主机和
-异常故障恢复仍不能由本机生命周期结果替代。以下验收仍未完成：
+3.0 归档已覆盖合成媒体、自动化 CTest、Python 单测、Vue 构建、Playwright、30 分钟
+稳定性和最终 clean tar.gz 的本机安装/卸载/恢复；3.0 归档结果不等同于 3.1 正式
+安装包验收。升级/回滚、另一台干净主机和异常故障恢复仍不能由本机生命周期结果替代。
+以下验收仍未完成：
 
 - 两小时稳定性；
 - 真实摄像头和厂商 ONVIF/GB/T 28181 矩阵；
 - 真实企业 AI Provider、SMTP 和短信网关；
 - 另一台干净 Ubuntu 26.04 主机上的安装、监听变更、卸载备份和恢复；
+- 3.1 正式安装包与生命周期回归；
 - tar.gz 升级、回滚和自动升级；
 - 磁盘满、WAL 写满、模块服务端半关闭、慢客户端背压和 supervisor 自身故障。
