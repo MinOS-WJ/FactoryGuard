@@ -1,12 +1,12 @@
 # FactoryGuard Ingress v1 契约
 
-- 状态：`DRAFT / TARGET / NOT IMPLEMENTED`
+- 状态：`IMPLEMENTED / PHASE 1`（HMAC/Ingress/原始消息箱/幂等/批量/限流）；mTLS 客户端证书验证为 `TARGET / NOT IMPLEMENTED`（当前 fail-closed）
 - 契约版本：`factoryguard.ingress/v1`
 - 冻结日期：2026-12-15
-- 适用阶段：3.1 Phase 0
-- 提供者：`fg-core`（唯一外部 HTTP 入口）；凭据、签名校验、Nonce 去重和原始消息落库由 `fg-data` 执行
-- 关联：`http-api-v2-draft.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`error-codes.md`、`../docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`
-- 当前事实：本文定义 3.1 目标契约和行为边界，3.1 业务实现尚未开始；任何未在后续 CTest、黑盒报告和实现状态文档中记录的条目均不得视为已实现。
+- 适用阶段：3.1 Phase 1（规范化、标准事件、规则和统一险情仍属 Phase 2+）
+- 提供者：`fg-core`（唯一外部 HTTP 入口）；凭据解密、HMAC、时间窗、Nonce 去重、幂等和原始消息落库由 `fg-data` 执行
+- 关联：`http-api-v2-draft.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`error-codes.md`、`../docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`、`../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`
+- 当前事实：Phase 1 已实现并验证单条/批量 Ingress、HMAC-SHA256 常量时间校验、时间窗、Nonce 去重、`messageId` 幂等/冲突、并发唯一约束、Source/Site/Area 绑定、按 Source 限流和原始消息箱；Phase 2 的规范化、标准事件、规则和后续状态机仍为 `TARGET / NOT IMPLEMENTED`。
 
 ## 1. 目的与范围
 
@@ -203,7 +203,7 @@ rawBody
 - HMAC 比较必须使用常量时间算法。
 - 默认允许的时间偏差为 ±300 秒；可通过配置收紧或放宽，但不得关闭时间窗校验。
 - `X-FG-Nonce` 为 16–128 个安全 ASCII 字符；在有效时间窗内，同一 Source 的同一 Nonce 只允许使用一次。
-- 可选 `allowedCidrs` 和 `mTLS` 指纹在启用时作为额外门禁；任一不满足返回 `401` 或 `403`。
+- 可选 `allowedCidrs` 和 `mTLS` 指纹在启用时作为额外门禁；任一不满足返回 `401` 或 `403`。Phase 1 当前实现 `allowedCidrs`；`mTLS` 客户端证书验证尚未实现，配置 `mtlsFingerprint` 的凭据按 fail-closed 拒绝。
 - Secret 与签名不得出现在响应、日志、审计摘要、前端事件或错误详情中。
 
 ### 6.3 秘密与职责边界
@@ -307,7 +307,7 @@ receipt 查询返回处理状态（`RECEIVED`、`VALIDATED`、`NORMALIZED`、`PR
 
 ## 11. Phase 1 实现门禁
 
-以下条件全部满足后，才能把本契约的对应条目从 `TARGET / NOT IMPLEMENTED` 改为 `IMPLEMENTED`：
+以下 Phase 1 条件已满足并据此将对应条目标记为 `IMPLEMENTED / PHASE 1`；`mTLS` 客户端证书验证不计入通过的 Phase 1 子集，继续保持 `TARGET` 和 fail-closed：
 
 - SourceType / Source / Point / 凭据注册、轮换、停用和健康查询；
 - HMAC 正确/错误、过期 timestamp、重复 Nonce、合法重试、跨 Source ID、Site/Area 越界、未知 SourceType、未声明 Point、单位错误、值越界、超长扩展字段、未知顶层字段等负向测试全部通过；
@@ -315,3 +315,15 @@ receipt 查询返回处理状态（`RECEIVED`、`VALIDATED`、`NORMALIZED`、`PR
 - 原始消息先落库、幂等和并发保护有自动测试；
 - `fg-core` 不接触 Source Secret 明文、日志不包含 Secret/签名/raw body 有静态和运行时检查；
 - 构建、CTest、黑盒与文档状态同步更新。
+
+
+## 12. Phase 1 实现与验证记录
+
+2026-12-16 已在 8 进程运行时上通过：
+
+- 8/8 clean 构建与 15/15 CTest；
+- `test/simulators/phase1_blackbox.py` 真实 8 进程黑盒；
+- 3.0 `full_flow_smoke.py` 与 Playwright E2E 回归；
+- Secret/签名/raw body 的响应、审计、日志和运行时文件泄漏检查。
+
+实现细节、命令、证据和未实现项见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md)。

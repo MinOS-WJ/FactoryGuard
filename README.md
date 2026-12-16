@@ -1,18 +1,30 @@
 # FactoryGuard 智守 3.1（开发中）
 
-FactoryGuard 智守 3.1 面向 Linux x86_64，是 FactoryGuard 3.0 产品的下一阶段：在纯 C++ 七进程底座上，将系统从“视频监控中心”升级为“多源工业安全事件接入、关联研判和人工处置平台”。
+FactoryGuard 智守 3.1 面向 Linux x86_64，是 FactoryGuard 3.0 产品的下一阶段：在纯 C++ 八进程底座上，将系统从“视频监控中心”升级为“多源工业安全事件接入、关联研判和人工处置平台”。3.0 归档仍保留七进程/`fg-device` 历史基线；3.1 的八进程架构由 `fg-discovery`（数据源发现，原 `fg-device`）和独立 `fg-agent` 组成。
 
 - **当前分支**：`develop`，FactoryGuard 3.1 活跃开发。
-- **当前阶段**：Phase 0 已完成，Phase 1（Source 注册与 Ingress 接收）尚未开始。
+- **当前阶段**：Phase 0 已完成；Phase 1（Source 注册与 Ingress 接收）已实现并通过门禁（2026-12-16）；Phase 2 尚未开始。
 - **3.0 归档**：`master:3.0/`，源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`；3.0 开发已结束。
-- **当前代码基线**：本分支仍保留 3.0 的 C++/Vue/测试实现作为 3.1 改造起点；除 Phase 0 文档和契约外，3.1 的多源接入、遥测、规则、统一险情和 AI 辅助业务均**尚未实现**。
+- **当前代码基线**：Phase 1 的 8 进程架构、fg-data 前向迁移、Source/SourceType/凭据/健康、Ingress 认证/幂等/原始消息箱、fg-core HTTP 编排和独立 fg-agent 已实现并验证；遥测样本、标准事件、规则、统一险情和 AI 辅助仍**尚未实现**。
 - **正式运行与预编译基线**：Ubuntu 26.04 LTS x86_64；Ubuntu 24.04 LTS 仅保留为最低源码兼容构建基线。
 
 详细边界见 [`3.1 设计基线`](docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md) 和 [`3.0 Linux 平台支持基线`](docs/architecture/FactoryGuard_智守3.0_Linux平台支持基线.md)。
 
 ## 当前状态
 
-### 3.1 Phase 0（已完成）
+### 3.1 Phase 1（已完成，2026-12-16）
+
+Phase 1 已按确认的 8 进程架构实现并通过门禁：
+
+- `fg-data`：V2 前向迁移、SourceType/Source/Point/源码凭据加密、Source 健康、`ingress_message`/`ingress_nonce`、HMAC/时间窗/Nonce/幂等/冲突/限流和批量接收；旧表 `NOT NULL` 约束未修改（留待 Phase 3）。
+- `fg-core`：SourceType/Source/凭据/健康/发现 HTTP 编排与 `/api/ingress/v1/*` 路由；不读取或解密已存 Source Secret。
+- `fg-discovery`：发现摄像头/传感器等数据源候选，可改名，注册后 `sourceId` 稳定。
+- `fg-agent`：独立固定快照 Agent、报告和问句服务；`fg-core` 只做转发和 WebSocket 通知。
+- 验证：8/8 clean 构建、15/15 CTest、Phase 1 真实 8 进程黑盒、3.0 full-flow smoke、Playwright 1/1、Ruff/mypy/pytest（46 passed）和 Vue 生产构建通过。
+
+详细实现、命令和未验证项见 [`docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`](docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md)。
+
+### 3.1 Phase 0（已完成，历史记录）
 
 Phase 0 只产出契约、迁移设计和架构基线，不写 3.1 业务代码：
 
@@ -28,9 +40,13 @@ Phase 0 只产出契约、迁移设计和架构基线，不写 3.1 业务代码�
 - [`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`](docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md)
 - [`contracts/README.md`](contracts/README.md)
 
+### 3.1 Phase 2+（未开始 / TARGET / NOT IMPLEMENTED）
+
+`telemetry_sample`、`standard_event`、确定性阈值/持续时间/两源规则、统一险情、人工上报、无状态 AI 辅助和 Phase 3 旧表 `NOT NULL` 重建均未开始；在对应门禁通过前不得进入或宣称完成。
+
 ### 3.0 归档基线（历史事实）
 
-3.0 已归档到 `master:3.0/`。产品后端为纯 C++ 七进程总分结构：
+3.0 已归档到 `master:3.0/`。其历史产品后端为纯 C++ 七进程总分结构（3.1 已演进为八进程，见上）：
 
 ```text
 factoryguard-supervisor
@@ -53,14 +69,15 @@ factoryguard-supervisor
 ## 仓库目录
 
 ```text
-contracts/                      3.0 当前契约、历史 v1 与 3.1 Phase 0 目标契约
+contracts/                      3.0 历史/当前契约、历史 v1 与 3.1 阶段契约
 cpp/factoryguard-supervisor/    生命周期管理
 cpp/fg-core/                    唯一外部 HTTP/WS 入口和业务编排
 cpp/fg-data/                    唯一 SQLite 模块
-cpp/fg-device/                  设备协议、发现与媒体票据
+cpp/fg-discovery/               数据源发现、ONVIF/RTSP 控制与媒体票据
 cpp/fg-media/                   libav、HLS、录像与 MP4 证据
 cpp/fg-ops/                     主机指标与模块健康
 cpp/fg-egress/                  LLM/Webhook/SMTP/短信 allow-list 出口
+cpp/fg-agent/                   独立固定快照 Agent、报告和问句服务
 web/                            Vue 3 + TypeScript + Vite 控制台
 packaging/linux/                tar.gz 安装器、卸载器和 systemd 载荷
 scripts/                        产品启动、停止、预检和 tar.gz 打包入口
@@ -103,7 +120,7 @@ python --version
 
 ## 构建与基础门禁
 
-七工程统一构建到 `test/build/linux/`，避免在各模块源码目录遗留构建垃圾：
+八工程统一构建到 `test/build/linux/`，避免在各模块源码目录遗留构建垃圾：
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
@@ -113,11 +130,11 @@ source test/scripts/activate_toolchain.sh
 
 门禁包括：
 
-1. 七个独立 C++ 工程的 Release 构建和既有 CTest。
-2. Ruff、mypy 和 pytest。
+1. 八个独立 C++ 工程的 Release 构建和 15/15 CTest（Phase 1 clean 构建已验证 8/8 工程）。
+2. Ruff、mypy 和 pytest（当前 46 passed）。
 3. Vue/TypeScript 生产构建。
 
-Phase 0 基线在 3.0 提交 `735c90a6daa3a598f409e15e2176f448cb6e7001` 上为 `14/14` CTest、Ruff/mypy 通过、`46 passed` Python 测试和 Vue 生产构建通过。该结果只证明既有 3.0 基线通过，不代表 3.1 业务已实现；本轮未执行项见 [`3.1 Phase 0 基线`](docs/architecture/FactoryGuard_智守3.1_Phase0基线.md)。
+Phase 0 基线在 3.0 提交 `735c90a6daa3a598f409e15e2176f448cb6e7001` 上为 `14/14` CTest、Ruff/mypy 通过、`46 passed` Python 测试和 Vue 生产构建通过；Phase 1 已于 2026-12-16 在 8 进程构型上通过 15/15 CTest、真实黑盒、3.0 回归和 Playwright E2E。详见 [`3.1 Phase 1 实现与验证`](docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md)。
 
 单独执行 Python 检查：
 
@@ -131,14 +148,15 @@ python -m pytest -q simulators/tests
 
 ## 短时全流程与 Playwright
 
-短时七进程黑盒流程：
+短时八进程黑盒流程：
 
 ```bash
 source test/scripts/activate_toolchain.sh
 test/runtime/python-venv/bin/python test/simulators/full_flow_smoke.py
+test/runtime/python-venv/bin/python test/simulators/phase1_blackbox.py --bin-root /tmp/fg31-bins
 ```
 
-前端 E2E 会构建 Vue，启动隔离的七个 C++ 进程、MediaMTX、合成 RTSP 和 loopback mock AI Provider，再由 Playwright Chromium 验证登录、实时预览、Provider 保存、Agent 报告和规则降级：
+前端 E2E 会构建 Vue，启动隔离的八个 C++ 进程、MediaMTX、合成 RTSP 和 loopback mock AI Provider，再由 Playwright Chromium 验证登录、实时预览、Provider 保存、Agent 报告和规则降级：
 
 ```bash
 ./test/scripts/test_web_e2e.sh

@@ -1,26 +1,27 @@
 # Agent Snapshot and Report Contract v1
 
-- 状态：`PARTIAL IMPLEMENTATION / C++ MIGRATION`
+- 状态：`IMPLEMENTED FOR FIXED SNAPSHOT/REPORT / FG-AGENT PROCESS`；3.1 AI 辅助不在本契约范围内，继续 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`agent-snapshot/v1`
 - 冻结日期：2026-11-30
 - 关联：`ipc-v2-draft.md`、`http-api-v2-draft.md`
-- 当前事实：本契约冻结固定快照、固定提示词、固定 JSON、validator、规则降级和持久化语义。实现状态必须由 CTest、黑盒报告和状态文档单独证明；未执行的 LLM、真实数据源或端到端验证不得写成通过。
+- 当前事实：固定快照、固定提示词、固定 JSON、validator、规则降级和持久化语义已实现；3.1 将 Agent 从 `fg-core` 拆为独立 `fg-agent` 进程，`fg-core` 只负责入口校验、路由转发、WebSocket 通知和浏览器会话边界。实现状态必须由 CTest、黑盒报告和状态文档单独证明；未执行的 LLM、真实数据源或端到端验证不得写成通过。
 
 ## 1. 设计结论
 
 FactoryGuard Agent 不是自主查询代理，而是一个受控报告流水线：
 
 ```text
-fg-core SnapshotBuilder
+fg-core 入口校验、路由转发
+  -> fg-agent SnapshotBuilder
   -> 固定 AgentSnapshot
   -> PromptRenderer
-  -> fg-egress LLM
+  -> fg-egress LLM（fg-agent 按白名单调用）
   -> ReportValidator
-  -> fg-data 保存报告
+  -> fg-data 保存报告（fg-agent 按白名单调用）
   -> fg-core WebSocket 通知
 ```
 
-Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访问、设备控制、用户切换或自动处置能力。LLM 每次只接收 `fg-core` 已经构建并授权的快照。
+Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访问、设备控制、用户切换或自动处置能力。LLM 每次只接收 `fg-agent` 已通过 `fg-data` 权限上下文构建并授权的快照。`fg-agent` 仅可按 `ipc-v2-draft.md` 第 7.6 节的白名单调用 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops` 和 `fg-egress`，不经过 `fg-core` 转发内部只读调用，也不得访问 SQLite、媒体文件或外部网络。
 
 ## 2. AgentSnapshot
 
@@ -73,14 +74,14 @@ Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访
 
 约束：
 
-- `snapshotId` 由 `fg-core` 在每次 Agent 运行开始时生成一次随机 UUID，之后原样贯穿 `agent.run.begin`、`AgentSnapshot`、`Report`、`agent.report_create` 和 `agent.run.finish`。快照构建器只接收并校验该 ID，不得自行生成第二个 ID。`factId` 在单次快照内唯一且稳定。
+- `snapshotId` 由 `fg-agent` 在每次 Agent 运行开始时生成一次随机 UUID，之后原样贯穿 `agent.run.begin`、`AgentSnapshot`、`Report`、`agent.report_create` 和 `agent.run.finish`。快照构建器只接收并校验该 ID，不得自行生成第二个 ID。`factId` 在单次快照内唯一且稳定。
 - `siteId` 必须属于请求者已授权场所。
-- `permissionKeys` 是 `fg-core` 根据当前会话计算的授权事实，不是 LLM 可修改的字段。
-- 每个事实只能来自 `fg-data`、`fg-device`、`fg-media`、`fg-ops` 中一个明确来源。
-- `fg-core` 必须为四个业务来源分别传入明确的采集成功标志；未成功采集的来源只写入 `coverage.missingSources`，不得生成 `0` 会话、`0` 设备、`0` 险情或其它默认“正常”事实。
-- 一次运行的 `agent.run.begin` 成功后，任何异常路径都必须尝试 `agent.run.finish` 并记录 `FAILED`，不得留下永久 `RUNNING` 记录。
+- `permissionKeys` 是 `fg-agent` 通过 `fg-data` 的 `auth.context` 获取的授权事实，不是 LLM 可修改的字段。
+- 每个事实只能来自 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops` 中一个明确来源。
+- `fg-agent` 必须为四个业务来源分别传入明确的采集成功标志；未成功采集的来源只写入 `coverage.missingSources`，不得生成 `0` 会话、`0` 数据源、`0` 险情或其它默认“正常”事实。
+- 一次运行的 `agent.run.begin` 成功后，`fg-agent` 在异常路径必须尝试 `agent.run.finish` 并记录 `FAILED`，不得留下永久 `RUNNING` 记录。
 - 规则报告与 LLM 报告必须通过同一个 ReportValidator。`generatedBy` 为 `rules` 时同样不得引用快照外事实。
-- `coverage.missingSources` 只使用固定来源名 `fg-data`、`fg-device`、`fg-media`、`fg-ops`；条数截断和快照大小截断写入 `coverage.notes`，同时令 `coverage.complete=false`。
+- `coverage.missingSources` 只使用固定来源名 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops`；条数截断和快照大小截断写入 `coverage.notes`，同时令 `coverage.complete=false`。
 - 快照不得包含密码、令牌、设备凭据、完整媒体路径、SQL、内部 URL 密钥或未授权对象。
 - 快照总大小上限 512 KiB；超出时按固定优先级截断，在 `coverage.notes` 中显式注明，并令 `coverage.complete=false`。
 - `coverage.complete=false` 时不得让 LLM 推断缺失数据不存在，只能描述“未覆盖”。
@@ -92,7 +93,7 @@ Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访
 1. 当前场所在窗口内未关闭险情，按严重度、更新时间排序，最多 50 条。
 2. 高/紧急险情的证据状态，最多 20 条。
 3. 模块健康与关键 `/proc` 指标，最多 10 个模块。
-4. 设备健康汇总，不包含设备地址和凭据。
+4. 数据源与设备健康汇总（由 `fg-discovery` 提供），不包含设备地址和凭据。
 5. 录像与媒体健康汇总，不包含文件路径。
 6. 当前用户授权范围和快照覆盖说明。
 
@@ -213,7 +214,7 @@ agent.task_upsert
 - 不提供 `agent.tool_*`、`agent.context.*`、任意 prompt、SQL、URL 或文件查询方法。HTTP 运行入口也只接受固定 `reportType`/`siteId`，请求者由 `fg-core` 注入。
 
 上述方法名是 v1 与 v2 共用的固定持久化契约。legacy `agent.tool_*` 与
-`agent.context.*` 不属于该契约，任何模块都不得转发或兼容这些方法。
+`agent.context.*` 不属于该契约，任何模块都不得转发或兼容这些方法。`fg-core` 只向 `fg-agent` 转发固定 `agent.run`、`agent.chat`、查询和 Provider 路由；`fg-agent` 再按白名单调用 `fg-data` 的 `agent.*` 持久化方法。
 
 ## 9. 审计要求
 

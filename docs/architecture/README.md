@@ -1,10 +1,10 @@
 # FactoryGuard 智守架构文档索引
 
 > 文档版本：V1.1
-> 修订日期：2026-12-15
+> 修订日期：2026-12-16
 > 当前分支：`develop`（FactoryGuard 3.1 活跃开发）
 > 3.0 归档：`master:3.0/`（源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`）
-> 当前状态：3.1 Phase 0 契约、迁移设计和基线记录已完成；Phase 1 尚未开始，3.1 业务未实现。3.0 的短时视频主链和已有验证记录保留为历史基线；两小时稳定性、真实摄像头和完整产品门禁仍未通过
+> 当前状态：3.1 Phase 1（8 进程、Source/Ingress、fg-data V2 迁移和 fg-agent 独立）已完成并通过门禁；Phase 2 尚未开始。3.0 的短时视频主链和已有验证记录保留为历史基线；两小时稳定性、真实摄像头、mTLS 客户端证书、Source 管理 UI 和完整产品门禁仍未通过
 
 `docs/architecture/` 不是一组互相复述的长文档，而是按决策、业务、状态、安全、部署和实施计划分工。发生冲突时，按本文第 2 节的职责边界选择唯一事实来源。
 
@@ -13,12 +13,13 @@
 ### 3.1 活跃开发基线
 
 1. 本文：先了解文档职责、版本状态和当前基线。
-2. [`FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`](FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)：七进程边界、模块责任、Ingress/Source 安全、确定性规则、无状态 AI、范围和阶段门禁。
-3. [`FactoryGuard_智守3.1_SQLite迁移设计.md`](FactoryGuard_智守3.1_SQLite迁移设计.md)：迁移前备份、事务化迁移、旧表调整、校验、回滚测试和保留策略。
-4. [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)：Phase 0 产出、基线验证结果、未执行项和 Phase 1 入口。
-5. [`contracts/README.md`](../../contracts/README.md)：3.0 当前契约与 3.1 `DRAFT / TARGET / NOT IMPLEMENTED` 目标契约索引。
-6. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
-7. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
+2. [`FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`](FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)：八进程边界、模块责任、Ingress/Source 安全、确定性规则、无状态 AI、范围和阶段门禁。
+3. [`FactoryGuard_智守3.1_SQLite迁移设计.md`](FactoryGuard_智守3.1_SQLite迁移设计.md)：Phase 1 前向迁移、迁移前备份、事务化迁移、旧表调整、校验、回滚测试和保留策略。
+4. [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)：Phase 1 实际实现、CTest/黑盒/回归验证结果和未实现项。
+5. [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)：Phase 0 历史产出、基线验证结果和 Phase 1 入口。
+6. [`contracts/README.md`](../../contracts/README.md)：3.0 历史/当前契约、Phase 1 已实现契约和 Phase 2+ `DRAFT / TARGET / NOT IMPLEMENTED` 契约索引。
+7. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
+8. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
 
 ### 3.0 历史实现与归档参考
 
@@ -41,8 +42,9 @@
 | --- | --- | --- |
 | 本文 | 导航、版本状态和文档职责 | 详细状态表、业务状态机 |
 | `FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md` | 3.1 架构、职责、安全边界、AI 边界、范围和阶段门禁 | 逐项实现完成表、部署教程 |
-| `FactoryGuard_智守3.1_SQLite迁移设计.md` | 3.1 数据迁移、备份、事务、校验、回滚和保留策略 | 当前迁移已执行结论 |
-| `FactoryGuard_智守3.1_Phase0基线.md` | Phase 0 产出、已执行验证和未执行项 | 3.1 业务实现说明 |
+| `FactoryGuard_智守3.1_SQLite迁移设计.md` | 3.1 数据迁移、备份、事务、校验、回滚和保留策略 | Phase 2/3 迁移结果 |
+| `FactoryGuard_智守3.1_Phase1实现与验证.md` | Phase 1 实现、自动测试、黑盒和回归证据 | Phase 2+ 实现说明 |
+| `FactoryGuard_智守3.1_Phase0基线.md` | Phase 0 产出、已执行验证和未执行项（历史快照） | 3.1 当前业务实现说明 |
 | `contracts/README.md` | 当前契约、历史契约和 3.1 目标契约索引 | 业务状态机全文 |
 | `ADR-001-pure-cpp-backend.md` | 已接受的结构决策、替代方案和后果 | 最新构建结果、逐路由状态 |
 | `../decisions/README.md` | 决议编号、理由、证据边界和替代项 | 逐路由状态、会议纪要 |
@@ -51,25 +53,26 @@
 
 ## 3. 当前架构基线
 
-产品运行时仍是七个独立 C++ 进程，不包含 Python：
+3.1 产品运行时已确认采用八个独立 C++ 进程，不包含 Python（3.0 归档继续保留七进程历史记录）：
 
 ```text
 factoryguard-supervisor
 ├── fg-core      唯一外部 HTTP/WS、Ingress 编排、业务编排、HLS/证据代理、无状态 AI 编排
 ├── fg-data      唯一 SQLite、权限、险情、审计、Source 凭据密文、原始消息箱、规则与 AI 运行
-├── fg-device    摄像头协议、发现、媒体票据
+├── fg-discovery 摄像头/传感器等数据源发现候选、ONVIF/RTSP 控制、媒体票据
 ├── fg-media     RTSP/RTP、系统 libav、录像、HLS、MP4、媒体/证据文件
 ├── fg-ops       Linux /proc、主机指标、健康快照和阈值
-└── fg-egress    LLM、Webhook、SMTP、短信、URL allow-list
+├── fg-egress    LLM、Webhook、SMTP、短信、URL allow-list 与 fg-data Secret 租约
+└── fg-agent     独立固定快照 Agent、报告、问句和受控 LOOKUP/validator
 ```
 
 不可突破的边界：
 
 - supervisor 只管理生命周期，不代理业务请求。
 - `fg-core` 是唯一外部业务 HTTP 入口和业务编排节点；3.1 的机器 Ingress 也由该入口提供，不新增 `fg-ingress`。
-- 业务模块只通过受权限保护的 Linux Unix Domain Socket 与 `fg-core` 形成星型通信，不直接调用、不共享源码、不共享内存、不共享编译接口库。
+- 业务模块主要通过受权限保护的 Linux Unix Domain Socket 与 `fg-core` 形成星型通信；经过白名单，`fg-agent` 可调用 `fg-data`/`fg-discovery`/`fg-media`/`fg-ops`/`fg-egress` 的明确方法，`fg-egress` 可向 `fg-data` 申请单次 Provider Secret 租约；不共享源码、不共享内存、不共享编译接口库。
 - 只有 `fg-data` 打开 SQLite；Source 凭据解密、HMAC 校验、Nonce 去重和原始消息落库由 `fg-data` 执行。
-- 只有 `fg-media` 读取媒体/证据文件并直接链接系统 libav；只有 `fg-device` 接摄像头协议；只有 `fg-egress` 发起 LLM、Webhook、SMTP 和短信出站。
+- 只有 `fg-media` 读取媒体/证据文件并直接链接系统 libav；只有 `fg-discovery` 接摄像头/数据源发现协议；只有 `fg-egress` 发起 LLM、Webhook、SMTP 和短信出站；`fg-agent` 不打开 SQLite、不读取媒体、不直连摄像头。
 - Python 只允许用于 `test/simulators/`、黑盒测试和开发验证，不属于产品进程树或产品网络路径。
 - 3.0 固定快照 Agent 和固定意图问询维持原边界；3.1 AI 辅助同样是无状态固定上下文流程，不存在聊天历史、tool schema、tool-call loop、自主查询、身份切换、自动通知或自动处置。
 
@@ -79,7 +82,7 @@ factoryguard-supervisor
 
 产品正式运行与预编译交付基线为 **Ubuntu 26.04 LTS x86_64**；Ubuntu 24.04 LTS 仅保留为最低源码兼容构建基线。Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在本阶段支持范围内。历史 3.0 预编译 tar.gz 的目录、安装器和卸载备份设计仍见 [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md) 与 `packaging/linux/`；3.1 尚未生成新的正式安装包。
 
-兼容构建通过 `test/scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由 `test/scripts/test_cpp_linux_matrix.sh --build-only` 在全新目录配置并编译七个独立工程。完整测试统一运行 `test/scripts/verify_linux.sh`，常规构建输出到 `test/build/linux/`，不向产品源码目录写入构建垃圾。
+兼容构建通过 `test/scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由 `test/scripts/test_cpp_linux_matrix.sh --build-only` 在全新目录配置并编译八个独立工程。完整测试统一运行 `test/scripts/verify_linux.sh`，常规构建输出到 `test/build/linux/`，不向产品源码目录写入构建垃圾。
 
 3.0 归档前最终交付物为：
 
@@ -98,7 +101,7 @@ test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 - `PARTIAL` 或“部分实现”：主路径存在，但契约、测试、错误处理或现场验证不完整。
 - `TARGET` 或“目标”：只有设计，不得作为当前能力宣称。
 - `NOT RUN` 或“未执行”：本轮没有可复现验证结果。
-- `DRAFT / TARGET / NOT IMPLEMENTED`：3.1 Phase 0 目标契约的统一状态；在对应阶段门禁通过前不得改为已实现。
+- `DRAFT / TARGET / NOT IMPLEMENTED`：3.1 Phase 2+ 目标契约和未完成条目的统一状态；在对应阶段门禁通过前不得改为已实现。
 
 维护规则：
 

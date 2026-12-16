@@ -1,7 +1,8 @@
 # FactoryGuard 智守 3.1 Phase 0 基线
 
-> 状态：`COMPLETED FOR PHASE 0 DOCUMENTATION / 3.1 BUSINESS NOT IMPLEMENTED`
+> 状态：`COMPLETED FOR PHASE 0 DOCUMENTATION / 3.1 BUSINESS NOT IMPLEMENTED`（历史快照）
 > 编写日期：2026-12-15
+> 后续状态：Phase 1 已于 2026-12-16 实现并通过门禁，当前事实见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)；本文件不重写为 Phase 1 结果。
 > 基线提交：`735c90a6daa3a598f409e15e2176f448cb6e7001`
 > 3.0 归档位置：`master:3.0/`
 > 3.1 活跃分支：`develop`

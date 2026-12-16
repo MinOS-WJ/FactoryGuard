@@ -1,10 +1,10 @@
 # FactoryGuard HTTP/WebSocket API v2 Draft
 
-- 状态：`PARTIAL IMPLEMENTATION / DRAFT`
+- 状态：`PARTIAL IMPLEMENTATION / DRAFT`；3.1 Phase 1 Source/Ingress 路由为 `IMPLEMENTED / PHASE 1`，Phase 2+ 路由为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`http/v2`
 - 冻结日期：2026-11-30
 - 提供者：`fg-core`
-- 当前事实：本文冻结 `fg-core` 的系统、Agent、Provider 和 WebSocket 目标语义；实现完成度必须以 CTest、黑盒报告和 `docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md` 为准。未执行的验证不得写成通过。
+- 当前事实：本文冻结 `fg-core` 的系统、Agent、Provider、WebSocket 和 3.1 Phase 1 Source/Ingress 路由语义；实现完成度必须以 CTest、黑盒报告、[`3.1 Phase 1 实现与验证`](../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md) 和 3.0 历史状态文档为准。未执行的验证不得写成通过。
 
 本文冻结 v2 目标，并记录当前迁移中的实现边界。浏览器只访问 `fg-core`，不直接访问任何 C++ 模块、Unix Domain Socket、SQLite、媒体目录或摄像头地址。未实现的条目不得因本文件存在而被视为已通过验收。
 
@@ -107,8 +107,8 @@ HLS 响应：
 | POST | `/api/ops/modules/{name}/restart` | root |
 
 非 root 的 ops 状态响应必须裁剪主机名、绝对路径、进程命令行和其他敏感字段。
-`fg-core` 的 `/health` 聚合 `fg-data`、`fg-device`、`fg-media`、`fg-ops`、
-`fg-egress`、supervisor 和自身状态；任一必备模块不可用时总体状态为
+`fg-core` 的 `/health` 聚合 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops`、
+`fg-egress`、`fg-agent`、supervisor 和自身状态（共八个产品进程）；任一必备模块不可用时总体状态为
 `DEGRADED`，但健康接口本身仍返回可解析的逐模块结果。
 模块重启只能通过 supervisor 管理 socket 发起，浏览器不得指定可执行文件、参数、PID 或信号。
 
@@ -129,7 +129,7 @@ HLS 响应：
 | GET | `/api/agent/notifications/email/{id}` | `agent.notification.draft` + draft owner/scope |
 | POST | `/api/agent/notifications/email/send` | `agent.notification.send`; `fg-data` additionally checks `agent.report.view` and `integration.smtp.send` |
 
-当前状态：三个 Provider 路由均已接入 `fg-core`，并有字段白名单、权限、CSRF、密钥脱敏和连接测试夹具。固定快照报告可以调用 `egress.llm.complete`，非法或不可用输出降级为规则报告。邮件草稿、查询和确认发送路由已接入 `fg-core`，并由 C++ selftest 覆盖创建、内容自审核、一次性令牌、幂等确认、Outbox 成功/拒绝/超时、状态持久化和事件脱敏；这仍不等于真实企业 SMTP 或现场投递已验收。
+当前状态：三个 Provider 路由均已接入 `fg-core`，并有字段白名单、权限、CSRF、密钥脱敏和连接测试夹具；固定快照 Agent 路由由 `fg-core` 转发给独立 `fg-agent`。`fg-agent` 构建固定快照并通过白名单调用 `fg-egress` 的 `egress.llm.complete`，非法或不可用输出降级为规则报告，再通过 `fg-data` 持久化；`fg-core` 只负责入口校验、路由和 WebSocket 通知。邮件草稿、查询和确认发送路由已接入 `fg-core`，并由 C++ selftest 覆盖创建、内容自审核、一次性令牌、幂等确认、Outbox 成功/拒绝/超时、状态持久化和事件脱敏；这仍不等于真实企业 SMTP 或现场投递已验收。
 
 邮件草稿请求只允许 `reportId`、`templateId`、`recipients`。`fg-core` 从已发布报告生成 subject/body，浏览器不能覆盖正文、审核结果或内容哈希。GET 只返回白名单字段，不返回确认令牌、令牌摘要、请求者或 SMTP 配置。确认请求只允许 `draftId`、`contentHash`、`confirmationToken`、`idempotencyKey`；成功响应只表示 `CONFIRMED` 且已入队，不得返回或展示 `SENT`。
 
@@ -141,7 +141,7 @@ HLS 响应：
 
 `POST /api/agent/reports/run` 必须携带 HTTP 头 `Idempotency-Key`。键长度为 8–128，且只能包含 `[A-Za-z0-9:._-]`；缺失或含非法字符均返回 `400`。HTTP 解析器按协议去除头值外围可选空白后，应用仍校验规范化值的长度和字符集。`reportType` 只能是 `situation`。请求对象只允许 `reportType`、`siteId` 两个字段；出现任意额外字段（包括 history、tool、query、SQL、URL、requesterUserId、userId 或其他身份字段）一律返回 `400`。请求者身份只能由 `fg-core` 根据当前会话注入，浏览器不得覆盖。
 
-`fg-core` 对规范化后的 `{reportType,siteId}` 计算 SHA-256 `requestHash`，并把键、哈希和请求者身份一并传给 `fg-data`。同一请求者、同一 `Idempotency-Key` 的语义固定如下：
+`fg-core` 对规范化后的 `{reportType,siteId}` 计算 SHA-256 `requestHash`，并把键、哈希和会话注入的请求者身份一并转发给 `fg-agent`；`fg-agent` 再以相同字段调用 `fg-data` 的 `agent.run.begin`。同一请求者、同一 `Idempotency-Key` 的语义固定如下：
 
 - 相同键、相同 `requestHash`、运行仍为 `RUNNING`：返回 `409 CONFLICT`，`retryable=true`，不得启动第二次快照、Provider 调用或 `agent.run`。
 - 相同键、相同 `requestHash`、运行已成功完成：返回原 `runId`、`reportId`、`mode` 和嵌入 `report`，并标记 `replayed=true`；不得再次调用 Provider 或创建报告。
@@ -150,7 +150,7 @@ HLS 响应：
 
 成功响应固定包含 `replayed` 布尔值。首次执行返回 `false`，持久化成功后的重放返回 `true`。重放仍要求当前会话拥有 `agent.view` 和对目标场所的范围，但使用幂等记录中嵌入的已持久化报告，不额外要求普通报告查询的 `agent.report.view`；普通 `GET /api/agent/reports/{id}` 权限不变。
 
-一次运行只生成一个 `snapshotId`，并贯穿 `agent.run.begin`、快照、报告、`agent.report_create` 和 `agent.run.finish`。`fg-core` 在 `agent.run.begin` 成功后必须保证所有退出路径都尝试调用 `agent.run.finish` 并写入 `FAILED`，包括快照构建、持久化和内部异常。成功完成时 `agent.run.finish` 必须同时提交 `reportId` 和 `mode`，由 `fg-data` 原子更新运行状态与幂等记录。
+一次运行只生成一个 `snapshotId`，由 `fg-agent` 生成并贯穿 `agent.run.begin`、快照、报告、`agent.report_create` 和 `agent.run.finish`。`fg-agent` 在 `agent.run.begin` 成功后必须保证所有退出路径都尝试调用 `agent.run.finish` 并写入 `FAILED`，包括快照构建、持久化和内部异常。成功完成时 `agent.run.finish` 必须同时提交 `reportId` 和 `mode`，由 `fg-data` 原子更新运行状态与幂等记录。
 
 运行接口同步完成一次快照、固定提示词调用/规则降级、校验和持久化，并返回：
 
@@ -245,13 +245,13 @@ Agent 细节见 `agent-snapshot-v1.md` 和自然语言 Agent 设计文档。
 6. Agent 运行入口只接受固定 `reportType`/`siteId`，不存在自由 tool-call API。
 7. 完整 E2E 和停止回收通过后，才可从 Draft 标记为 Frozen。
 
-## 11. 3.1 多源安全接入与 AI 辅助目标路由（TARGET / NOT IMPLEMENTED）
+## 11. 3.1 多源安全接入与 AI 辅助路由（Phase 1 IMPLEMENTED；Phase 2+ TARGET）
 
-本节定义 FactoryGuard 3.1 Phase 0 的 HTTP 目标增量。以下路由全部为 `TARGET / NOT IMPLEMENTED`，当前产品不提供这些接口。路径、权限、错误码和审计要求必须与 `ingress-v1.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`incident-assist-v1.md`、`permission-catalog-v1.md` 和 `error-codes.md` 保持一致。
+本节定义 FactoryGuard 3.1 的 HTTP 路由增量。11.1 和 11.2 的 SourceType/Source/凭据/健康、发现、单条/批量 Ingress、receipt 已按 Phase 1 实现；11.3 的人工上报和 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。路径、权限、错误码和审计要求必须与 `ingress-v1.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`incident-assist-v1.md`、`permission-catalog-v1.md` 和 `error-codes.md` 保持一致。
 
 通用要求：
 
-- 机器 Ingress 使用 Source HMAC/mTLS 认证，不使用浏览器 Session、Cookie、CSRF 或用户权限表；浏览器管理路由使用既有会话、CSRF、权限和 Site 范围校验。
+- 机器 Ingress 使用 Source HMAC 认证，不使用浏览器 Session、Cookie、CSRF 或用户权限表；mTLS 客户端证书验证尚未实现，带 `mtlsFingerprint` 的凭据当前 fail-closed；浏览器管理路由使用既有会话、CSRF、权限和 Site 范围校验。
 - Source 凭据以 AES-256-GCM 密文保存在 `fg-data`；Ingress 凭据解密、常量时间 HMAC 比较、时间窗校验、Nonce 去重、Site/Area 绑定和原始消息落库都在 `fg-data` 内完成。`fg-core` 不读取或解密已存 Secret，不缓存、不写入日志/审计/事件；仅可在 root 凭据创建或轮换的当次响应中透传 `fg-data` 生成的一次性明文 Secret。
 - 所有 LLM 调用路由必须支持 `Idempotency-Key`，按 `(requesterUserId, idempotencyKey)` 幂等；同键同请求返回原运行，不同正文返回 `409 CONFLICT`。
 - AI 是无状态固定上下文流程：`AI(mode, authorized_context, policy_pack) -> validated_output`。不存在历史对话、tool schema、tool-call loop、自主查询、身份切换、自动通知或自动处置；AI 不能触发规则、创建/关闭险情、改变险情状态或控制设备。
@@ -261,8 +261,8 @@ Agent 细节见 `agent-snapshot-v1.md` 和自然语言 Agent 设计文档。
 
 | Method | Path | 认证/权限 | 说明 |
 | --- | --- | --- | --- |
-| POST | `/api/ingress/v1/messages` | Source HMAC/mTLS | 接收单条 `telemetry`、`event`、`heartbeat` 或 `status` 标准信封 |
-| POST | `/api/ingress/v1/batches` | Source HMAC/mTLS | 接收最多 500 条标准信封；逐项独立处理并返回每项 receipt/错误 |
+| POST | `/api/ingress/v1/messages` | Source HMAC（mTLS fail-closed） | 接收单条 `telemetry`、`event`、`heartbeat` 或 `status` 标准信封 |
+| POST | `/api/ingress/v1/batches` | Source HMAC（mTLS fail-closed） | 接收最多 500 条标准信封；逐项独立处理并返回每项 receipt/错误 |
 | GET | `/api/ingress/v1/receipts/{id}` | 消息所属 Source 签名凭据或 root | 查询接收状态、幂等结果和规范化处理状态 |
 
 Ingress 约束：
@@ -270,9 +270,11 @@ Ingress 约束：
 - 请求头使用 `X-FG-Source-Id`、`X-FG-Credential-Id`、`X-FG-Timestamp`、`X-FG-Nonce` 和 `X-FG-Signature`；签名原文与时间窗按 `ingress-v1.md`。
 - 单条消息最大 1 MiB；批量最多 500 项；JSON 深度、数组长度、字符串长度和 `extensions` 声明必须受限。
 - 相同 timestamp/nonce/signature 重放返回 `401 UNAUTHORIZED` 或 `403 FORBIDDEN`；同一 Source 使用新 timestamp/nonce 重试同一 `messageId` 属合法幂等重试，返回已有 receipt，不重复写原始消息或重复触发规则。
-- 接收成功返回持久化 receipt；原始消息先落库，再由 `fg-core` 受控触发规范化。响应不得回显 Secret、完整签名、原始大段 payload 或其他 Source 信息。
+- 接收成功返回持久化 receipt；原始消息先落库，再由后续阶段受控触发规范化。响应不得回显 Secret、完整签名、原始大段 payload 或其他 Source 信息。
 - 批量请求允许部分成功，响应必须逐项标明 `ACCEPTED`/`DUPLICATE`/`REJECTED` 和稳定错误码，不得把部分失败伪装成整体成功。
 - Source 停用、凭据撤销、跨 Site/Area 绑定、未声明 SourceType/Point/扩展字段、类型/单位/范围错误必须拒绝并进入脱敏审计。
+
+上述 11.1 路由已实现并通过 Phase 1 CTest、真实 8 进程黑盒、批量部分成功、并发同 `messageId`、限流 429 和 Secret/签名泄漏检查；`ingress.raw.get` 等后续规范化/重试能力仍为 Phase 2 目标。
 
 ### 11.2 Source 与 SourceType 管理
 
@@ -295,7 +297,11 @@ Source 约束：
 - `source.view`、`source.manage` 和 `telemetry.view` 均逐用户、逐 permission key、逐 Site 授权，不引入角色模板。
 - `source.credential.manage` 为 root-only 管理权限；root 隐式拥有全部权限。
 
-### 11.3 人工上报与 AI 辅助
+上述 11.2 路由已实现并通过 Phase 1 CTest/黑盒验证；Source 管理前端 UI 仍为 `TARGET / NOT IMPLEMENTED`。
+
+### 11.3 人工上报与 AI 辅助（TARGET / NOT IMPLEMENTED）
+
+以下路由均为 Phase 2+ 目标，当前产品不提供这些接口。
 
 | Method | Path | 权限 | 说明 |
 | --- | --- | --- | --- |
@@ -319,8 +325,7 @@ Source 约束：
 
 ### 11.4 实现门禁
 
-1. 所有路由具备路由级权限、Site 范围、CSRF（浏览器路由）、幂等、冲突、审计和错误脱敏测试。
-2. Ingress 负向测试覆盖错误签名、过期时间戳、重复 Nonce、跨 Source/Site/Area、未声明类型/Point/单位/范围、超长扩展和批量部分成功。
-3. Source 管理负向测试证明 Secret 不以明文/密文出现在查询响应、日志、审计、WebSocket 或普通 IPC 事件中。
-4. AI 负向测试覆盖 exact schema、未知引用/动作、版本不匹配、prompt injection、敏感信息、跨用户/跨 Site、Provider 超时/429/非法 JSON 和规则降级。
-5. 未完成上述测试前，本节所有接口保持 `TARGET / NOT IMPLEMENTED`，不得写入当前状态文档或前端“已实现”说明。
+1. Phase 1 路由具备路由级权限、Site 范围、CSRF（浏览器路由）、幂等、冲突、审计和错误脱敏测试：**已通过**。
+2. Ingress 负向测试覆盖错误签名、过期时间戳、重复 Nonce、跨 Source/Site/Area、未声明类型/Point/单位/范围、超长扩展和批量部分成功：**已通过**。
+3. Source 管理负向测试证明 Secret 不以明文/密文出现在查询响应、日志、审计、WebSocket 或普通 IPC 事件中：**已通过**。
+4. Phase 2+ 的 AI/统一险情负向测试尚未执行；对应路由继续为 `TARGET / NOT IMPLEMENTED`，不得写入当前状态文档或前端“已实现”说明。

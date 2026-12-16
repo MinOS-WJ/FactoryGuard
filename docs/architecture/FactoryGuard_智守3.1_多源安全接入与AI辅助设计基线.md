@@ -1,14 +1,14 @@
 # FactoryGuard 智守 3.1 多源安全接入与 AI 辅助设计基线
 
-> 状态：`DESIGN BASELINE / PHASE 0`；3.1 业务实现为 `TARGET / NOT IMPLEMENTED`
-> 编写日期：2026-12-15
+> 状态：`DESIGN BASELINE / 8-PROCESS ARCHITECTURE CONFIRMED`；Phase 1 `IMPLEMENTED / GATE PASSED`，Phase 2+ `TARGET / NOT IMPLEMENTED`
+> 编写日期：2026-12-15；更新日期：2026-12-16
 > 基线提交：`735c90a6daa3a598f409e15e2176f448cb6e7001`
 > 适用分支：`develop`（3.1 活跃开发）；3.0 已归档到 `master:3.0/`
 > 需求来源：`FactoryGuard_多源安全接入与AI辅助_需求与开发规范.md`
 
 ## 1. 定位
 
-FactoryGuard 3.1 在 3.0 的纯 C++ 七进程底座上，将业务中心从“视频频道”升级为“统一险情 Incident”。视频、消防、水位遥测、泵状态、门禁、设备状态、第三方平台和人工上报都是同级来源；视频是可选证据，不是险情的硬约束。
+FactoryGuard 3.1 在 3.0 的纯 C++ 底盘上，按已确认的八进程架构将业务中心从“视频频道”升级为“统一险情 Incident”。视频、消防、水位遥测、泵状态、门禁、设备状态、第三方平台和人工上报都是同级来源；视频是可选证据，不是险情的硬约束。
 
 目标业务链：
 
@@ -23,41 +23,43 @@ FactoryGuard 3.1 在 3.0 的纯 C++ 七进程底座上，将业务中心从“�
   -> 人工确认和处置
 ```
 
-本文冻结 Phase 0 的架构基线、模块责任、安全边界、阶段门禁和当前状态。Phase 0 不修改业务代码；3.1 的 Source、Ingress、规则、统一险情和 AI 辅助能力尚未实现。
+本文冻结 3.1 的架构基线、模块责任、安全边界、阶段门禁和当前状态。Phase 1 的 Source、Ingress、凭据和原始消息箱已实现；Phase 2 及后续的遥测、规则、统一险情和 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`，不得提前宣称。
 
-## 2. 七进程拓扑不变
+## 2. 已确认的八进程拓扑
 
-产品运行时仍为 `factoryguard-supervisor + 6 个直接子模块`，不新增 `fg-ingress`、`fg-integration`、共享 C++ 接口库或 Python 产品进程：
+3.1 产品运行时为 `factoryguard-supervisor + 7 个直接子模块`，不新增 `fg-ingress`、`fg-integration`、共享 C++ 接口库或 Python 产品进程。3.0 归档仍保留七进程/`fg-device` 历史基线：
 
 ```text
 factoryguard-supervisor
 ├── fg-core
 ├── fg-data
-├── fg-device
+├── fg-discovery
 ├── fg-media
 ├── fg-ops
-└── fg-egress
+├── fg-egress
+└── fg-agent
 ```
 
-P0 的外部机器 Ingress HTTP 入口继续由 `fg-core` 提供，保持“产品只有一个外部业务 HTTP 端口”的边界。外部私有协议 Adapter 在产品之外运行，只调用标准 Ingress API，不直接访问 SQLite、UDS、媒体/证据目录或浏览器接口。
+外部机器 Ingress HTTP 入口继续由 `fg-core` 提供，保持“产品只有一个外部业务 HTTP 端口”的边界。外部私有协议 Adapter 在产品之外运行，只调用标准 Ingress API，不直接访问 SQLite、UDS、媒体/证据目录或浏览器接口。
 
 ### 2.1 模块职责
 
 | 模块 | 3.1 新增或强化职责 | 不承担的职责 |
 | --- | --- | --- |
-| `fg-core` | 唯一外部 HTTP/WS 入口；Ingress 编排、信封校验、规范化调度、确定性规则调度、险情关联和无状态 AI 编排 | 不打开 SQLite；不解密已存 Source Secret；不读取媒体/证据文件；不直连摄像头/工业协议；不直接调用外部 LLM |
+| `fg-core` | 唯一外部 HTTP/WS 入口；Ingress 编排、路由和基础请求校验、HLS/证据代理、规则调度、统一险情与无状态 AI 编排、`fg-agent` 路由转发 | 不打开 SQLite；不解密已存 Source Secret；不读取媒体/证据文件；不直连摄像头/工业协议；不直接调用外部 LLM |
 | `fg-data` | SourceType、Source、Point、凭据密文、原始消息箱、Nonce、遥测、规则、险情来源、证据索引、AI 运行/决定和迁移持久化；执行 Ingress 凭据解密、HMAC、重放校验和原始消息落库 | 不发起外部网络请求；不读取媒体文件；不运行业务规则之外的任意代码 |
-| `fg-device` | 保持摄像头/视频设备协议、发现、媒体票据和必要设备元数据查询 | 不在本轮承担 MQTT、Modbus、OPC UA、LoRaWAN 等全部工业协议 |
+| `fg-discovery` | 保持摄像头/视频和传感器等数据源发现、协议探测、媒体票据和候选元数据查询；候选可改名，注册后 `sourceId` 稳定 | 不在本轮承担 MQTT、Modbus、OPC UA、LoRaWAN 等全部工业协议；不访问 SQLite |
 | `fg-media` | 继续生成和读取视频证据，链接系统 libav，提供 HLS/MP4/证据字节 | 不解析传感器 JSON；不为非视频来源伪造频道或证据文件 |
 | `fg-ops` | 主机指标、模块健康、阈值和健康快照 | 不保存 Source 凭据；不代理 Ingress 业务 |
-| `fg-egress` | 复用既有 LLM Provider allow-list、超时、协议解析和外发适配 | 不决定业务规则、不读取 SQLite、不接收浏览器任意 URL |
+| `fg-egress` | 复用既有 LLM Provider allow-list、超时、协议解析和外发适配；按单次调用向 `fg-data` 申请 Provider Secret 租约 | 不决定业务规则、不读取 SQLite、不接收浏览器任意 URL |
+| `fg-agent` | 独立固定快照 Agent、报告、问句和受控 LOOKUP/validator；按白名单调用其他模块的明确方法 | 不打开 SQLite、不读取媒体、不直连摄像头、不自主查询或自动处置 |
 | Vue Web | Source 管理、多源总览、人工上报、遥测趋势、多源险情详情和 AI 辅助卡片 | 不直接访问 `fg-data`、媒体目录或外部 LLM |
 | Python test tools | 模拟消防、水位、泵状态、视频分析和故障场景 | 不进入产品启动链、进程树或产品网络路径 |
 
 ## 3. 数据与业务边界
 
-- 只有 `fg-data` 打开 SQLite；只有 `fg-media` 读取媒体/证据文件；只有 `fg-device` 接摄像头协议；只有 `fg-egress` 发起 LLM、Webhook、SMTP、短信和短信网关出站。
-- 业务模块只通过各自受权限保护的 Linux Unix Domain Socket 与 `fg-core` 形成星型通信；模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
+- 只有 `fg-data` 打开 SQLite；只有 `fg-media` 读取媒体/证据文件；只有 `fg-discovery` 接摄像头/数据源发现协议；只有 `fg-egress` 发起 LLM、Webhook、SMTP、短信和短信网关出站。
+- 业务模块主要通过各自受权限保护的 Linux Unix Domain Socket 与 `fg-core` 形成星型通信；经白名单，`fg-agent` 可调用 `fg-data`/`fg-discovery`/`fg-media`/`fg-ops`/`fg-egress` 的明确方法，`fg-egress` 可向 `fg-data` 申请单次 Provider Secret 租约；除此之外模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库。
 - Source 凭据以 AES-256-GCM 密文保存，删除/停用采用软停用，保留历史数据、凭据摘要和审计。任何查询接口不得返回 Secret 明文、密文、签名或 Token。
 - 业务中心是 Incident，而不是 channel。Video 只是 SourceType/来源和证据种类之一；一个 Incident 可关联多个 Source，且不强制绑定视频频道。
 - `evidence_clip.channel_id` 保持必填；传感器样本、事件集合、人工上报和系统快照通过 `incident_provider_evidence` 建立统一索引。
@@ -98,6 +100,7 @@ timestamp + "\n" + nonce + "\n" + sourceId + "\n" + credentialId + "\n" + rawBod
 - 合法重试（同一 `messageId`、新 timestamp/nonce）返回已有 receipt，不重复写原始消息、不重复触发规则；重复 Nonce/timestamp 是重放，必须拒绝。
 - 凭据创建/轮换的一次性明文 Secret 只在当次响应中交由 root 配置设备，不进入日志、审计、WebSocket 事件、前端持久状态或后续查询。
 - 原始消息先落库再规范化；处理失败保留原始消息和明确状态，不得因规范化/规则失败删除证据。
+- Phase 1 已实现 HMAC-SHA256、常量时间比较、时间窗、Nonce、幂等、限流和原始消息箱；mTLS 客户端证书验证尚未实现，带有 `mtlsFingerprint` 的凭据在当前监听器按 fail-closed 拒绝，不能宣称 mTLS 已验证。
 
 ## 5. 规范化、遥测与确定性规则
 
@@ -194,7 +197,7 @@ P1 的 `RESOLUTION_DRAFT` 和 `SHIFT_HANDOVER` 仅保留目标枚举，未冻结
 | 阶段 | 目标 | 进入下一阶段的门禁 |
 | --- | --- | --- |
 | Phase 0 | 契约、迁移设计、架构基线和基线验证记录 | 文档评审通过；不写 3.1 业务代码 |
-| Phase 1 | SourceType/Source/Point、凭据注册与轮换、HMAC、Ingress 原始消息箱、单条/批量 API、重放和幂等 | 错误请求、重试、批量和防重放测试通过 |
+| Phase 1（已完成） | SourceType/Source/Point、凭据注册与轮换、HMAC、Ingress 原始消息箱、单条/批量 API、重放和幂等 | 错误请求、重试、批量和防重放测试通过 |
 | Phase 2 | TelemetrySample、StandardEvent 规范化、阈值/持续时间/两源规则、状态恢复和触发去重 | 水浸规则、错误关联和不重复触发测试通过 |
 | Phase 3 | Incident 可空频道迁移、IncidentSource、多源证据、Source 健康和统一时间线 | 旧视频数据迁移和既有功能不回归 |
 | Phase 4 | 人工上报、AI 草稿、运行记录、确认和幂等 | Provider 失败时人工上报仍成功 |
@@ -203,9 +206,10 @@ P1 的 `RESOLUTION_DRAFT` 和 `SHIFT_HANDOVER` 仅保留目标枚举，未冻结
 
 任何阶段都必须独立可构建、可测试、可回滚；未完成对应自动测试和状态文档前，契约条目保持 `TARGET / NOT IMPLEMENTED`。
 
-## 10. 当前实施状态（2026-12-15）
+## 10. 当前实施状态（2026-12-16）
 
-- 3.0 已结束开发并归档到 `master:3.0/`，归档源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`。
-- `develop` 已进入 FactoryGuard 3.1 开发，但当前只完成 Phase 0 契约和设计基线。
-- Phase 1（Source 注册与 Ingress 接收）尚未开始；本文中的 3.1 业务能力均未实现，不得写入当前能力或发布放行说明。
-- 基线验证结果、已执行项和未执行项见 [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)。
+- 3.0 已结束开发并归档到 `master:3.0/`，归档源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`；3.0 的七进程/`fg-device` 文档仅作历史事实。
+- 3.1 已确认八进程架构并完成 Phase 1：8 进程 clean 构建 8/8、CTest 15/15、Phase 1 真实黑盒、3.0 full-flow smoke、Playwright E2E 1/1、Ruff/mypy/pytest（46 passed）和 Vue 生产构建通过。
+- Phase 1 的 `fg-data` V2 迁移未修改 Phase 3 才处理的旧表 `NOT NULL` 约束；`fg-core` Source/Ingress HTTP、root-only 凭据、原始消息箱、Nonce、幂等、并发保护和限流已实现。
+- Phase 2 尚未开始；遥测样本、标准事件、确定性规则、统一险情和无状态 AI 辅助仍未实现。mTLS 客户端证书验证当前 fail-closed，Source 管理前端 UI、真实摄像头矩阵、两小时稳定性和正式 3.1 安装包仍未验收。
+- Phase 1 实现与验证结果见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)；Phase 0 历史记录见 [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)。

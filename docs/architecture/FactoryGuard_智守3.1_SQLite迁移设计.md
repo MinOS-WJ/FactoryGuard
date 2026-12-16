@@ -1,6 +1,6 @@
 # FactoryGuard 智守 3.1 SQLite 迁移设计
 
-> 状态：`TARGET / DESIGN BASELINE / NOT IMPLEMENTED`
+> 状态：`PHASE 1 FORWARD MIGRATION IMPLEMENTED`；Phase 2/3 表与旧表重建为 `TARGET / NOT IMPLEMENTED`
 > 适用版本：FactoryGuard 智守 3.1
 > 编写日期：2026-12-15
 > 基线提交：`735c90a6daa3a598f409e15e2176f448cb6e7001`
@@ -8,9 +8,9 @@
 
 ## 1. 目的与范围
 
-本文定义 3.1 从当前 3.0 视频中心数据库向“统一 Source / Ingress / Telemetry / RiskRule / Incident”模型迁移的安全边界、迁移步骤、校验门禁和保留策略。本文是 Phase 0 设计基线，当前迁移执行器、迁移历史和新增表均**尚未实现**；不得把本文写成已交付能力。
+本文定义 3.1 从当前 3.0 视频中心数据库向“统一 Source / Ingress / Telemetry / RiskRule / Incident”模型迁移的安全边界、迁移步骤、校验门禁和保留策略。Phase 1 的 V2 前向迁移执行器、迁移前双库备份、`migration_history` 和 Source/Ingress 表已实现并验证；Phase 2/3 新增表、旧表重建和险情区域回填仍为 `TARGET / NOT IMPLEMENTED`，不得把后续设计写成已交付能力。
 
-迁移只由 `fg-data` 执行。`fg-core` 不打开数据库、不执行 SQL、不直接读取备份或媒体文件；`fg-media` 不解析传感器数据；`fg-device` 不承担工业协议。七进程拓扑和 UDS 星型边界保持不变，不新增 `fg-integration` 或 `fg-ingress`。
+迁移只由 `fg-data` 执行。`fg-core` 不打开数据库、不执行 SQL、不直接读取备份或媒体文件；`fg-media` 不解析传感器数据；`fg-discovery` 不承担工业协议；`fg-agent` 不打开 SQLite。3.1 八进程拓扑、受控白名单 UDS 通信和单 SQLite 边界保持不变，不新增 `fg-integration` 或 `fg-ingress`。
 
 ## 2. 当前数据库事实（3.0 基线）
 
@@ -222,8 +222,18 @@ ai_assist_decision
 
 保留策略必须可配置、可观测；清理失败返回明确错误并记录脱敏审计，不得静默删除或把清理失败写成成功。
 
-## 11. Phase 0 状态与后续门禁
+## 11. Phase 1 实现状态与后续门禁
 
-- 本文仅为迁移设计，尚未实现迁移执行器、备份验证、`migration_history`、新增表和任何数据回填。
-- Phase 1 建立 Source/Ingress 表时可先执行不含旧表重建的前向迁移；涉及 `raw_event`、`standard_event`、`incident` 的 `NOT NULL` 调整必须在 Phase 3 前完成并通过第 9 节第 2/3/4 项测试。
-- 任何迁移实现提交必须附：迁移前后校验输出、备份失败负向测试、事务回滚测试和临时库恢复记录；未执行前继续保持 `TARGET / NOT IMPLEMENTED`。
+### 11.1 Phase 1 已实现
+
+- `fg-data` 启动时执行 schema version 2 的前向迁移；`migration_history`、`source_type`、`source_type_version`、`source`、`source_point`、`source_credential`、`source_health`、`ingress_message`、`ingress_nonce` 已建立。
+- 迁移前使用 SQLite Backup API 备份 `factoryguard.db` 与 `agent_scheduler.db`，目录 `0700`、文件 `0600`、fsync、独立只读连接校验 `integrity_check`、关键表和 SHA-256/size，并写入 `migration_history.backup_metadata`。
+- 迁移在单个 `BEGIN IMMEDIATE` 事务内完成；内置五个 SourceType 种子先写入，旧表行数/外键和必需表检查通过后，才写 `migration_history.COMPLETED` 和 `schema_version`/`PRAGMA user_version=2`。
+- 失败时回滚并记录脱敏 `FAILED` 码；启动拒绝未来版本、半迁移对象、`RUNNING` 残留、`migration_history` 校验和不一致和版本标记不一致。
+- **Phase 1 未重建** `raw_event`、`standard_event`、`incident`，未修改 `channel_id` 的 `NOT NULL` 约束，也未回填旧险情 `area_id`；这些属于 Phase 3，继续为 `TARGET / NOT IMPLEMENTED`。
+
+### 11.2 自动验证与 Phase 3 门禁
+
+`fg-data-phase1-selftest` 已验证 V2 迁移成功、备份文件权限/完整性/SHA-256、备份失败、事务中途失败回滚与重试、半迁移/RUNNING/校验和不一致/版本标记不一致拒绝、内置 SourceType 数量，以及旧表 `NOT NULL` 约束保持不变。真实运行验证详见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)。
+
+第 9 节中的旧险情区域回填、旧表和 Phase 2/3 新表、Phase 3 迁移后视频回归与备份恢复演练仍为后续阶段门禁。未执行前必须继续保持 `TARGET / NOT IMPLEMENTED`，不得把 Phase 1 前向迁移结果当成完整 3.1 迁移完成。

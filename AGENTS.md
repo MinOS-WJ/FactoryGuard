@@ -2,7 +2,7 @@
 
 本文件是 Codex 在仓库中的最高优先级开发约束。所有开发任务先读取本文件，再读取 `docs/architecture/` 和下发的任务提示词。
 
-> 当前版本基线（2026-12-15）：FactoryGuard 3.0 已结束开发并归档到 `master:3.0/`，归档源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`。`develop` 为 FactoryGuard 3.1 活跃开发分支；当前仅完成 Phase 0 的契约、迁移设计、架构基线和基线验证记录，Phase 1（Source 注册与 Ingress 接收）尚未开始，3.1 业务代码尚未实现。3.1 必须按 `docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`、`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md` 和 `contracts/` 中 `DRAFT / TARGET / NOT IMPLEMENTED` 契约的阶段门禁推进。
+> 当前版本基线（2026-12-16）：FactoryGuard 3.0 已结束开发并归档到 `master:3.0/`，归档源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`。`develop` 为 FactoryGuard 3.1 活跃开发分支；3.1 已确认采用 `factoryguard-supervisor + 7 个直接子模块` 的八进程架构（`fg-discovery` 取代 `fg-device`，`fg-agent` 独立），Phase 1（Source 注册与 Ingress 接收）已实现并通过门禁；Phase 2 尚未开始，遥测样本、标准事件、规则、统一险情和 AI 辅助仍未实现。3.1 必须按 `docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`、`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`、`docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md` 和 `contracts/` 中当前状态契约的阶段门禁推进。
 
 ## 1. 开发模式
 
@@ -16,18 +16,18 @@
 
 ## 2. 不可突破的架构边界
 
-产品运行时的权威边界如下。当前后端主体已切换为 `factoryguard-supervisor + 6 个直接子模块`，总计七个 C++ 产品进程；Python 仅用于模拟器、黑盒测试和开发验证工具，不属于产品启动链、进程树或网络路径。未完成能力必须按 `PARTIAL / TARGET` 记录，不得写成已验收事实。
+产品运行时的权威边界如下。3.1 已确认采用 `factoryguard-supervisor + 7 个直接子模块`，总计八个纯 C++ 产品进程；3.0 归档（`master:3.0/`）仍是七进程/`fg-device` 历史基线，不回溯改写。Python 仅用于模拟器、黑盒测试和开发验证工具，不属于产品启动链、进程树或网络路径。未完成能力必须按 `PARTIAL / TARGET` 记录，不得写成已验收事实。
 
-3.1 延续同一七进程、单 SQLite、单媒体读取、单摄像头协议和单出站边界。外部机器 Ingress 继续由 `fg-core` 提供唯一 HTTP 入口，Source 凭据解密、HMAC、Nonce 去重和原始消息落库由 `fg-data` 执行；不新增 `fg-ingress`、`fg-integration` 或共享 C++ 接口库。Source、遥测、规则、统一险情和无状态 AI 辅助的 3.1 能力在对应阶段门禁通过前必须保持 `TARGET / NOT IMPLEMENTED`。
+3.1 延续单 SQLite、单媒体读取、单数据源发现/摄像头协议和单出站边界。外部机器 Ingress 继续由 `fg-core` 提供唯一 HTTP 入口，Source 凭据解密、HMAC、Nonce 去重和原始消息落库由 `fg-data` 执行；不新增 `fg-ingress`、`fg-integration` 或共享 C++ 接口库。Phase 1 已实现并验证；Phase 2 及后续的遥测样本、标准事件、规则、统一险情和无状态 AI 辅助在对应阶段门禁通过前必须保持 `TARGET / NOT IMPLEMENTED`。
 
-1. 产品运行时使用纯 C++：`factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress`。
+1. 产品运行时使用纯 C++：`factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-discovery`、`fg-media`、`fg-ops`、`fg-egress`、`fg-agent`。
 2. Python 最终只保留模拟器、黑盒测试和开发验证工具，不进入正式启动脚本、测试包主进程树或产品网络路径。
 3. `factoryguard-supervisor` 只负责启动顺序、进程组、信号、PID、日志、socket 回收和独立重启；不承载业务、SQLite、媒体或外部网络。
-4. `fg-core` 是唯一浏览器入口和业务编排中心：HTTP/WebSocket、Ingress 编排、HLS/证据字节代理、会话、规则调度、统一险情编排、3.0 Agent 固定快照与报告流程，以及 3.1 无状态 AI 辅助编排。
-5. 业务模块只通过受权限保护的 Linux Unix Domain Socket 与 `fg-core` 通信，形成星型拓扑；supervisor 不代理业务请求。
-6. C++ 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库，不新增 `fg-integration`。
-7. supervisor 直接管理六个子模块；七个产品进程各自拥有独立 CMake 工程、UDS、`doctor` 和重启能力。
-8. 只有 `fg-data` 可以打开 SQLite；只有 `fg-media` 可以读取媒体/证据文件；只有 `fg-device` 可以接摄像头协议。
+4. `fg-core` 是唯一浏览器入口和业务编排中心：HTTP/WebSocket、Ingress 编排、HLS/证据字节代理、会话、规则调度、统一险情编排、3.1 无状态 AI 辅助编排，以及 `fg-agent` 路由转发；固定快照 Agent 的构建、报告和问句处理由独立 `fg-agent` 执行。
+5. 业务模块主要通过受权限保护的 Linux Unix Domain Socket 与 `fg-core` 形成星型拓扑；supervisor 不代理业务请求。经过明确白名单，`fg-agent` 可调用 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops`、`fg-egress` 的明确方法，`fg-egress` 可向 `fg-data` 申请单次 Provider Secret 租约。
+6. 除上述白名单直连外，C++ 模块之间不直接调用、不共享源码、不共享内存、不共享编译接口库，不新增 `fg-integration`。
+7. supervisor 直接管理七个业务子模块；八个产品进程各自拥有独立 CMake 工程、UDS、`doctor` 和重启能力。
+8. 只有 `fg-data` 可以打开 SQLite；只有 `fg-media` 可以读取媒体/证据文件；只有 `fg-discovery` 可以接摄像头/数据源发现协议；`fg-agent` 不打开 SQLite、不读取媒体/证据文件、不直连摄像头协议。
 9. `fg-egress` 独占 LLM、Webhook、SMTP 和短信 HTTP/SMTP 出站；只接受 allow-list 目标，不提供任意 URL 代理。
 10. `fg-core` 不打开 SQLite、不读取媒体/证据文件、不链接 FFmpeg、不调用 FFmpeg CLI、不直连摄像头协议。
 11. 实时预览使用 HLS；`fg-media` 直接链接 Ubuntu 系统 libav，不使用 FFmpeg CLI 作为产品主链路。
@@ -36,7 +36,7 @@
 14. 系统只有一个应用 root；其他账号权限由 root 逐用户、逐条授权，无角色模板。
 15. `ops.server.view` 不参与预览授权；预览使用 `media.preview.view` 加场所范围。
 16. 证据下载使用 `evidence.view + evidence.export`。
-17. LLM/Webhook/SMTP/短信密钥由 `fg-data` 使用 AES-256-GCM 与权限为 `0600` 的本地主密钥文件加密保存；`fg-core` 仅在单次流程中按最小权限请求 `fg-egress`。3.1 Source Secret 同样由 `fg-data` 加密保存，凭据解密、HMAC、Nonce 去重和原始消息落库只在 `fg-data` 内完成；`fg-core` 不接收、缓存或记录已存 Secret。
+17. LLM/Webhook/SMTP/短信密钥由 `fg-data` 使用 AES-256-GCM 与权限为 `0600` 的本地主密钥文件加密保存；`fg-egress` 仅可为单次 Provider 调用向 `fg-data` 申请 `provider.secret.lease`。3.1 Source Secret 同样由 `fg-data` 加密保存，凭据解密、HMAC、Nonce 去重和原始消息落库只在 `fg-data` 内完成；`fg-core` 不接收、缓存或记录已存 Secret，新 Secret 仅在 root 创建/轮换当次响应一次性返回。
 18. 禁止在日志、前端、IPC 事件或提交中写入密钥、密码、令牌和设备凭据。
 19. 不提交 `reference/`、`vendor/downloads/`、FFmpeg 解压目录、数据库、媒体文件、日志、测试账号、`test/runtime/`、`test/build/`、`test/artifacts/` 和构建产物。
 20. 不保留 Windows 运行时、PowerShell 主链、Windows DLL/import library、Named Pipe、Job Object 或 Windows 安装包分支。
@@ -45,16 +45,17 @@
 
 | 目录 | 产品职责 | 当前状态 |
 | --- | --- | --- |
-| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | supervisor manifest 拉起六个直接子模块、依赖就绪、正常停止和短时资源回收已通过黑盒流程；子模块连续两次 SIGKILL 后独立重启和资源回收已通过 CTest；fg-core IpcClient 已验证响应帧中途断开返回可重试错误；模块服务端半关闭、磁盘满和 supervisor 自身故障未验证 |
-| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Agent 快照 | 主要 HTTP/WS 路由、Provider 管理路由和邮件草稿/查询/确认路由已实现；system、固定快照 Agent 和权限化 WS 已通过短时黑盒流程 |
-| `cpp/fg-device/` | ONVIF、GB/T 28181、RTSP 控制、发现、媒体票据 | v2 IPC 原型已实现；真实厂商矩阵未验证 |
-| `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC、HLS 视频、合成源首分片 H.264+AAC 与 AAC 实际解码、视频 MP4 证据已通过短时黑盒流程；真实设备音频编码矩阵、浏览器播放、慢客户端和真实媒体矩阵未验证 |
-| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、密钥密文 | v2 IPC 已实现并有 CTest；系统完整性和备份 API 已具备；备份成功、目标不可创建/在线备份失败返回 `UNAVAILABLE`、残留文件清理和失败审计已有 selftest |
+| `cpp/factoryguard-supervisor/` | 生命周期、进程组、PID、日志、socket 回收 | supervisor manifest 校验并拉起七个直接子模块（8 进程）；依赖就绪、正常停止、短时资源回收、连续两次 SIGKILL 后独立重启和 supervisor 故障清理已通过 CTest/黑盒；模块服务端半关闭、磁盘满和 supervisor 自身故障仍未验证 |
+| `cpp/fg-core/` | 浏览器 HTTP/WS、HLS/证据字节代理、业务编排、Source/Ingress Phase 1 编排、fg-agent 转发 | 主要 HTTP/WS、Provider、邮件、SourceType/Source/凭据/健康、Ingress 单条/批量/Receipt 路由已实现；system、Agent 转发、权限化 WS 和 Phase 1 路由夹具已通过测试；Source 管理 UI 仍为 TARGET |
+| `cpp/fg-discovery/` | 摄像头/传感器等数据源发现候选（可改名、注册后 `sourceId` 稳定）、ONVIF/RTSP 控制、媒体票据 | `source.discover` 候选、媒体票据、ONVIF/模拟器发现和 v2 IPC 已实现；真实厂商矩阵未验证 |
+| `cpp/fg-media/` | RTSP/RTP、系统 libav、录像、HLS、MP4、媒体文件 | v2 IPC、HLS 视频、合成源首分片 H.264+AAC 与 AAC 实际解码、视频 MP4 证据已通过短时黑盒流程；真实设备音频编码矩阵、慢客户端和真实媒体矩阵未验证 |
+| `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、Source/Ingress Phase 1、密钥密文 | v2 IPC、Phase 1 V2 前向迁移、SourceType/Source/Point/Credential/Health、Ingress、Nonce、幂等、限流和 Provider Secret 单次租约已实现并有 CTest/黑盒；Phase 2+ 表仍为 TARGET |
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
-| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list、Provider LLM、SMTP 传输和短信固定 HTTP JSON 传输已实现并有本地 CTest；真实企业 Provider/SMTP/短信网关联调、STARTTLS 过程夹具、AUTH LOGIN/OAuth2 和现场投递未验收 |
-| `web/` | Vue 3 控制台，只访问 `fg-core` | 已存在 |
+| `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list、Provider LLM、SMTP、短信固定传输和通过 `fg-data` 单次租约获取 Provider Secret 已实现并有本地 CTest；真实企业网关联调等仍未验收 |
+| `cpp/fg-agent/` | 独立固定快照 Agent、报告、问句和受控 LOOKUP/validator | 已从 `fg-core` 独立，`agent-selftest` 2/2、真实 8 进程报告和 Phase 1 黑盒通过；直接白名单调用限制已实现；LLM 真实 Provider 联调未验收 |
+| `web/` | Vue 3 控制台，只访问 `fg-core` | 3.0 设备/频道控制台已存在并可运行；3.1 Source/Ingress 管理界面 `TARGET / NOT IMPLEMENTED` |
 | `test/simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留；不属于产品运行时 |
-| `contracts/` | 3.0 当前 v2 契约 + 3.1 Phase 0 目标契约 + 明确标注的历史兼容契约 | 已分版本；3.1 目标契约均为 `DRAFT / TARGET / NOT IMPLEMENTED` |
+| `contracts/` | 3.0 当前 v2 契约 + 3.1 阶段契约 + 明确标注的历史兼容契约 | `source-type-v1`/`ingress-v1` 的 Phase 1 条目已实现；`telemetry-v1`、`risk-rule-v1`、`incident-assist-v1` 等 Phase 2+ 契约仍为 `DRAFT / TARGET / NOT IMPLEMENTED` |
 | `test/` | 测试脚本、模拟器、夹具、便携运行时、测试产物和最终 tar.gz | 测试材料统一归档；运行时、构建、媒体和安装包二进制不提交 Git |
 | `docs/` | 架构、契约、审核、测试和迁移计划 | 保留 |
 
@@ -84,16 +85,16 @@
 
 ## 6. 当前版本状态与实施顺序
 
-当前基线（2026-12-15）：
+当前基线（2026-12-16）：
 
 - FactoryGuard 3.0 已结束开发，完整源码归档到 `master:3.0/`，源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`。归档不是生产放行声明；3.0 的未验证项继续保留在 3.0 文档中。
-- `develop` 已进入 FactoryGuard 3.1 开发；当前仅完成 Phase 0 契约、迁移设计、架构基线和基线验证记录，Phase 1 尚未开始，3.1 业务代码尚未实现。
-- 3.0 基线在 `735c90a6daa3a598f409e15e2176f448cb6e7001` 上完成七工程构建/CTest（14/14）、Ruff、mypy、pytest（46 passed）和 Vue 生产构建；该结果只证明 3.0 基线门禁通过，不代表 3.1 业务已实现。详见 `docs/architecture/FactoryGuard_智守3.1_Phase0基线.md`。
+- `develop` 已完成 FactoryGuard 3.1 Phase 1：8 进程 clean 构建（8/8）、CTest（15/15）、Phase 1 真实 8 进程黑盒、3.0 full-flow smoke、Playwright E2E 1/1、Ruff/mypy/pytest（46 passed）和 Vue 生产构建均通过。详见 `docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`。
+- Phase 2 尚未开始；`telemetry_sample`、`standard_event`、确定性规则、统一险情和无状态 AI 辅助未实现。Phase 1 未修改 Phase 3 才处理的旧表 `NOT NULL` 约束。3.0 基线在 `735c90a6daa3a598f409e15e2176f448cb6e7001` 上完成七工程构建/CTest（14/14）、Ruff、mypy、pytest（46 passed）和 Vue 生产构建；该结果只证明 3.0 基线门禁通过，不代表 3.1 后续阶段已实现。详见 `docs/architecture/FactoryGuard_智守3.1_Phase0基线.md`。
 
 3.1 按以下顺序推进，前一阶段门禁通过后再进入下一阶段：
 
-1. Phase 1：SourceType/Source/Point、凭据注册与轮换、HMAC、原始消息箱、单条/批量 Ingress、幂等、重放和限流。
-2. Phase 2：TelemetrySample、StandardEvent、确定性阈值/持续时间/两源规则、状态恢复和触发去重。
+1. Phase 1（已完成，2026-12-16）：SourceType/Source/Point、凭据注册与轮换、HMAC、原始消息箱、单条/批量 Ingress、幂等、重放和限流。
+2. Phase 2（未开始）：TelemetrySample、StandardEvent、确定性阈值/持续时间/两源规则、状态恢复和触发去重。
 3. Phase 3：Incident 可空频道迁移、IncidentSource、多源证据、Source 健康和统一时间线，保证旧视频数据不回归。
 4. Phase 4：人工上报、AI 险情草稿、运行记录、确认和幂等；AI 失败时人工上报必须仍可用。
 5. Phase 5：无状态 IncidentAssistContext、AI 多源研判、validator、人工决定和规则降级。
@@ -105,7 +106,7 @@
 - 真实摄像头和厂商协议矩阵；
 - 真实企业 LLM Provider/SMTP/短信网关联调；
 - 另一台干净 Ubuntu 26.04 主机的安装/卸载恢复；
-- 3.1 Phase 1 及后续业务实现。
+- 3.1 Phase 2 及后续业务实现、Source 管理前端 UI、mTLS 客户端证书验证（当前 fail-closed）。
 
 不得为复杂日报、多智能体、聊天式 Agent、自动处置、未验证的真实摄像头兼容或正式安装包声明牺牲主链。M1 原型不通过时必须先修改 ADR，不得静默换方案或回退 Python 网络层。
 

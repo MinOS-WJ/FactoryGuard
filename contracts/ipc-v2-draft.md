@@ -1,10 +1,10 @@
 # FactoryGuard IPC v2 Draft
 
-- 状态：`IMPLEMENTED FOR PRODUCT RUNTIME FRAMES / DRAFT METHODS`；3.1 增量方法为 `TARGET / NOT IMPLEMENTED`
+- 状态：`IMPLEMENTED FOR PRODUCT RUNTIME FRAMES / DRAFT METHODS`；3.1 Phase 1 方法为 `IMPLEMENTED / PHASE 1`，Phase 2+ 方法为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`ipc/v2`
 - 冻结日期：2026-11-30
 - 适用范围：纯 C++ v2 产品运行时
-- 当前事实：`fg-core`、`fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress` 与 supervisor 已使用本文的 8 字节 typed v2 帧。v1 编码仅作为 supervisor/客户端的显式兼容测试能力保留，不是产品默认协议；正式 manifest 必须选择 `v2`。
+- 当前事实：`fg-core`、`fg-data`、`fg-discovery`、`fg-media`、`fg-ops`、`fg-egress`、`fg-agent` 与 supervisor 已使用本文的 8 字节 typed v2 帧。3.0 归档保留七进程/`fg-device` 历史记录；3.1 当前产品运行时为 supervisor + 7 个直接子模块的八进程拓扑。v1 编码仅作为 supervisor/客户端的显式兼容测试能力保留，不是产品默认协议；正式 manifest 必须选择 `v2`。
 
 本文冻结 v2 的目标接口，不代表这些 socket、方法或二进制流已经实现。实现进度必须由 CTest、doctor 和黑盒验收报告单独证明。
 
@@ -14,25 +14,26 @@ v2 使用“总分结构”的星型 IPC：
 
 ```text
 factoryguard-supervisor
-  │ management only
-  ├── <run>/factoryguard-supervisor.sock
+  └── <run>/factoryguard-supervisor.sock   management only
   │
 fg-core
   ├── <run>/factoryguard-data.sock
-  ├── <run>/factoryguard-device.sock
+  ├── <run>/factoryguard-discovery.sock
   ├── <run>/factoryguard-media.sock
   ├── <run>/factoryguard-ops.sock
-  └── <run>/factoryguard-egress.sock
+  ├── <run>/factoryguard-egress.sock
+  └── <run>/factoryguard-agent.sock
 ```
 
 规则：
 
-- `fg-core` 是唯一业务编排节点，也是唯一浏览器 HTTP/WebSocket 入口。
-- `fg-data`、`fg-device`、`fg-media`、`fg-ops`、`fg-egress` 只接受 `fg-core` 的业务请求。
-- 业务模块之间不得直接连接，不得通过 supervisor 转发业务请求。
-- supervisor 只提供生命周期管理接口，不保存业务状态，不代理数据、媒体、设备或外部网络请求。
+- `fg-core` 是唯一浏览器 HTTP/WebSocket 入口和默认业务编排节点；外部机器 Ingress 也只能经 `fg-core` 进入。
+- `fg-data`、`fg-discovery`、`fg-media`、`fg-ops`、`fg-egress` 以 `fg-core` 为主调用方；`fg-agent` 仅可按方法白名单直连 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops`、`fg-egress`，`fg-egress` 仅可向 `fg-data` 调用 `provider.secret.lease`。
+- `fg-agent` socket 只接受 `fg-core` 业务请求和 supervisor 生命周期请求；其他业务模块不得直接调用 `fg-agent`。
+- 除上述两条受控白名单直连外，业务模块之间不得直接连接，也不得通过 supervisor 转发业务请求。
+- supervisor 只提供生命周期管理接口，不保存业务状态，不代理数据、媒体、数据源发现或外部网络请求。
 - 浏览器不得连接任何 Unix Domain Socket；前端只访问 `fg-core` 的本地回环或经 TLS 终止后的 HTTP/WebSocket。
-- 不新增 `fg-integration` 进程、共享 C++ 接口库或集中式内存总线。
+- 不新增 `fg-ingress`、`fg-integration` 进程、共享 C++ 接口库或集中式内存总线。
 
 ## 2. 运行目录与权限
 
@@ -51,7 +52,7 @@ fg-core
 - 生产部署建议为模块使用独立系统账号，并由目录属组/ACL 逐项开放 socket 连接。
 - 不接受基于 JSON 自报的 `uid`、`role`、`isRoot` 或 `siteIds` 作为身份事实。
 - 内部来源必须由 `SO_PEERCRED` 的 PID 结合 `/proc/<pid>/exe` basename 推导，并与 socket 的显式 allow-list 匹配；JSON `meta.caller`/`meta.callerPid` 只能作为交叉检查，不能作为授权事实。详见 `docs/architecture/FactoryGuard_智守3.0_可信模块身份与秘密边界.md`。
-- 业务 socket 只接受 `fg-core`；`fg-data` 对 supervisor 只开放 `ping`、`version.get`、`doctor.get`、`system.health` 和 `shutdown`。
+- 业务 socket 以 `fg-core` 为默认唯一业务调用方；仅允许 `fg-agent` 的列明方法白名单直连和 `fg-egress` 的 `provider.secret.lease` 白名单直连。supervisor 只开放 `ping`、`version.get`、`doctor.get`、`system.health` 和 `shutdown` 等生命周期方法。
 - socket 路径不得包含秘密；日志不得打印完整媒体路径、设备 URL 或凭据。
 
 ## 3. 帧格式
@@ -226,7 +227,7 @@ supervisor socket 只允许本机管理客户端连接。允许方法：
 | `shutdownTimeoutMs` | UDS shutdown 后等待正常退出的期限，范围 `200..30000` |
 | `termTimeoutMs` | `SIGTERM` 后等待退出的期限，范围 `200..30000` |
 
-固定模块集合为 `fg-data`、`fg-ops`、`fg-device`、`fg-media`、`fg-egress`、`fg-core`。正式 manifest 必须完整包含六个子进程；测试 manifest 可以附加 fixture，但 fixture 不得使用核心保留名称。
+固定模块集合为 `fg-data`、`fg-ops`、`fg-discovery`、`fg-media`、`fg-egress`、`fg-agent`、`fg-core`。正式 manifest 必须完整包含七个直接子模块（加 supervisor 共八个产品进程）；测试 manifest 可以附加 fixture，但 fixture 不得使用核心保留名称。
 
 仓库提交的正式 manifest 模板不得写入开发机绝对路径或秘密。启动脚本必须根据仓库根目录、构建产物位置、`FG_RUN_DIR` 和 `FG_WEB_ROOT` 在运行时生成临时 manifest。
 停止入口只发送目标 supervisor 的 `supervisor.shutdown`，随后等待 PID/PGID 退出并复核 socket 与 PID 文件清理；不得使用 `pkill -f` 或按名称模糊匹配。
@@ -236,7 +237,7 @@ supervisor socket 只允许本机管理客户端连接。允许方法：
 启动顺序固定为：
 
 ```text
-fg-data -> fg-ops -> fg-device -> fg-media -> fg-egress -> fg-core
+fg-data -> fg-ops -> fg-discovery -> fg-media -> fg-egress -> fg-agent -> fg-core
 ```
 
 每一模块启动后，supervisor 必须等待其模块 UDS 出现并在期限内调用 `doctor.get`。只有以下条件全部满足，模块状态才可从 `STARTING` 变为 `RUNNING`：
@@ -246,7 +247,7 @@ fg-data -> fg-ops -> fg-device -> fg-media -> fg-egress -> fg-core
 3. `doctor.get` 的 `status` 为 `READY`。
 4. 所有 `dependsOn` 模块已经处于 `RUNNING`。
 
-`STARTING`、`DEGRADED`、`FAILED`、超时、PID 不一致或 doctor 不可达都表示启动失败。`fg-core` 只有在其余五个业务模块 READY 后才允许启动；在纯 C++ 产品主链中，不得由 Python 或测试工具提前开放浏览器入口。
+`STARTING`、`DEGRADED`、`FAILED`、超时、PID 不一致或 doctor 不可达都表示启动失败。`fg-core` 只有在其余六个业务模块 READY 后才允许启动；在纯 C++ 产品主链中，不得由 Python 或测试工具提前开放浏览器入口。
 
 模块的 `protocol` 决定帧格式：
 
@@ -260,7 +261,7 @@ fg-data -> fg-ops -> fg-device -> fg-media -> fg-egress -> fg-core
 停止顺序固定为启动顺序的逆序：
 
 ```text
-fg-core -> fg-egress -> fg-media -> fg-device -> fg-ops -> fg-data
+fg-core -> fg-agent -> fg-egress -> fg-media -> fg-discovery -> fg-ops -> fg-data
 ```
 
 `shutdownAll()` 必须按上述顺序停止，不得依赖 `QMap` 字母序。普通停止流程为：
@@ -379,6 +380,7 @@ Agent 固定快照持久化：
 - `provider.config.get`
 - `provider.config.set`
 - `provider.secret.get`
+- `provider.secret.lease`
 - `integration.secret.set`
 - `integration.secret.get`
 - `outbox.claim`
@@ -388,21 +390,27 @@ Agent 固定快照持久化：
 - `system.integrity`
 - `system.backup`
 
-`provider.secret.get` 仅用于 `fg-core` 的服务端出站编排，成功响应固定为
+`provider.secret.get` 是保留的内部取密方法，成功响应固定为
 `{"secret":"<runtime secret>"}`。它不是浏览器 API，调用方不得记录、缓存或回显
 该字段；`provider.config.get` 只返回 `hasApiKey`，不返回密钥或密文。
 
-### 7.2 `fg-device`
+`provider.secret.lease` 仅允许 `fg-egress` 调用，用于单次外部出站请求。响应只在该次请求内使用，不得写入日志、审计、错误详情、WebSocket 或后续查询；`fg-egress` 不得缓存租约密钥。
 
+3.1 Phase 1 的 SourceType/Source/Point/凭据/健康和 Ingress 方法族见第 12.1、12.2 节，已实现并通过 Phase 1 门禁。
+
+### 7.2 `fg-discovery`
+
+- `source.discover`
+- `source.discovery.candidates`
+- `source.health`
 - `device.discover`
-- `device.list`
 - `device.health`
 - `device.media_ticket`
+- `event.candidate`
 - `device.control`
-- `device.event.candidate`
-- `device.event.ingest_external`
+- `event.ingest_external`
 
-设备凭据、真实 RTSP URL 和 ONVIF/GB28181 网络请求只在 `fg-device` 内处理。
+`fg-discovery` 负责发现摄像头、传感器等数据源候选，以及 ONVIF/GB28181/RTSP 探测、媒体票据和既有摄像头控制接口。候选 `suggestedName` 可在注册 Source 时改名，注册后的 `sourceId` 保持稳定。真实设备凭据、真实 RTSP URL 和摄像头网络请求只在 `fg-discovery` 内处理；`fg-agent` 仅可调用 `source.discover`、`source.discovery.candidates`、`device.discover`、`device.health`、`source.health` 等只读发现方法。
 
 ### 7.3 `fg-media`
 
@@ -434,7 +442,7 @@ Agent 固定快照持久化：
 - `egress.sms.send`
 - `egress.allowlist.check`
 
-所有目标必须通过服务端 allow-list、scheme、端口和 DNS/IP 策略校验。`fg-egress` 不接受任意 URL 代理，不读取 SQLite 或媒体文件。
+所有目标必须通过服务端 allow-list、scheme、端口和 DNS/IP 策略校验。`fg-egress` 不接受任意 URL 代理，不读取 SQLite 或媒体文件。Provider Secret 由 `fg-egress` 向 `fg-data` 调用 `provider.secret.lease` 获取，只在当次外发流程内使用。
 
 当前实现状态：`egress.llm.complete` 和 `egress.webhook.send` 已实现并有本地 CTest；`egress.smtp.send` 已实现 SMTPS/强制 STARTTLS 传输和本地 SMTPS TLS 夹具；`egress.sms.send` 已实现固定 HTTP JSON 适配器和本地网关夹具。邮件草稿、内容策略自审核、SHA-256 内容哈希、一次性确认、并发状态检查、Outbox 投递成功/失败/超时和事件脱敏已有 C++ 组件链 CTest。真实企业 SMTP、STARTTLS 过程夹具、AUTH LOGIN/OAuth2、前端邮件操作页、投递回执和真实短信网关仍未验证。
 
@@ -454,6 +462,28 @@ Agent 固定快照持久化：
 
 `endpoint` 必须通过 origin allow-list，不接受查询串、片段、userinfo 或重定向；`token` 只进入 `Authorization: Bearer`，不得写入日志、响应或请求体；`recipients` 为 1–5 个去重 E.164 号码；`templateId`、`idempotencyKey` 和变量名使用字符白名单；`variables` 只允许最多 16 个扁平字符串、有限数字或布尔值。服务端固定发送 `{recipients, templateId, variables}`，不提供任意请求头、任意 JSON 或供应商 SDK 代理。
 
+### 7.6 `fg-agent`
+
+- `agent.chat`
+- `agent.run`
+- `agent.situation`
+- `agent.reports.list`
+- `agent.report.get`
+- `agent.findings.list`
+- `agent.provider.get`
+- `agent.provider.set`
+- `agent.provider.test`
+
+`fg-agent` 是独立固定快照 Agent 进程，由 `fg-core` 转发业务请求，并仅可按下述白名单调用其他模块：
+
+- `fg-data`：`auth.context`、`authz.check`、`incident.list`、`incident.detail`、`provider.config.get`、`provider.config.set` 与 `agent.*` 持久化方法；
+- `fg-discovery`：`source.discover`、`source.discovery.candidates`、`device.discover`、`device.health`、`source.health`；
+- `fg-media`：`media.status`；
+- `fg-ops`：`ops.status`、`ops.snapshot.pull`；
+- `fg-egress`：`egress.allowlist.check`、`egress.llm.complete`。
+
+`fg-agent` 不打开 SQLite、不读取媒体/证据文件、不直接连接摄像头、不直接发起外部网络请求，也不接收 Provider Secret 明文。
+
 ## 8. 已删除的 v2 方法
 
 以下 v1 Agent tool-call 方法在 v2 中禁止存在：
@@ -463,13 +493,13 @@ Agent 固定快照持久化：
 - `agent.context.install`
 - `agent.context.revoke`
 
-v2 Agent 由 `fg-core` 一次性构建固定快照，然后调用 `fg-egress` 生成报告。LLM 不能选择数据源、追加查询、扩大场所范围、切换用户身份或执行任何业务写操作。
+v2 Agent 由独立 `fg-agent` 一次性构建固定快照，再通过白名单调用 `fg-egress` 生成报告；`fg-core` 只负责入口校验、路由转发和 WebSocket 通知。LLM 不能选择数据源、追加查询、扩大场所范围、切换用户身份或执行任何业务写操作。
 
 ## 9. 媒体票据与流
 
-- `media_stream_ticket` 由 `fg-device` 签发，绑定 channel、逻辑 sourceRef、动作、nonce 和有效期。
+- `media_stream_ticket` 由 `fg-discovery` 签发，绑定 channel、逻辑 sourceRef、动作、nonce 和有效期。
 - `evidence_ticket` 由 `fg-data` 签发，绑定 evidence id、相对对象键、动作和有效期。
-- `fg-device` 内部解析 sourceRef 到真实摄像头 URL；`fg-core` 永不接收真实 URL 或设备凭据。
+- `fg-discovery` 内部解析 sourceRef 到真实摄像头 URL；`fg-core` 永不接收真实 URL 或设备凭据。
 - 只有 `fg-media` 解密并校验媒体票据，只有 `fg-media` 打开媒体/证据文件。
 - HLS playlist、分片和 MP4 证据都经 `fg-core` 字节代理；不得把媒体目录暴露给浏览器或静态文件服务器。
 
@@ -486,17 +516,17 @@ v2 Agent 由 `fg-core` 一次性构建固定快照，然后调用 `fg-egress` �
 
 v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 
-1. supervisor、fg-core 和五个业务模块均有独立 CMake、进程入口、doctor 和 CTest。
+1. supervisor、fg-core 和六个业务模块均有独立 CMake、进程入口、doctor 和 CTest。
 2. `SO_PEERCRED`、目录/socket 权限和错误路径有自动化测试。
 3. HLS 分片和 MP4 Range 的字节流经过背压、取消和慢客户端测试。
 4. `rg` 证明 v2 产品路径不存在 Agent tool-call 方法。
 5. 完整 E2E 通过，且停止后无 PID、进程组、socket 或端口残留。
 
-## 12. 3.1 多源接入与 AI 辅助目标方法（TARGET / NOT IMPLEMENTED）
+## 12. 3.1 多源接入与 AI 辅助方法（Phase 1 IMPLEMENTED；Phase 2+ TARGET / NOT IMPLEMENTED）
 
-本节定义 FactoryGuard 3.1 Phase 0 的 `fg-data` 目标方法族，当前尚未实现。所有方法仍由 `fg-core` 通过各自 UDS 调用，不新增 `fg-ingress`、`fg-integration` 或共享 C++ 接口库；`fg-core` 不打开 SQLite，不读取媒体/证据文件，也不接收 Source Secret 明文。
+本节定义 FactoryGuard 3.1 的 `fg-data` 方法族。12.1、12.2 的 Phase 1 方法已实现并通过 CTest/8 进程黑盒门禁；12.3–12.5 仍为 `TARGET / NOT IMPLEMENTED`。业务仍经各模块 UDS 调用，不新增 `fg-ingress`、`fg-integration` 或共享 C++ 接口库；`fg-core` 不打开 SQLite，不读取媒体/证据文件，也不接收已存 Source Secret。
 
-### 12.1 SourceType、Source、Point 与凭据
+### 12.1 SourceType、Source、Point 与凭据（IMPLEMENTED / PHASE 1）
 
 - `source_type.list`
 - `source_type.get`
@@ -518,25 +548,31 @@ v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 - `source_type.create`、`source.credential.create/rotate/disable` 仅 root 可调用；`fg-core` 先校验会话和权限，`fg-data` 再校验 `requesterUserId`、Site 范围和 root 身份。
 - `source_type + version` 不可变；被引用的版本不得删除；SourceType Manifest 只允许声明式白名单字段，禁止 C++、SQL、Shell、脚本、任意 URL、路径或动态库。
 - `source.credential.create/rotate` 的明文 Secret 只能在当次响应中返回一次；`fg-data` 以 AES-256-GCM 密文保存，`fg-core` 不得缓存、记录或转发到浏览器以外的路径。`source.credential.list` 只返回摘要。
-- 不存在返回 Source Secret 明文或密文的通用 IPC 方法；Ingress 校验在 `fg-data` 内部完成。
+- 不存在返回 Source Secret 明文或密文的通用 IPC 方法；Ingress 校验在 `fg-data` 内部完成。创建/轮换响应中的一次性 Secret 不得进入日志、审计、IPC 错误、WebSocket 或后续查询。
+- 当前 `mtlsFingerprint` 配置的凭据在 HTTP 监听器未实现客户端证书校验前 fail-closed，不能据此宣称 mTLS 已实现。
 
-### 12.2 Ingress 接收、Nonce 与原始消息箱
+### 12.2 Ingress 接收、Nonce 与原始消息箱（Phase 1 IMPLEMENTED；`ingress.raw.get` TARGET）
+
+Phase 1 已实现：
 
 - `ingress.message.accept`
 - `ingress.batch.accept`
 - `ingress.receipt.get`
-- `ingress.raw.get`
 - `ingress.nonce.prune`
+
+后续目标（未实现）：
+
+- `ingress.raw.get`
 
 规则：
 
 - `fg-core` 将受长度限制的原始请求体、Source 认证头和 traceId 传给 `fg-data`；`ingress.message.accept`/`ingress.batch.accept` 在 `fg-data` 内完成凭据解密、常量时间 HMAC 校验、时间窗校验、Nonce 去重、Source/Site/Area 绑定、`messageId` 幂等和 `ingress_message` 落库。
 - 认证失败返回 `401 UNAUTHORIZED`，越权绑定返回 `403 FORBIDDEN`，语义校验失败返回 `422 VALIDATION_FAILED`；日志与错误详情不得包含 Secret、完整签名或完整原始报文。
 - 接收成功必须返回持久化 receipt，随后才进入异步或受控同步规范化；规范化失败保留原始消息，状态为 `FAILED`/`RETRYING`，不得删除原始证据。
-- `ingress.raw.get` 只供 `fg-core` 内部规范化/重试编排使用，绝不经浏览器或静态资源暴露；`ingress.nonce.prune` 只清理超过认证时间窗和重放保护期限的 Nonce。
+- `ingress.raw.get` 属于后续规范化/重试能力，尚未实现，绝不得经浏览器或静态资源暴露；`ingress.nonce.prune` 只清理超过认证时间窗和重放保护期限的 Nonce。
 - 合法重试（同一 `messageId`、新 timestamp/nonce）必须返回已有 receipt，不重复写原始消息或重复触发规则。
 
-### 12.3 遥测与规则
+### 12.3 遥测与规则（TARGET / NOT IMPLEMENTED）
 
 - `telemetry.sample.ingest`
 - `telemetry.sample.query`
@@ -559,7 +595,7 @@ v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 - 规则定义与启停复用既有权限 `event_rule.manage` + Site 范围，不新增规则管理权限。
 - 清理任务不得删除审计、规则触发记录、险情来源关系或证据摘要。
 
-### 12.4 统一险情、多源来源与证据索引
+### 12.4 统一险情、多源来源与证据索引（TARGET / NOT IMPLEMENTED）
 
 - `incident.manual.create`
 - `incident_source.link`
@@ -574,9 +610,9 @@ v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 - `incident.area_id` 必填，`incident.channel_id` 可空，`incident.primary_source_id` 可空；视频只是可选来源，不是险情硬约束。
 - `incident_source` 只接受合法 `(sourceKind, sourceId, relationType)`，同一关系重复提交返回已有关系；不同 Site/Area 的 Source 不得误关联。
 - 视频证据文件仍由 `evidence_clip` 和 `fg-media` 负责；`evidence_clip.channel_id` 保持必填。传感器、事件集合、人工上报和系统快照通过 `incident_provider_evidence` 建立统一证据索引，不将非视频数据伪装成视频频道。
-- `fg-media` 不解析传感器 JSON，`fg-device` 不承担所有工业协议；私有协议由外部 Adapter 转换为 `factoryguard.ingress/v1`。
+- `fg-media` 不解析传感器 JSON，`fg-discovery` 不承担所有工业协议；私有协议由外部 Adapter 转换为 `factoryguard.ingress/v1`。
 
-### 12.5 AI Assist 运行与决定
+### 12.5 AI Assist 运行与决定（TARGET / NOT IMPLEMENTED）
 
 - `ai_assist.context.get`
 - `ai_assist.run.begin`
@@ -594,7 +630,12 @@ v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 
 ### 12.6 实现门禁
 
-1. `fg-data` 方法族具备权限、Site/Area 隔离、幂等、冲突和审计 CTest；`fg-core` 不接触 SQLite 或媒体文件。
-2. `SO_PEERCRED`、socket 权限、请求体上限和错误脱敏覆盖 3.1 新方法。
-3. Source Secret 解密、HMAC、Nonce 去重和原始消息落库只在 `fg-data`；负向测试证明 Secret 不进入 `fg-core` 响应、日志或事件。
-4. 规则、险情关联、AI 运行/决定和迁移均有正负向测试；所有未验证项继续保持 `TARGET / NOT IMPLEMENTED`。
+Phase 1 已通过：
+
+1. `fg-data` Phase 1 方法族具备权限、Site/Area 隔离、幂等、冲突、限流、迁移和审计 CTest；`fg-core` 不接触 SQLite 或媒体文件。
+2. `SO_PEERCRED`、socket 权限、1 MiB 请求体上限、UTF-8/JSON 深度限制和错误脱敏覆盖 Phase 1 新方法。
+3. Source Secret 解密、常量时间 HMAC、时间窗、Nonce 去重和原始消息落库只在 `fg-data`；负向测试证明 Secret 不进入 `fg-core` 响应、日志、审计或 WebSocket。
+
+Phase 2+ 尚未通过，继续保持 `TARGET / NOT IMPLEMENTED`：
+
+4. 遥测、标准事件、规则、险情关联、统一时间线、无状态 AI 运行/决定和 Phase 3 旧表重建均尚未实现或验证。

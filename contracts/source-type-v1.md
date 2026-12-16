@@ -1,12 +1,12 @@
 # FactoryGuard SourceType v1 契约
 
-- 状态：`DRAFT / TARGET / NOT IMPLEMENTED`
+- 状态：`IMPLEMENTED / PHASE 1`（SourceType/Source/Point/凭据/健康）；Source 管理 UI 与 `mTLS` 客户端证书验证为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`factoryguard.source-type/v1`
 - 冻结日期：2026-12-15
-- 适用阶段：3.1 Phase 0
-- 提供者：`fg-core`（浏览器与 API 编排）；`fg-data`（唯一持久化）
-- 关联：`ingress-v1.md`、`telemetry-v1.md`、`http-api-v2-draft.md`、`permission-catalog-v1.md`
-- 当前事实：本文定义 3.1 目标契约和行为边界，3.1 业务实现尚未开始；不得把本文描述写成当前已实现能力。
+- 适用阶段：3.1 Phase 1（遥测样本、标准事件、规则和 AI 辅助仍属 Phase 2+）
+- 提供者：`fg-core`（浏览器与 API 编排）；`fg-data`（唯一持久化）；`fg-discovery`（数据源候选发现）
+- 关联：`ingress-v1.md`、`telemetry-v1.md`、`http-api-v2-draft.md`、`permission-catalog-v1.md`、`../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`
+- 当前事实：Phase 1 已实现不可变 SourceType Manifest、五个内置类型、Source/Point 绑定、root-only 凭据创建/轮换/停用、Source 健康、发现候选和 AES-256-GCM 密文凭据；未实现的 mTLS 客户端证书验证和 Source 管理前端 UI 不得写成已通过。
 
 ## 1. 目的
 
@@ -107,7 +107,7 @@ P0 必须由 `fg-data` 在迁移/种子阶段提供以下内置类型。内置�
 
 | `sourceType` | 能力 | 说明 |
 | --- | --- | --- |
-| `camera` | `heartbeat`、`status`、`event` | 摄像头在线状态、设备故障等；视频流仍由 `fg-device`/`fg-media` 管理 |
+| `camera` | `heartbeat`、`status`、`event` | 摄像头在线状态、设备故障等；视频流仍由 `fg-discovery`/`fg-media` 管理 |
 | `video_analytics` | `event` | 视频分析事件元数据（如烟雾、入侵、离线），不传本地路径或 RTSP URL |
 | `fire_alarm` | `event`、`heartbeat`、`status`、`alarm` | 消防主机事件、故障和心跳 |
 | `water_level` | `telemetry`、`heartbeat`、`alarm` | 水位遥测、泵状态等；P0 水浸演示使用 `water_level` 与 `pump_status` Point |
@@ -164,7 +164,7 @@ Source 注册时必须根据所引用的 SourceType 版本生成/校验 `source_
 
 ## 6. API 与权限目标
 
-以下路由属于 3.1 目标，当前尚未实现；权限语义与 `http-api-v2-draft.md`、`permission-catalog-v1.md` 保持一致。
+以下路由已按 Phase 1 实现（Source 管理前端 UI 仍为 `TARGET / NOT IMPLEMENTED`）；权限语义与 `http-api-v2-draft.md`、`permission-catalog-v1.md` 保持一致。
 
 | Method | Path | 权限 |
 | --- | --- | --- |
@@ -172,10 +172,14 @@ Source 注册时必须根据所引用的 SourceType 版本生成/校验 `source_
 | POST | `/api/source-types` | root |
 | GET | `/api/sources` | `source.view` + Site scope |
 | POST | `/api/sources` | root 或 `source.manage` + Site scope |
+| GET | `/api/sources/{id}` | `source.view` + Site scope |
 | PUT | `/api/sources/{id}` | root 或 `source.manage` + Site scope |
 | POST | `/api/sources/{id}/rotate-credential` | root（`source.credential.manage`，root-only） |
+| POST | `/api/sources/{id}/credentials` | root（`source.credential.manage`，root-only，一次性 Secret） |
+| POST | `/api/sources/{id}/credentials/{credentialId}/disable` | root（`source.credential.manage`，root-only） |
 | POST | `/api/sources/{id}/disable` | root（`source.credential.manage`，root-only） |
 | GET | `/api/sources/{id}/health` | `source.view` + Site scope |
+| POST | `/api/sources/discover` | `source.manage`；转发 `fg-discovery` 候选 |
 
 补充规则：
 
@@ -204,9 +208,13 @@ Adapter 必须：
 
 ## 8. Phase 1 实现门禁
 
+以下 Phase 1 门禁已于 2026-12-16 通过：
+
 - SourceType 版本不可变、被引用版本不可删除、自定义 Manifest 校验和负向测试通过；
 - 内置 5 个 P0 SourceType 已由迁移/种子写入并有 CTest；
 - Source 注册、编辑、停用、凭据创建/轮换/撤销与健康查询有 API、权限和审计测试；
 - Secret 仅以 AES-256-GCM 密文保存，查询接口无明文/密文泄漏有测试；
 - 跨 Site、跨 Source、未授权权限、畸形 Manifest、任意脚本/SQL/URL/路径输入全部拒绝；
 - `manual_report` 不能被用于机器 Ingress 认证。
+
+仍未通过、继续保持 `TARGET / NOT IMPLEMENTED`：Source 管理前端 UI、mTLS 客户端证书验证（带 `mtlsFingerprint` 的凭据当前 fail-closed）、真实摄像头/厂商矩阵。详见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md)。
