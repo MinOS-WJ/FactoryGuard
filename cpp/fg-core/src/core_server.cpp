@@ -168,6 +168,101 @@ void requireAllowedFields(const QJsonObject& body, const QSet<QString>& allowedF
     }
 }
 
+QJsonObject parseScalarQuery(const QUrl& url, const QSet<QString>& allowed) {
+    const QUrlQuery query(url);
+    QJsonObject params;
+    for (const auto& item : query.queryItems(QUrl::FullyDecoded)) {
+        const QString key = item.first.trimmed();
+        const QString value = item.second.trimmed();
+        if (!allowed.contains(key)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "query contains an unsupported field"};
+        }
+        if (value.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              (key + QStringLiteral(" must not be empty")).toUtf8()};
+        }
+        if (params.contains(key)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              (key + QStringLiteral(" must not be repeated")).toUtf8()};
+        }
+        params.insert(key, value);
+    }
+    return params;
+}
+
+QJsonObject parseTelemetryQuery(const QUrl& url) {
+    static const QSet<QString> scalarKeys{
+        QStringLiteral("siteId"), QStringLiteral("mode"), QStringLiteral("from"),
+        QStringLiteral("to"), QStringLiteral("limit"), QStringLiteral("cursor"),
+        QStringLiteral("quality"), QStringLiteral("bucketSeconds"),
+        QStringLiteral("expectedIntervalSeconds"), QStringLiteral("threshold"),
+        QStringLiteral("sequenceGapThreshold")
+    };
+    static const QHash<QString, QString> listKeys{
+        {QStringLiteral("sourceId"), QStringLiteral("sourceIds")},
+        {QStringLiteral("sourceIds"), QStringLiteral("sourceIds")},
+        {QStringLiteral("pointCode"), QStringLiteral("pointCodes")},
+        {QStringLiteral("pointCodes"), QStringLiteral("pointCodes")}
+    };
+    const QUrlQuery query(url);
+    QJsonObject params;
+    QHash<QString, QStringList> lists;
+    for (const auto& item : query.queryItems(QUrl::FullyDecoded)) {
+        const QString key = item.first.trimmed();
+        const QString value = item.second.trimmed();
+        if (scalarKeys.contains(key)) {
+            if (value.isEmpty()) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                  (key + QStringLiteral(" must not be empty")).toUtf8()};
+            }
+            if (params.contains(key)) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                  (key + QStringLiteral(" must not be repeated")).toUtf8()};
+            }
+            if (key == QStringLiteral("threshold")) {
+                bool ok = false;
+                const double threshold = value.toDouble(&ok);
+                if (!ok || !std::isfinite(threshold)) {
+                    throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                      "threshold must be a finite number"};
+                }
+                params.insert(key, threshold);
+            } else {
+                params.insert(key, value);
+            }
+            continue;
+        }
+        if (!listKeys.contains(key)) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              "query contains an unsupported field"};
+        }
+        const QString target = listKeys.value(key);
+        const QStringList parts = value.split(',', Qt::KeepEmptyParts);
+        if (parts.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                              (key + QStringLiteral(" must not be empty")).toUtf8()};
+        }
+        for (const QString& part : parts) {
+            const QString trimmed = part.trimmed();
+            if (trimmed.isEmpty()) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                  (key + QStringLiteral(" contains an empty value")).toUtf8()};
+            }
+            QStringList& targetList = lists[target];
+            targetList.append(trimmed);
+            if (targetList.size() > 100) {
+                throw HttpFailure{QHttpServerResponse::StatusCode::BadRequest, "BAD_REQUEST",
+                                  (target + QStringLiteral(" contains too many values")).toUtf8()};
+            }
+        }
+    }
+    for (auto it = lists.cbegin(); it != lists.cend(); ++it) {
+        params.insert(it.key(), QJsonArray::fromStringList(it.value()));
+    }
+    return params;
+}
+
 
 constexpr qsizetype kMaxIngressBodyBytes = 1024 * 1024;
 constexpr int kMaxJsonDepth = 12;
@@ -667,6 +762,39 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QString& receiptId, const QHttpServerRequest& request) {
                       return ingressReceipt(request, receiptId);
                   });
+    server_.route(QStringLiteral("/api/telemetry/samples"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return telemetrySamples(request); });
+    server_.route(QStringLiteral("/api/telemetry/summary"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return telemetrySummary(request); });
+    server_.route(QStringLiteral("/api/telemetry/retention/cleanup"),
+                  QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) {
+                      return telemetryRetentionCleanup(request);
+                  });
+    server_.route(QStringLiteral("/api/risk-rules"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return riskRules(request); });
+    server_.route(QStringLiteral("/api/risk-rules"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return createRiskRule(request); });
+    server_.route(QStringLiteral("/api/risk-rules/evaluate"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return evaluateRiskRules(request); });
+    server_.route(QStringLiteral("/api/risk-rules/<arg>/state"), QHttpServerRequest::Method::Get,
+                  [this](const QString& ruleId, const QHttpServerRequest& request) {
+                      return riskRuleState(request, ruleId);
+                  });
+    server_.route(QStringLiteral("/api/risk-rules/<arg>/enable"), QHttpServerRequest::Method::Post,
+                  [this](const QString& ruleId, const QHttpServerRequest& request) {
+                      return enableRiskRule(request, ruleId);
+                  });
+    server_.route(QStringLiteral("/api/risk-rules/<arg>/disable"), QHttpServerRequest::Method::Post,
+                  [this](const QString& ruleId, const QHttpServerRequest& request) {
+                      return disableRiskRule(request, ruleId);
+                  });
+    server_.route(QStringLiteral("/api/risk-rules/<arg>"), QHttpServerRequest::Method::Put,
+                  [this](const QString& ruleId, const QHttpServerRequest& request) {
+                      return updateRiskRule(request, ruleId);
+                  });
+    server_.route(QStringLiteral("/api/risk-triggers"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return riskTriggers(request); });
     server_.route(QStringLiteral("/api/incidents"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return incidents(request); });
     server_.route(QStringLiteral("/api/incidents/<arg>/actions"), QHttpServerRequest::Method::Post,
@@ -1983,6 +2111,191 @@ QHttpServerResponse CoreServer::ingressReceipt(const QHttpServerRequest& request
         }
         params.insert(QStringLiteral("receiptId"), receiptId);
         return jsonResponse(callData(QStringLiteral("ingress.receipt.get"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::telemetrySamples(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        QJsonObject params = parseTelemetryQuery(request.url());
+        requirePermission(context, QStringLiteral("telemetry.view"),
+                          params.value(QStringLiteral("siteId")).toString());
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("telemetry.sample.query"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::telemetrySummary(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        QJsonObject params = parseTelemetryQuery(request.url());
+        requirePermission(context, QStringLiteral("telemetry.view"),
+                          params.value(QStringLiteral("siteId")).toString());
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("telemetry.summary.query"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::telemetryRetentionCleanup(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireRoot(context);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        QJsonObject params = body;
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("telemetry.retention.cleanup"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::riskRules(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        QJsonObject params = parseScalarQuery(request.url(), QSet<QString>{
+            QStringLiteral("siteId"), QStringLiteral("limit")});
+        requirePermission(context, QStringLiteral("event_rule.manage"),
+                          params.value(QStringLiteral("siteId")).toString());
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("risk.rule.list"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::createRiskRule(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        requirePermission(context, QStringLiteral("event_rule.manage"),
+                          body.value(QStringLiteral("siteId")).toString());
+        QJsonObject params = body;
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("risk.rule.create"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::updateRiskRule(const QHttpServerRequest& request,
+                                               const QString& ruleId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        requirePermission(context, QStringLiteral("event_rule.manage"),
+                          body.value(QStringLiteral("siteId")).toString());
+        QJsonObject params = body;
+        params.insert(QStringLiteral("ruleId"), ruleId);
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("risk.rule.update"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::enableRiskRule(const QHttpServerRequest& request,
+                                               const QString& ruleId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, QStringLiteral("event_rule.manage"));
+        if (!request.body().trimmed().isEmpty()) {
+            const QJsonObject body = parseJsonObject(request);
+            rejectClientIdentityFields(body);
+            requireAllowedFields(body, {});
+        }
+        return jsonResponse(callData(
+            QStringLiteral("risk.rule.enable"),
+            QJsonObject{{QStringLiteral("ruleId"), ruleId},
+                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::disableRiskRule(const QHttpServerRequest& request,
+                                                const QString& ruleId) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requirePermission(context, QStringLiteral("event_rule.manage"));
+        if (!request.body().trimmed().isEmpty()) {
+            const QJsonObject body = parseJsonObject(request);
+            rejectClientIdentityFields(body);
+            requireAllowedFields(body, {});
+        }
+        return jsonResponse(callData(
+            QStringLiteral("risk.rule.disable"),
+            QJsonObject{{QStringLiteral("ruleId"), ruleId},
+                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::riskRuleState(const QHttpServerRequest& request,
+                                              const QString& ruleId) {
+    if (ruleId.isEmpty()) {
+        return errorResponse(QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                             "risk rule not found");
+    }
+    return dataRead(request, QStringLiteral("risk.state.get"),
+                    QJsonObject{{QStringLiteral("ruleId"), ruleId}},
+                    QStringLiteral("event_rule.manage"));
+}
+
+QHttpServerResponse CoreServer::evaluateRiskRules(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        const QJsonObject body = parseJsonObject(request);
+        rejectClientIdentityFields(body);
+        requirePermission(context, QStringLiteral("event_rule.manage"),
+                          body.value(QStringLiteral("siteId")).toString());
+        QJsonObject params = body;
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("risk.evaluate"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::riskTriggers(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        QJsonObject params = parseScalarQuery(request.url(), QSet<QString>{
+            QStringLiteral("siteId"), QStringLiteral("areaId"),
+            QStringLiteral("ruleId"), QStringLiteral("limit")});
+        requirePermission(context, QStringLiteral("telemetry.view"),
+                          params.value(QStringLiteral("siteId")).toString());
+        params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
+        return jsonResponse(callData(QStringLiteral("risk.trigger.list"), params).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {

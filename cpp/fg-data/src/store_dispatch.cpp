@@ -112,6 +112,8 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
         }        if(method.startsWith("source_type.") || method.startsWith("source."))
             return methodSources(method, params, e);
         if(method.startsWith("ingress.")) return methodIngress(method, params, e);
+        if(method.startsWith("telemetry.")) return methodTelemetry(method, params, e);
+        if(method.startsWith("risk.")) return methodRisk(method, params, e);
         if(method=="auth.bootstrap_status") return methodAuthBootstrapStatus(e);
         if(method=="auth.bootstrap_root") return methodAuthBootstrapRoot(params,e);
         if(method=="auth.login") return methodAuthLogin(params,e);

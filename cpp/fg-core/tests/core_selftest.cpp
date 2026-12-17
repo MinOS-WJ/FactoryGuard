@@ -584,6 +584,7 @@ private slots:
     void opsStatusRefreshesModuleInventory();
     void agentRoutesForwardToStandaloneService();
     void phase1RoutesForwardToData();
+    void phase2RoutesForwardToData();
     void notificationEmailDraftRoutes();
     void notificationEmailSendRoute();
     void readOnlyBusinessRoutes();
@@ -2287,6 +2288,245 @@ void CoreSelftest::phase1RoutesForwardToData() {
     QCOMPARE(sourceReceiptParams.value(QStringLiteral("authHeaders")).toObject()
                  .value(QStringLiteral("sourceId")).toString(),
              QStringLiteral("src-1"));
+}
+
+void CoreSelftest::phase2RoutesForwardToData() {
+    const QString runDir = tempDir_.filePath(QStringLiteral("phase2-routes"));
+    QVERIFY(QDir().mkpath(runDir));
+    const auto context = [](const QString& userId, bool root,
+                            const QJsonArray& permissions, const QJsonArray& siteIds) {
+        return QJsonObject{
+            {QStringLiteral("user"), QJsonObject{
+                 {QStringLiteral("id"), userId},
+                 {QStringLiteral("username"), userId},
+                 {QStringLiteral("displayName"), userId},
+                 {QStringLiteral("isRoot"), root}}},
+            {QStringLiteral("permissions"), permissions},
+            {QStringLiteral("siteIds"), siteIds},
+            {QStringLiteral("authzVersion"), 1}};
+    };
+    const QJsonObject rootContext = context(
+        QStringLiteral("user-root"), true, {}, QJsonArray{QStringLiteral("site-demo")});
+    const QJsonObject operatorContext = context(
+        QStringLiteral("user-operator"), false,
+        QJsonArray{QStringLiteral("telemetry.view"), QStringLiteral("event_rule.manage")},
+        QJsonArray{QStringLiteral("site-demo")});
+    const QJsonObject telemetryOnlyContext = context(
+        QStringLiteral("user-telemetry"), false,
+        QJsonArray{QStringLiteral("telemetry.view")}, QJsonArray{QStringLiteral("site-demo")});
+    const QJsonObject noPermissionContext = context(
+        QStringLiteral("user-no-permission"), false, {}, QJsonArray{QStringLiteral("site-demo")});
+    const QJsonObject otherSiteContext = context(
+        QStringLiteral("user-other-site"), false,
+        QJsonArray{QStringLiteral("telemetry.view"), QStringLiteral("event_rule.manage")},
+        QJsonArray{QStringLiteral("site-other")});
+
+    const QHash<QString, QJsonObject> authContexts{
+        {QStringLiteral("session-root"), rootContext},
+        {QStringLiteral("session-operator"), operatorContext},
+        {QStringLiteral("session-telemetry"), telemetryOnlyContext},
+        {QStringLiteral("session-no-permission"), noPermissionContext},
+        {QStringLiteral("session-other-site"), otherSiteContext}};
+    const QHash<QString, QJsonObject> methodResults{
+        {QStringLiteral("telemetry.sample.query"),
+         QJsonObject{{QStringLiteral("samples"), QJsonArray{}}, {QStringLiteral("count"), 0}}},
+        {QStringLiteral("telemetry.summary.query"),
+         QJsonObject{{QStringLiteral("summaries"), QJsonArray{}}}},
+        {QStringLiteral("telemetry.retention.cleanup"),
+         QJsonObject{{QStringLiteral("dryRun"), true}}},
+        {QStringLiteral("risk.rule.list"),
+         QJsonObject{{QStringLiteral("rules"), QJsonArray{}}, {QStringLiteral("count"), 0}}},
+        {QStringLiteral("risk.rule.create"),
+         QJsonObject{{QStringLiteral("created"), true}}},
+        {QStringLiteral("risk.rule.update"),
+         QJsonObject{{QStringLiteral("updated"), true}}},
+        {QStringLiteral("risk.rule.enable"),
+         QJsonObject{{QStringLiteral("enabled"), true}}},
+        {QStringLiteral("risk.rule.disable"),
+         QJsonObject{{QStringLiteral("enabled"), false}}},
+        {QStringLiteral("risk.state.get"),
+         QJsonObject{{QStringLiteral("state"), QJsonObject{}}}},
+        {QStringLiteral("risk.evaluate"),
+         QJsonObject{{QStringLiteral("evaluated"), 1}}},
+        {QStringLiteral("risk.trigger.list"),
+         QJsonObject{{QStringLiteral("triggers"), QJsonArray{}}, {QStringLiteral("count"), 0}}}
+    };
+
+    const QString dataSocket = QDir(runDir).filePath(QStringLiteral("factoryguard-data.sock"));
+    DynamicIpcServer dataServer(dataSocket, authContexts, methodResults);
+    dataServer.start();
+    QVERIFY(dataServer.waitUntilReady());
+
+    CoreServer server;
+    server.setStaticRoot(tempDir_.path());
+    server.setIpcDirectory(runDir);
+    QString error;
+    QVERIFY2(server.listen(QHostAddress::LocalHost, 0, &error), qPrintable(error));
+    const quint16 serverPort = server.port();
+
+    const auto readHeaders = [](const QByteArray& token) {
+        return QList<QPair<QByteArray, QByteArray>>{
+            {QByteArrayLiteral("Cookie"), QByteArrayLiteral("fg_session=") + token}};
+    };
+    const auto writeHeaders = [](const QByteArray& token, const QByteArray& csrf) {
+        return QList<QPair<QByteArray, QByteArray>>{
+            {QByteArrayLiteral("Content-Type"), QByteArrayLiteral("application/json")},
+            {QByteArrayLiteral("Cookie"),
+             QByteArrayLiteral("fg_session=") + token + QByteArrayLiteral("; fg_csrf=") + csrf},
+            {QByteArrayLiteral("X-CSRF-Token"), csrf}};
+    };
+    const auto rootGet = readHeaders("session-root");
+    const auto rootWrite = writeHeaders("session-root", "csrf-root");
+    const auto operatorGet = readHeaders("session-operator");
+    const auto operatorWrite = writeHeaders("session-operator", "csrf-operator");
+    const auto telemetryGet = readHeaders("session-telemetry");
+    const auto noPermissionGet = readHeaders("session-no-permission");
+    const auto noPermissionWrite = writeHeaders("session-no-permission", "csrf-no-permission");
+    const auto otherSiteGet = readHeaders("session-other-site");
+    const auto otherSiteWrite = writeHeaders("session-other-site", "csrf-other-site");
+
+    const HttpResult unauthenticated = request(
+        "GET", QStringLiteral("/api/telemetry/samples?siteId=site-demo"),
+        {}, {}, serverPort);
+    QCOMPARE(unauthenticated.status, 401);
+
+    const QString samplesPath = QStringLiteral(
+        "/api/telemetry/samples?siteId=site-demo&sourceId=src-1&sourceIds=src-2,src-3"
+        "&pointCode=num&mode=range&from=2026-12-16T00:00:00.000Z"
+        "&to=2026-12-16T01:00:00.000Z&limit=10&quality=GOOD");
+    QCOMPARE(request("GET", samplesPath, operatorGet, {}, serverPort).status, 200);
+    const QString summaryPath = QStringLiteral(
+        "/api/telemetry/summary?siteId=site-demo&sourceIds=src-1,src-2&pointCode=num"
+        "&from=2026-12-16T00:00:00.000Z&to=2026-12-16T01:00:00.000Z"
+        "&bucketSeconds=60&threshold=80.5&expectedIntervalSeconds=10"
+        "&sequenceGapThreshold=2");
+    QCOMPARE(request("GET", summaryPath, operatorGet, {}, serverPort).status, 200);
+    QCOMPARE(request("GET", QStringLiteral("/api/telemetry/samples?siteId=site-demo&sql=1"),
+                     operatorGet, {}, serverPort).status, 400);
+    QCOMPARE(request("GET", QStringLiteral("/api/telemetry/samples?siteId=site-demo"),
+                     noPermissionGet, {}, serverPort).status, 403);
+    QCOMPARE(request("GET", QStringLiteral("/api/telemetry/samples?siteId=site-demo"),
+                     otherSiteGet, {}, serverPort).status, 403);
+
+    QCOMPARE(request("POST", QStringLiteral("/api/telemetry/retention/cleanup"), rootWrite,
+                     QByteArrayLiteral("{\"dryRun\":true}"), serverPort).status, 200);
+    QCOMPARE(request("POST", QStringLiteral("/api/telemetry/retention/cleanup"), operatorWrite,
+                     QByteArrayLiteral("{\"dryRun\":true}"), serverPort).status, 403);
+    QCOMPARE(request("POST", QStringLiteral("/api/telemetry/retention/cleanup"), rootWrite,
+                     QByteArrayLiteral("{\"requesterUserId\":\"user-root\",\"dryRun\":true}"),
+                     serverPort).status, 400);
+
+    QCOMPARE(request("GET", QStringLiteral("/api/risk-rules?siteId=site-demo"), operatorGet,
+                     {}, serverPort).status, 200);
+    QCOMPARE(request("GET", QStringLiteral("/api/risk-rules?siteId=site-demo"), telemetryGet,
+                     {}, serverPort).status, 403);
+    const QByteArray createRuleBody = QByteArrayLiteral(
+        "{\"ruleId\":\"rule-1\",\"siteId\":\"site-demo\",\"areaId\":\"area-1\"}");
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules"), operatorWrite,
+                     createRuleBody, serverPort).status, 200);
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules"), noPermissionWrite,
+                     createRuleBody, serverPort).status, 403);
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules"), otherSiteWrite,
+                     createRuleBody, serverPort).status, 403);
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules"), operatorWrite,
+                     QByteArrayLiteral("{\"requesterUserId\":\"user-root\",\"siteId\":\"site-demo\"}"),
+                     serverPort).status, 400);
+
+    const QList<QPair<QByteArray, QByteArray>> missingCsrf{
+        {QByteArrayLiteral("Content-Type"), QByteArrayLiteral("application/json")},
+        {QByteArrayLiteral("Cookie"), QByteArrayLiteral("fg_session=session-operator")}};
+    const int requestCountBeforeCsrfFailure = dataServer.requests.size();
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules"), missingCsrf,
+                     createRuleBody, serverPort).status, 403);
+    QCOMPARE(dataServer.requests.size(), requestCountBeforeCsrfFailure);
+
+    QCOMPARE(request("PUT", QStringLiteral("/api/risk-rules/rule-1"), operatorWrite,
+                     QByteArrayLiteral("{\"version\":2,\"enabled\":true}"),
+                     serverPort).status, 200);
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules/rule-1/enable"), operatorWrite,
+                     {}, serverPort).status, 200);
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules/rule-1/disable"), operatorWrite,
+                     {}, serverPort).status, 200);
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules/rule-1/enable"), operatorWrite,
+                     QByteArrayLiteral("{\"requesterUserId\":\"user-root\"}"),
+                     serverPort).status, 400);
+    QCOMPARE(request("GET", QStringLiteral("/api/risk-rules/rule-1/state"), operatorGet,
+                     {}, serverPort).status, 200);
+    QCOMPARE(request("POST", QStringLiteral("/api/risk-rules/evaluate"), operatorWrite,
+                     QByteArrayLiteral("{\"siteId\":\"site-demo\",\"areaId\":\"area-1\"}"),
+                     serverPort).status, 200);
+    QCOMPARE(request("GET", QStringLiteral(
+                         "/api/risk-triggers?siteId=site-demo&areaId=area-1&ruleId=rule-1&limit=20"),
+                     operatorGet, {}, serverPort).status, 200);
+    QCOMPARE(request("GET", QStringLiteral("/api/risk-triggers?siteId=site-demo"),
+                     otherSiteGet, {}, serverPort).status, 403);
+
+    dataServer.stop();
+    QVERIFY2(dataServer.wait(10000), "phase2 data IPC fixture did not stop");
+    QVERIFY2(dataServer.failure.isEmpty(), qPrintable(dataServer.failure));
+
+    const auto paramsFor = [&](const QString& method) {
+        for (qsizetype index = dataServer.requests.size() - 1; index >= 0; --index) {
+            const QJsonObject requestObject = dataServer.requests.at(index);
+            if (requestObject.value(QStringLiteral("method")).toString() == method) {
+                return requestObject.value(QStringLiteral("params")).toObject();
+            }
+        }
+        return QJsonObject{};
+    };
+    QCOMPARE(dataServer.methods.count(QStringLiteral("telemetry.sample.query")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("telemetry.summary.query")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("telemetry.retention.cleanup")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.rule.list")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.rule.create")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.rule.update")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.rule.enable")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.rule.disable")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.state.get")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.evaluate")), 1);
+    QCOMPARE(dataServer.methods.count(QStringLiteral("risk.trigger.list")), 1);
+
+    const QJsonObject sampleParams = paramsFor(QStringLiteral("telemetry.sample.query"));
+    QCOMPARE(sampleParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-operator"));
+    QCOMPARE(sampleParams.value(QStringLiteral("sourceIds")).toArray(),
+             QJsonArray({QStringLiteral("src-1"), QStringLiteral("src-2"), QStringLiteral("src-3")}));
+    QCOMPARE(sampleParams.value(QStringLiteral("pointCodes")).toArray(),
+             QJsonArray({QStringLiteral("num")}));
+    QCOMPARE(sampleParams.value(QStringLiteral("limit")).toString(), QStringLiteral("10"));
+
+    const QJsonObject summaryParams = paramsFor(QStringLiteral("telemetry.summary.query"));
+    QCOMPARE(summaryParams.value(QStringLiteral("threshold")).toDouble(), 80.5);
+    QCOMPARE(summaryParams.value(QStringLiteral("bucketSeconds")).toString(), QStringLiteral("60"));
+    QCOMPARE(summaryParams.value(QStringLiteral("sourceIds")).toArray(),
+             QJsonArray({QStringLiteral("src-1"), QStringLiteral("src-2")}));
+
+    const QJsonObject cleanupParams = paramsFor(QStringLiteral("telemetry.retention.cleanup"));
+    QCOMPARE(cleanupParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-root"));
+    QCOMPARE(cleanupParams.value(QStringLiteral("dryRun")).toBool(), true);
+
+    const QJsonObject createParams = paramsFor(QStringLiteral("risk.rule.create"));
+    QCOMPARE(createParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-operator"));
+    QCOMPARE(createParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+    const QJsonObject updateParams = paramsFor(QStringLiteral("risk.rule.update"));
+    QCOMPARE(updateParams.value(QStringLiteral("ruleId")).toString(), QStringLiteral("rule-1"));
+    QCOMPARE(updateParams.value(QStringLiteral("version")).toInt(), 2);
+    QCOMPARE(updateParams.value(QStringLiteral("requesterUserId")).toString(),
+             QStringLiteral("user-operator"));
+    QCOMPARE(paramsFor(QStringLiteral("risk.rule.enable")).value(QStringLiteral("ruleId")).toString(),
+             QStringLiteral("rule-1"));
+    QCOMPARE(paramsFor(QStringLiteral("risk.rule.disable")).value(QStringLiteral("ruleId")).toString(),
+             QStringLiteral("rule-1"));
+    QCOMPARE(paramsFor(QStringLiteral("risk.state.get")).value(QStringLiteral("ruleId")).toString(),
+             QStringLiteral("rule-1"));
+    QCOMPARE(paramsFor(QStringLiteral("risk.evaluate")).value(QStringLiteral("areaId")).toString(),
+             QStringLiteral("area-1"));
+    const QJsonObject triggerParams = paramsFor(QStringLiteral("risk.trigger.list"));
+    QCOMPARE(triggerParams.value(QStringLiteral("siteId")).toString(), QStringLiteral("site-demo"));
+    QCOMPARE(triggerParams.value(QStringLiteral("ruleId")).toString(), QStringLiteral("rule-1"));
+    QCOMPARE(triggerParams.value(QStringLiteral("limit")).toString(), QStringLiteral("20"));
 }
 
 void CoreSelftest::notificationEmailDraftRoutes() {

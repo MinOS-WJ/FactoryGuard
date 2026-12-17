@@ -355,7 +355,10 @@ bool testMigratedSchemaAndBackups(const Phase1Context& ctx) {
              QStringLiteral("source_type_version"), QStringLiteral("source"),
              QStringLiteral("source_point"), QStringLiteral("source_credential"),
              QStringLiteral("source_health"), QStringLiteral("ingress_message"),
-             QStringLiteral("ingress_nonce")}) {
+             QStringLiteral("ingress_nonce"), QStringLiteral("telemetry_sample"),
+             QStringLiteral("standard_event_v3"), QStringLiteral("risk_rule"),
+             QStringLiteral("risk_rule_version"), QStringLiteral("risk_rule_state"),
+             QStringLiteral("risk_trigger")}) {
         if (!require(tableExists(db, table), QStringLiteral("missing Phase 1 table: ") + table)) {
             sqlite3_close(db);
             return false;
@@ -363,12 +366,12 @@ bool testMigratedSchemaAndBackups(const Phase1Context& ctx) {
     }
     bool ok = false;
     const qint64 schemaVersion = scalarInt(db, QStringLiteral("SELECT MAX(version) FROM schema_version"), &ok);
-    if (!require(ok && schemaVersion == 2, QStringLiteral("schema_version is not 2"))) {
+    if (!require(ok && schemaVersion == 3, QStringLiteral("schema_version is not 3"))) {
         sqlite3_close(db);
         return false;
     }
     const qint64 userVersion = scalarInt(db, QStringLiteral("PRAGMA user_version"), &ok);
-    if (!require(ok && userVersion == 2, QStringLiteral("PRAGMA user_version is not 2"))) {
+    if (!require(ok && userVersion == 3, QStringLiteral("PRAGMA user_version is not 3"))) {
         sqlite3_close(db);
         return false;
     }
@@ -376,6 +379,13 @@ bool testMigratedSchemaAndBackups(const Phase1Context& ctx) {
         QStringLiteral("SELECT status FROM migration_history WHERE version=2"));
     if (!require(history == QStringLiteral("COMPLETED"),
                  QStringLiteral("migration history is not COMPLETED"))) {
+        sqlite3_close(db);
+        return false;
+    }
+    const QString phase2History = scalarText(db,
+        QStringLiteral("SELECT status FROM migration_history WHERE version=3"));
+    if (!require(phase2History == QStringLiteral("COMPLETED"),
+                 QStringLiteral("Phase 2 migration history is not COMPLETED"))) {
         sqlite3_close(db);
         return false;
     }
@@ -505,8 +515,10 @@ bool testRollbackAndRetry(const QString& root) {
     db = openSqlite(QDir(dir).filePath(QStringLiteral("factoryguard.db")));
     if (!require(db != nullptr, QStringLiteral("cannot inspect retried database"))) return false;
     const bool retried = tableExists(db, QStringLiteral("source_type"))
-        && scalarInt(db, QStringLiteral("SELECT MAX(version) FROM schema_version"), &ok) == 2
+        && scalarInt(db, QStringLiteral("SELECT MAX(version) FROM schema_version"), &ok) == 3
         && scalarText(db, QStringLiteral("SELECT status FROM migration_history WHERE version=2"))
+               == QStringLiteral("COMPLETED")
+        && scalarText(db, QStringLiteral("SELECT status FROM migration_history WHERE version=3"))
                == QStringLiteral("COMPLETED");
     sqlite3_close(db);
     return require(ok && retried, QStringLiteral("migration retry did not complete cleanly"));
@@ -1182,7 +1194,7 @@ bool testIngress(DataStore& store, const Phase1Context& ctx) {
     QJsonObject receiptParams{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
                               {QStringLiteral("receiptId"), telemetryReceipt}};
     const QJsonObject receipt = dispatchOk(store, QStringLiteral("ingress.receipt.get"), receiptParams);
-    if (!require(receipt.value(QStringLiteral("status")).toString() == QStringLiteral("VALIDATED")
+    if (!require(receipt.value(QStringLiteral("status")).toString() == QStringLiteral("PROCESSED")
                      && receipt.value(QStringLiteral("messageId")).toString() == QStringLiteral("msg-telemetry-1")
                      && !jsonContainsText(receipt, telemetryCall.signature),
                  QStringLiteral("receipt is invalid or leaked signature"))) {

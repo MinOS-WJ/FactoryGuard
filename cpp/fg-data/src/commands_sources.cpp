@@ -501,8 +501,8 @@ bool validateManifest(const QJsonObject& manifest, ProjectError& e) {
                 sourceErr(e, QStringLiteral("VALIDATION_FAILED"), QStringLiteral("event attributes schema is invalid"));
                 return false;
             }
-            for (auto it = mapping.value(QStringLiteral("attributes")).toObject().begin();
-                 it != mapping.value(QStringLiteral("attributes")).toObject().end(); ++it) {
+            const QJsonObject attributeSchema = mapping.value(QStringLiteral("attributes")).toObject();
+            for (auto it = attributeSchema.begin(); it != attributeSchema.end(); ++it) {
                 if (!extensionKey(it.key()) || !it.value().isObject()
                     || !validateValueSchema(it.value().toObject(), QStringLiteral("event attribute"), e, true)) {
                     return false;

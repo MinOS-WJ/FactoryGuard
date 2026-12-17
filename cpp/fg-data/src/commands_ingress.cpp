@@ -396,6 +396,12 @@ bool validateTelemetry(const QJsonObject& payload, const IngressIdentity& identi
         ingressErr(e, QStringLiteral("VALIDATION_FAILED"), QStringLiteral("points must contain 1 to 100 items"));
         return false;
     }
+    if (payload.contains(QStringLiteral("sampleId")) && !payload.value(QStringLiteral("sampleId")).isNull()
+        && payload.value(QStringLiteral("points")).toArray().size() != 1) {
+        ingressErr(e, QStringLiteral("VALIDATION_FAILED"),
+                  QStringLiteral("sampleId is only valid for a single-point telemetry message"));
+        return false;
+    }
     QSet<QString> seen;
     for (const QJsonValue& value : payload.value(QStringLiteral("points")).toArray()) {
         if (!value.isObject()) {
@@ -1200,7 +1206,17 @@ QJsonObject DataStore::methodIngress(const QString& method, const QJsonObject& p
                 ingressErr(e, QStringLiteral("UNAVAILABLE"), QStringLiteral("ingress storage is unavailable"), true);
                 return {};
             }
-            return result.response;
+            if (!result.duplicate) {
+                ProjectError normalizeError;
+                normalizeIngressMessage(result.receiptId, normalizeError);
+            }
+            QJsonObject receiptRow;
+            QJsonObject response = result.response;
+            if (loadReceiptRow(db_, result.receiptId, {}, receiptRow)) {
+                response.insert(QStringLiteral("processingStatus"), receiptRow.value(QStringLiteral("status")));
+                response.insert(QStringLiteral("errorCode"), receiptRow.value(QStringLiteral("errorCode")));
+            }
+            return response;
         }
 
         QJsonArray messages;
@@ -1324,17 +1340,29 @@ QJsonObject DataStore::methodIngress(const QString& method, const QJsonObject& p
                 results.append(itemResult);
                 continue;
             }
+            if (!messageResult.duplicate) {
+                ProjectError normalizeError;
+                normalizeIngressMessage(messageResult.receiptId, normalizeError);
+            }
+            QJsonObject receiptRow;
+            const bool hasReceiptRow = loadReceiptRow(db_, messageResult.receiptId, {}, receiptRow);
+            const QJsonValue processingStatus = hasReceiptRow
+                ? receiptRow.value(QStringLiteral("status")) : QJsonValue(QStringLiteral("UNKNOWN"));
+            const QJsonValue processingError = hasReceiptRow
+                ? receiptRow.value(QStringLiteral("errorCode")) : QJsonValue(QJsonValue::Null);
             itemResult = QJsonObject{{QStringLiteral("index"), static_cast<double>(index)},
                                      {QStringLiteral("messageId"), meta.messageId},
                                      {QStringLiteral("receiptId"), messageResult.receiptId},
                                      {QStringLiteral("status"), messageResult.duplicate ? QStringLiteral("DUPLICATE") : QStringLiteral("ACCEPTED")},
-                                     {QStringLiteral("duplicate"), messageResult.duplicate}};
+                                     {QStringLiteral("duplicate"), messageResult.duplicate},
+                                     {QStringLiteral("processingStatus"), processingStatus},
+                                     {QStringLiteral("errorCode"), processingError}};
             results.append(itemResult);
             audit(QStringLiteral("source:") + identity.sourceId,
                   messageResult.duplicate ? QStringLiteral("INGRESS_DUPLICATE") : QStringLiteral("INGRESS_ACCEPT"),
                   QStringLiteral("INGRESS"), messageResult.receiptId, QStringLiteral("SUCCESS"),
                   QString::fromUtf8(QJsonDocument(safeAuditDetail(messageResult.receiptId, meta.messageId, identity.sourceId,
-                                                                   messageResult.duplicate ? QStringLiteral("DUPLICATE") : QStringLiteral("VALIDATED"), {})).toJson(QJsonDocument::Compact)),
+                                                                   messageResult.duplicate ? QStringLiteral("DUPLICATE") : processingStatus.toString(), {})).toJson(QJsonDocument::Compact)),
                   traceId);
         }
         return QJsonObject{{QStringLiteral("results"), results}};

@@ -84,6 +84,17 @@ private:
     QHttpServerResponse ingressBatch(const QHttpServerRequest& request);
     QHttpServerResponse ingressReceipt(const QHttpServerRequest& request,
                                        const QString& receiptId);
+    QHttpServerResponse telemetrySamples(const QHttpServerRequest& request);
+    QHttpServerResponse telemetrySummary(const QHttpServerRequest& request);
+    QHttpServerResponse telemetryRetentionCleanup(const QHttpServerRequest& request);
+    QHttpServerResponse riskRules(const QHttpServerRequest& request);
+    QHttpServerResponse createRiskRule(const QHttpServerRequest& request);
+    QHttpServerResponse updateRiskRule(const QHttpServerRequest& request, const QString& ruleId);
+    QHttpServerResponse enableRiskRule(const QHttpServerRequest& request, const QString& ruleId);
+    QHttpServerResponse disableRiskRule(const QHttpServerRequest& request, const QString& ruleId);
+    QHttpServerResponse riskRuleState(const QHttpServerRequest& request, const QString& ruleId);
+    QHttpServerResponse evaluateRiskRules(const QHttpServerRequest& request);
+    QHttpServerResponse riskTriggers(const QHttpServerRequest& request);
     QHttpServerResponse incidents(const QHttpServerRequest& request);
     QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse incidentAction(const QHttpServerRequest& request, const QString& incidentId);

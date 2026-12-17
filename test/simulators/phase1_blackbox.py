@@ -519,14 +519,14 @@ def run_phase1_blackbox(config: Phase1Config) -> dict[str, Any]:
         )
         first_body = _json_object(first, "first ingress message", 202)
         receipt_id = str(first_body.get("receiptId", ""))
-        if not receipt_id:
-            raise Phase1Error("accepted ingress message did not return a receiptId")
+        if not receipt_id or first_body.get("processingStatus") != "PROCESSED":
+            raise Phase1Error("accepted ingress message did not return a processed receipt")
         last_signature = first_headers["X-FG-Signature"]
 
         receipt = _json_object(
             client.get(f"/api/ingress/v1/receipts/{receipt_id}"), "root receipt query", 200
         )
-        if receipt.get("status") != "VALIDATED" or receipt.get("messageId") != "bb-msg-telemetry-1":
+        if receipt.get("status") != "PROCESSED" or receipt.get("messageId") != "bb-msg-telemetry-1":
             raise Phase1Error("receipt query returned an unexpected status")
         _assert_secret_absent(client.get(f"/api/ingress/v1/receipts/{receipt_id}"), water_secret)
 
@@ -548,7 +548,11 @@ def run_phase1_blackbox(config: Phase1Config) -> dict[str, Any]:
             client, "/api/ingress/v1/messages", water_id, water_credential, water_secret, telemetry
         )
         duplicate_body = _json_object(duplicate, "legal retry", 200)
-        if duplicate_body.get("duplicate") is not True or duplicate_body.get("receiptId") != receipt_id:
+        if (
+            duplicate_body.get("duplicate") is not True
+            or duplicate_body.get("receiptId") != receipt_id
+            or duplicate_body.get("processingStatus") != "PROCESSED"
+        ):
             raise Phase1Error("legal retry did not return the original receipt")
 
         conflict_body = json.loads(raw_telemetry.decode("utf-8"))
@@ -724,6 +728,7 @@ def run_phase1_blackbox(config: Phase1Config) -> dict[str, Any]:
             raise Phase1Error("batch response did not contain two results")
         if (
             cast(dict[str, Any], results[0]).get("status") != "ACCEPTED"
+            or cast(dict[str, Any], results[0]).get("processingStatus") != "PROCESSED"
             or cast(dict[str, Any], results[1]).get("status") != "REJECTED"
             or cast(dict[str, Any], results[1]).get("errorCode") != "VALIDATION_FAILED"
         ):

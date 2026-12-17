@@ -42,7 +42,9 @@ private:
     bool migrate(QString* error);
     bool migrateAgent(QString* error);
     bool migratePhase1(QString* error);
+    bool migratePhase2(QString* error);
     bool seed(QString* error);
+    bool recoverRiskStates(QString* error);
     QString text(sqlite3_stmt* stmt, int col) const;
     qint64 integer(sqlite3_stmt* stmt, int col) const;
     void audit(const QString& actorId, const QString& action, const QString& resourceType,
@@ -83,4 +85,11 @@ private:
     QJsonObject methodAudit(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodSources(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodIngress(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodTelemetry(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodRisk(const QString& method, const QJsonObject& p, ProjectError& e);
+    bool normalizeIngressMessage(const QString& ingressMessageId, ProjectError& e);
+    bool evaluateRiskRulesForMessage(const QString& siteId, const QString& areaId,
+                                     const QString& evalTime, ProjectError& e);
+    bool evaluateOneRiskRule(const QString& ruleId, int ruleVersion, const QJsonObject& definition,
+                             const QString& evalTime, QJsonObject& evaluation, ProjectError& e);
 };

@@ -73,7 +73,8 @@ bool DataStore::open(QString* error) {
     if (!openOne(dbPath_, &db_) || !openOne(agentDbPath_, &agentDb_)) return false;
     if (!exec(db_, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;", error)) return false;
     if (!exec(agentDb_, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;", error)) return false;
-    if (!migrate(error) || !migrateAgent(error) || !migratePhase1(error) || !seed(error)) return false;
+    if (!migrate(error) || !migrateAgent(error) || !migratePhase1(error) || !migratePhase2(error)
+        || !seed(error) || !recoverRiskStates(error)) return false;
     return true;
 }
 
@@ -316,6 +317,7 @@ bool DataStore::seed(QString* error) {
         {"audit.view","审计","查看审计",false,false},{"audit.export","审计","导出审计",true,false},
         {"system.user.manage","系统","用户管理",true,true},{"system.permission.manage","系统","逐用户授权",true,true},
         {"deployment.config.manage","系统","部署设置",true,true},{"backup.restore","系统","备份恢复",true,true},
+        {"telemetry.view","遥测","查看遥测",false,false},
         {"source.view","数据源","查看数据源",false,false},{"source.manage","数据源","管理数据源",true,false},
         {"source.credential.manage","数据源","管理数据源凭据",true,true}
     };
@@ -382,7 +384,7 @@ QJsonObject DataStore::doctor() const {
     return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},
         {"status",db_&&agentDb_?"READY":"FAILED"},{"started_at",startedAt_},{"checks",checks},{"dependencies",QJsonArray()},
         {"last_error",lastError_.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(lastError_)},
-        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.situation","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack","provider.config.get","provider.config.set","provider.secret.get","integration.secret.set","integration.secret.get","notification.draft.create","notification.draft.get","notification.confirm","notification.delivery.get","notification.delivery.complete","notification.smtp.config.get","notification.smtp.config.set","outbox.claim","outbox.complete","system.integrity","system.backup","source_type.list","source_type.get","source_type.create","source.list","source.get","source.create","source.update","source.disable","source.point.list","source.health.get","source.credential.list","source.credential.create","source.credential.rotate","source.credential.disable","ingress.message.accept","ingress.batch.accept","ingress.receipt.get","ingress.nonce.prune","auth.context"}},
+        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.situation","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack","provider.config.get","provider.config.set","provider.secret.get","integration.secret.set","integration.secret.get","notification.draft.create","notification.draft.get","notification.confirm","notification.delivery.get","notification.delivery.complete","notification.smtp.config.get","notification.smtp.config.set","outbox.claim","outbox.complete","system.integrity","system.backup","source_type.list","source_type.get","source_type.create","source.list","source.get","source.create","source.update","source.disable","source.point.list","source.health.get","source.credential.list","source.credential.create","source.credential.rotate","source.credential.disable","ingress.message.accept","ingress.batch.accept","ingress.receipt.get","ingress.nonce.prune","telemetry.sample.ingest","telemetry.sample.query","telemetry.summary.query","telemetry.retention.cleanup","risk.rule.list","risk.rule.create","risk.rule.update","risk.rule.enable","risk.rule.disable","risk.evaluate","risk.state.get","risk.trigger.commit","risk.trigger.list","auth.context"}},
         {"metrics",QJsonObject{{"data_dir",dataDir_}}}};
 }
 
