@@ -1,12 +1,12 @@
 # FactoryGuard Ingress v1 契约
 
-- 状态：`IMPLEMENTED / PHASE 1`（HMAC/Ingress/原始消息箱/幂等/批量/限流）；mTLS 客户端证书验证为 `TARGET / NOT IMPLEMENTED`（当前 fail-closed）
+- 状态：`IMPLEMENTED / PHASE 1–2`（Phase 1：HMAC/Ingress/原始消息箱/幂等/批量/限流；Phase 2：同步规范化/标准事件暂存/规则评估/触发记录）；mTLS 客户端证书验证为 `TARGET / NOT IMPLEMENTED`（当前 fail-closed）
 - 契约版本：`factoryguard.ingress/v1`
 - 冻结日期：2026-12-15
-- 适用阶段：3.1 Phase 1（规范化、标准事件、规则和统一险情仍属 Phase 2+）
+- 适用阶段：3.1 Phase 1–2（统一 Incident 与多源险情关联属于 Phase 3+）
 - 提供者：`fg-core`（唯一外部 HTTP 入口）；凭据解密、HMAC、时间窗、Nonce 去重、幂等和原始消息落库由 `fg-data` 执行
-- 关联：`http-api-v2-draft.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`error-codes.md`、`../docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`、`../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`
-- 当前事实：Phase 1 已实现并验证单条/批量 Ingress、HMAC-SHA256 常量时间校验、时间窗、Nonce 去重、`messageId` 幂等/冲突、并发唯一约束、Source/Site/Area 绑定、按 Source 限流和原始消息箱；Phase 2 的规范化、标准事件、规则和后续状态机仍为 `TARGET / NOT IMPLEMENTED`。
+- 关联：`http-api-v2-draft.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`error-codes.md`、`../docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`、`../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`、`../docs/architecture/FactoryGuard_智守3.1_Phase2实现与验证.md`
+- 当前事实：Phase 1 已实现并验证单条/批量 Ingress、HMAC-SHA256 常量时间校验、时间窗、Nonce 去重、`messageId` 幂等/冲突、并发唯一约束、Source/Site/Area 绑定、按 Source 限流和原始消息箱；Phase 2 已实现原始消息先提交后的同步规范化、`telemetry_sample`/`standard_event_v3` 持久化、确定性规则评估和 `risk_trigger` 持久化。Phase 2 的触发记录保持 `association_status='PENDING_PHASE3'`、`incident_id=NULL`；统一 Incident 创建/关联、多源证据和 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。
 
 ## 1. 目的与范围
 
@@ -17,7 +17,7 @@ P0 目标：
 - 接收 `telemetry`、`event`、`heartbeat`、`status` 四类标准消息；
 - 单条与批量接收；
 - 持久化 receipt，支持后续查询处理状态；
-- 原始消息先落库，再进行规范化、规则评估和险情关联；
+- 原始消息先落库，再进行规范化、规则评估和触发持久化；统一险情关联属于 Phase 3；
 - 按 Source 独立认证、限流、幂等和审计。
 
 不在本契约范围：MQTT、Modbus TCP/RTU、OPC UA、LoRaWAN 等长连接协议。相关协议必须由产品外部的独立 Adapter 转换成 `factoryguard.ingress/v1` 后调用本接口。
@@ -241,8 +241,8 @@ Source 凭据的读取、解密、HMAC-SHA256 验证、时间窗校验、Nonce �
 3. `fg-data` 查询 Source 与凭据，解密 Secret 并在内存中校验 HMAC、时间窗、Nonce、Source 启用状态和 Site/Area 绑定。
 4. `fg-data` 校验 SourceType 版本和信封基础结构。
 5. `fg-data` 在同一事务中写入 `ingress_message` 原始消息、header 摘要、receipt 和幂等记录；Nonce 写入 `ingress_nonce`。
-6. 返回 HTTP `202` 或合法重复的 `200`。
-7. 后台处理：解析 -> 校验 SourceType Manifest -> 写入 `telemetry_sample` 或 `standard_event` -> 更新 Source 健康 -> 执行 RiskRule -> 创建或关联 Incident -> 标记 `PROCESSED`。
+6. 原始消息/Nonce/receipt 事务提交后，由 `fg-data` 执行受控同步规范化；响应返回 `processingStatus` 和 `errorCode`。首次接收返回 HTTP `202`，合法重复返回 `200`；`202` 表示原始消息已安全落库，不表示规范化或规则处理成功。
+7. Phase 2 处理：解析 -> 校验 SourceType Manifest -> 写入 `telemetry_sample` 或 `standard_event_v3` -> 更新 Source 健康 -> 执行确定性 RiskRule -> 写入 `risk_trigger`（`PENDING_PHASE3`、`incident_id=NULL`）-> 标记 `PROCESSED`。创建或关联统一 Incident 属于 Phase 3。
 
 ### 8.2 原始消息状态机
 
@@ -252,11 +252,11 @@ RECEIVED -> VALIDATED -> NORMALIZED -> PROCESSED
 可重试错误 -> RETRYING -> VALIDATED/NORMALIZED/PROCESSED
 ```
 
-- 后台处理失败时原始消息必须保留，状态为 `FAILED` 或 `RETRYING`，并记录固定错误码；不得删除原始证据，不得向 Source 返回“处理成功”。
+- 规范化或规则处理失败时原始消息必须保留，状态为 `FAILED` 或 `RETRYING`，并记录固定错误码；不得删除原始证据。HTTP `202` 与响应中的 `processingStatus=FAILED/RETRYING` 组合不得被解释为处理成功。
 - 同一 Source 的规则状态更新必须事务保护；同一 `messageId` 不得被并发重复处理。
-- 同一规则不得因多个 Worker 重复创建险情；失败重试不得重复生成标准事件。
+- 同一规则不得因多个 Worker 重复创建触发记录；Phase 3 接入 Incident 后还必须保证不重复创建或关联险情。失败重试不得重复生成标准事件或重复触发规则。
 - 处理失败的重试策略和最大尝试次数必须可配置，并在 health/audit 中可观测。
-- 原始消息至少保留 7 天（可配置）；清理任务不得删除审计和险情证据索引。
+- 原始消息至少保留 7 天（可配置）；清理任务不得删除审计、规则触发记录、触发引用的遥测样本或 Phase 3 后的险情证据索引。
 
 ## 9. 响应与错误码
 
@@ -268,20 +268,22 @@ RECEIVED -> VALIDATED -> NORMALIZED -> PROCESSED
   "messageId": "message-uuid",
   "duplicate": false,
   "status": "ACCEPTED",
+  "processingStatus": "PROCESSED",
+  "errorCode": null,
   "acceptedAt": "2026-12-14T10:02:41Z"
 }
 ```
 
-receipt 查询返回处理状态（`RECEIVED`、`VALIDATED`、`NORMALIZED`、`PROCESSED`、`FAILED`、`RETRYING`）、`processedAt` 和错误码；不得返回 raw body、签名、Secret 或其他 Source 的信息。
+首次接收返回的 `status=ACCEPTED` 表示原始消息已安全落库，`processingStatus` 表示 Phase 2 同步规范化/规则处理结果（`PROCESSED`、`FAILED`、`RETRYING`）；receipt 查询可返回 `RECEIVED`、`VALIDATED`、`NORMALIZED`、`PROCESSED`、`FAILED`、`RETRYING`、`processedAt` 和错误码；不得返回 raw body、签名、Secret 或其他 Source 的信息。
 
 | HTTP | 场景 | 错误码 |
 | ---: | --- | --- |
-| `202` | 消息已安全落库，等待规范化或规则处理 | — |
+| `202` | 原始消息已安全落库；响应 `processingStatus` 给出同步规范化/规则结果 | — |
 | `200` | 合法幂等重复，返回原 receipt | — |
 | `400` | JSON 或信封格式错误、未知顶层字段、batch 结构错误 | `BAD_REQUEST` |
 | `401` | Source 签名错误、时间戳无效、Nonce 重放、凭据撤销或禁用 | `UNAUTHORIZED` |
 | `403` | Source 无权访问指定 Site/Area，或启用状态不允许 | `FORBIDDEN` |
-| `409` | 幂等冲突或启用状态冲突 | `CONFLICT` |
+| `409` | `messageId` 幂等冲突或启用状态冲突 | `CONFLICT` |
 | `413` | 请求超过单条 1 MiB 或 batch 上限 | `BAD_REQUEST` |
 | `415` | Content-Type 不支持 | `BAD_REQUEST` |
 | `422` | SourceType、Point、单位、值域或事件映射语义不合法 | `VALIDATION_FAILED` |
@@ -301,7 +303,7 @@ receipt 查询返回处理状态（`RECEIVED`、`VALIDATED`、`NORMALIZED`、`PR
 - `oldestPendingMessageAge`；
 - `credentialStatus`、`lastErrorCode`。
 
-系统指标至少包括 Ingress QPS、原始消息箱积压、规则评估延迟、规则触发数和险情关联数。
+系统指标至少包括 Ingress QPS、原始消息箱积压、规则评估延迟和规则触发数；险情关联数属于 Phase 3 目标。
 
 审计只记录 `receiptId`、`messageId`、`sourceId`、`traceId`、状态转换、错误码和必要的计数；不得记录 Secret、签名、完整 raw body、设备凭据或大段 payload。
 
@@ -327,3 +329,15 @@ receipt 查询返回处理状态（`RECEIVED`、`VALIDATED`、`NORMALIZED`、`PR
 - Secret/签名/raw body 的响应、审计、日志和运行时文件泄漏检查。
 
 实现细节、命令、证据和未实现项见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md)。
+
+## 13. Phase 2 规范化实现与验证记录
+
+2026-12-17 已在 8 进程运行时上通过：
+
+- `fg-data` V3 前向迁移，包含迁移前双库备份/校验、单事务、失败回滚、半迁移拒绝，以及旧表 `channel_id NOT NULL` 约束保持不变；
+- 原始消息先提交，再由 `fg-data` 同步规范化 `telemetry`/`event`/`heartbeat`/`status`；规范化失败保留原始消息和 `FAILED`/`RETRYING`，合法重试不重复规范化或触发规则；
+- `telemetry_sample`、`standard_event_v3`、确定性规则、状态恢复与 `(rule_id, dedup_key)` 触发去重；
+- `test/simulators/phase2_blackbox.py` 真实八进程黑盒、`fg-data-phase2-selftest`、Phase 1 回归与 3.0 full-flow smoke；
+- 8/8 clean 构建、16/16 CTest、Ruff/mypy/pytest（46 passed）和 Vue 生产构建通过。
+
+Phase 2 仍不创建或关联统一 Incident；`risk_trigger` 继续以 `PENDING_PHASE3`、`incident_id=NULL` 保存。实现细节见 [`FactoryGuard_智守3.1_Phase2实现与验证.md`](../docs/architecture/FactoryGuard_智守3.1_Phase2实现与验证.md)。

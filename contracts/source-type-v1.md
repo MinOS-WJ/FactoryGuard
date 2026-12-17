@@ -3,7 +3,7 @@
 - 状态：`IMPLEMENTED / PHASE 1`（SourceType/Source/Point/凭据/健康）；Source 管理 UI 与 `mTLS` 客户端证书验证为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`factoryguard.source-type/v1`
 - 冻结日期：2026-12-15
-- 适用阶段：3.1 Phase 1（遥测样本、标准事件、规则和 AI 辅助仍属 Phase 2+）
+- 适用阶段：3.1 Phase 1–2（Phase 1 定义 Source/Point/Manifest；Phase 2 引用其进行遥测和标准事件规范化；规则和 AI 辅助由后续阶段定义）
 - 提供者：`fg-core`（浏览器与 API 编排）；`fg-data`（唯一持久化）；`fg-discovery`（数据源候选发现）
 - 关联：`ingress-v1.md`、`telemetry-v1.md`、`http-api-v2-draft.md`、`permission-catalog-v1.md`、`../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`
 - 当前事实：Phase 1 已实现不可变 SourceType Manifest、五个内置类型、Source/Point 绑定、root-only 凭据创建/轮换/停用、Source 健康、发现候选和 AES-256-GCM 密文凭据；未实现的 mTLS 客户端证书验证和 Source 管理前端 UI 不得写成已通过。

@@ -2,17 +2,19 @@
 
 > 当前分支：`develop`（FactoryGuard 3.1 活跃开发）
 > 3.0 归档位置：`master:3.0/`（源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`）
-> 当前状态：3.1 Phase 0 文档与目标契约完成；Phase 1 尚未开始，3.1 业务未实现
+> 当前状态：3.1 Phase 1–2 已实现并通过门禁；Phase 3 尚未开始，统一险情、多源证据、人工上报和无状态 AI 辅助仍未实现
 
 ## 3.1 活跃开发入口
 
 先阅读 `architecture/README.md`。该文件定义架构目录的阅读顺序、唯一职责和当前文档状态标记规则。
 
 - `architecture/README.md`：架构文档导航、版本状态和维护边界。
-- `architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`：3.1 七进程边界、模块责任、Ingress/Source 安全、确定性规则、无状态 AI 和阶段门禁。
+- `architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`：3.1 八进程架构与边界、模块责任、Ingress/Source 安全、确定性规则、无状态 AI 和阶段门禁。
 - `architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`：3.1 迁移前备份、事务化迁移、旧表调整、校验、回滚测试和数据保留。
-- `architecture/FactoryGuard_智守3.1_Phase0基线.md`：Phase 0 产出、基线验证结果、未执行项和 Phase 1 入口。
-- `../contracts/README.md`：3.0 当前契约与 3.1 `DRAFT / TARGET / NOT IMPLEMENTED` 目标契约索引。
+- `architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`：Phase 1 Source/Ingress 实现、8 进程架构和门禁证据。
+- `architecture/FactoryGuard_智守3.1_Phase2实现与验证.md`：Phase 2 V3 迁移、遥测、标准事件暂存、确定性规则、恢复、去重和 HTTP 编排证据。
+- `architecture/FactoryGuard_智守3.1_Phase0基线.md`：Phase 0 产出、基线验证结果、未执行项和 Phase 1 入口（历史快照）。
+- `../contracts/README.md`：3.0 当前契约、Phase 1/2 已实现条目和 Phase 3+ `DRAFT / TARGET / NOT IMPLEMENTED` 目标契约索引。
 
 ## 3.0 历史架构与归档参考
 
@@ -58,10 +60,12 @@
 
 ## 契约
 
-- `../contracts/README.md`：3.0 当前契约、历史 v1 契约与 3.1 Phase 0 目标契约索引。
-- `../contracts/ingress-v1.md`、`../contracts/source-type-v1.md`、`../contracts/telemetry-v1.md`、`../contracts/risk-rule-v1.md`、`../contracts/incident-assist-v1.md`：3.1 目标契约，均为 `DRAFT / TARGET / NOT IMPLEMENTED`。
-- `../contracts/ipc-v2-draft.md`：v2 星型 IPC 及第 12 节 3.1 目标方法。
-- `../contracts/http-api-v2-draft.md`：v2 fg-core HTTP/WebSocket 及第 11 节 3.1 目标路由。
+- `../contracts/README.md`：3.0 当前契约、历史 v1 契约与 3.1 阶段契约索引。
+- `../contracts/ingress-v1.md`、`../contracts/source-type-v1.md`：Phase 1 已实现契约（Ingress 的 Phase 2 规范化扩展已同步）。
+- `../contracts/telemetry-v1.md`、`../contracts/risk-rule-v1.md`：Phase 2 后端已实现契约；Phase 3 Incident 关联和 Phase 5 AI validator 仍为 `TARGET / NOT IMPLEMENTED`。
+- `../contracts/incident-assist-v1.md`：Phase 3+ 统一险情、多源证据、人工上报和无状态 AI 辅助目标契约，仍为 `DRAFT / TARGET / NOT IMPLEMENTED`。
+- `../contracts/ipc-v2-draft.md`：v2 星型 IPC 及第 12 节 3.1 阶段方法。
+- `../contracts/http-api-v2-draft.md`：v2 fg-core HTTP/WebSocket 及第 11 节 3.1 阶段路由。
 - `../contracts/agent-snapshot-v1.md`：3.0 固定快照 Agent 契约。
 
 ## 历史提示词

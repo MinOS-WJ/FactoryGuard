@@ -1,7 +1,7 @@
 # FactoryGuard 智守 3.1 多源安全接入与 AI 辅助设计基线
 
-> 状态：`DESIGN BASELINE / 8-PROCESS ARCHITECTURE CONFIRMED`；Phase 1 `IMPLEMENTED / GATE PASSED`，Phase 2+ `TARGET / NOT IMPLEMENTED`
-> 编写日期：2026-12-15；更新日期：2026-12-16
+> 状态：`DESIGN BASELINE / 8-PROCESS ARCHITECTURE CONFIRMED`；Phase 1–2 `IMPLEMENTED / GATE PASSED`，Phase 3+ `TARGET / NOT IMPLEMENTED`
+> 编写日期：2026-12-15；更新日期：2026-12-17
 > 基线提交：`735c90a6daa3a598f409e15e2176f448cb6e7001`
 > 适用分支：`develop`（3.1 活跃开发）；3.0 已归档到 `master:3.0/`
 > 需求来源：`FactoryGuard_多源安全接入与AI辅助_需求与开发规范.md`
@@ -23,7 +23,7 @@ FactoryGuard 3.1 在 3.0 的纯 C++ 底盘上，按已确认的八进程架构�
   -> 人工确认和处置
 ```
 
-本文冻结 3.1 的架构基线、模块责任、安全边界、阶段门禁和当前状态。Phase 1 的 Source、Ingress、凭据和原始消息箱已实现；Phase 2 及后续的遥测、规则、统一险情和 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`，不得提前宣称。
+本文冻结 3.1 的架构基线、模块责任、安全边界、阶段门禁和当前状态。Phase 1 的 Source、Ingress、凭据和原始消息箱，以及 Phase 2 的遥测、标准事件暂存、确定性规则、状态恢复和触发去重已实现；Phase 3 的统一险情、多源证据、人工上报和无状态 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`，不得提前宣称。
 
 ## 2. 已确认的八进程拓扑
 
@@ -198,7 +198,7 @@ P1 的 `RESOLUTION_DRAFT` 和 `SHIFT_HANDOVER` 仅保留目标枚举，未冻结
 | --- | --- | --- |
 | Phase 0 | 契约、迁移设计、架构基线和基线验证记录 | 文档评审通过；不写 3.1 业务代码 |
 | Phase 1（已完成） | SourceType/Source/Point、凭据注册与轮换、HMAC、Ingress 原始消息箱、单条/批量 API、重放和幂等 | 错误请求、重试、批量和防重放测试通过 |
-| Phase 2 | TelemetrySample、StandardEvent 规范化、阈值/持续时间/两源规则、状态恢复和触发去重 | 水浸规则、错误关联和不重复触发测试通过 |
+| Phase 2（已完成） | TelemetrySample、StandardEvent 规范化、阈值/持续时间/两源规则、状态恢复和触发去重 | 水浸规则、错误关联和不重复触发测试通过 |
 | Phase 3 | Incident 可空频道迁移、IncidentSource、多源证据、Source 健康和统一时间线 | 旧视频数据迁移和既有功能不回归 |
 | Phase 4 | 人工上报、AI 草稿、运行记录、确认和幂等 | Provider 失败时人工上报仍成功 |
 | Phase 5 | IncidentsAssistContext、AI 多源研判、validator、人工决定和规则降级 | 跨用户/跨 Site、错误引用和动作越界全部拒绝 |
@@ -206,10 +206,11 @@ P1 的 `RESOLUTION_DRAFT` 和 `SHIFT_HANDOVER` 仅保留目标枚举，未冻结
 
 任何阶段都必须独立可构建、可测试、可回滚；未完成对应自动测试和状态文档前，契约条目保持 `TARGET / NOT IMPLEMENTED`。
 
-## 10. 当前实施状态（2026-12-16）
+## 10. 当前实施状态（2026-12-17）
 
 - 3.0 已结束开发并归档到 `master:3.0/`，归档源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`；3.0 的七进程/`fg-device` 文档仅作历史事实。
-- 3.1 已确认八进程架构并完成 Phase 1：8 进程 clean 构建 8/8、CTest 15/15、Phase 1 真实黑盒、3.0 full-flow smoke、Playwright E2E 1/1、Ruff/mypy/pytest（46 passed）和 Vue 生产构建通过。
-- Phase 1 的 `fg-data` V2 迁移未修改 Phase 3 才处理的旧表 `NOT NULL` 约束；`fg-core` Source/Ingress HTTP、root-only 凭据、原始消息箱、Nonce、幂等、并发保护和限流已实现。
-- Phase 2 尚未开始；遥测样本、标准事件、确定性规则、统一险情和无状态 AI 辅助仍未实现。mTLS 客户端证书验证当前 fail-closed，Source 管理前端 UI、真实摄像头矩阵、两小时稳定性和正式 3.1 安装包仍未验收。
-- Phase 1 实现与验证结果见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)；Phase 0 历史记录见 [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)。
+- 3.1 已确认八进程架构并完成 Phase 1–2：八工程 clean 构建 8/8、CTest 16/16、Phase 1/2 真实八进程黑盒、3.0 full-flow smoke、Ruff/mypy/pytest（46 passed）和 Vue 生产构建通过；Phase 1 还通过了 Playwright E2E 1/1。
+- Phase 1 的 `fg-data` V2 迁移与 Phase 2 的 V3 迁移均未修改 Phase 3 才处理的旧表 `NOT NULL` 约束；`fg-core` Source/Ingress HTTP、root-only 凭据、原始消息箱、Nonce、幂等、并发保护和限流已实现。
+- Phase 2 已实现 V3 前向迁移、`telemetry_sample`、`standard_event_v3`、`risk_rule`/版本/状态/触发、Ingress 同步规范化、确定性阈值/持续时间/变化率/两源时间窗规则、状态恢复、触发去重、遥测查询/摘要/保留清理和 `fg-core` HTTP 编排。`risk_trigger` 固定以 `association_status='PENDING_PHASE3'`、`incident_id=NULL` 保存；本阶段不创建或关联统一 Incident，不写 `incident_source`，不做严重度升级。
+- Phase 3 尚未开始：统一 Incident、多源证据、Source 健康统一视图、统一时间线、旧表可空频道重建与旧险情回填仍未实现。Phase 4/5 的人工上报和无状态 AI 辅助同样未实现；mTLS 客户端证书验证当前 fail-closed，Source 管理前端 UI、真实摄像头矩阵、两小时稳定性和正式 3.1 安装包仍未验收。
+- Phase 1 实现与验证结果见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)；Phase 2 实现与验证结果见 [`FactoryGuard_智守3.1_Phase2实现与验证.md`](FactoryGuard_智守3.1_Phase2实现与验证.md)；Phase 0 历史记录见 [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)。

@@ -3,7 +3,8 @@
 > 状态：`IMPLEMENTED / PHASE 1 GATE PASSED`（2026-12-16）
 > 分支：`develop`
 > 前置文档：[`Phase 0 基线`](FactoryGuard_智守3.1_Phase0基线.md)、[`多源安全接入与 AI 辅助设计基线`](FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)、[`SQLite 迁移设计`](FactoryGuard_智守3.1_SQLite迁移设计.md)
-> 结论边界：Phase 1 的 Source、SourceType、凭据、Source 健康、Ingress 认证/幂等/原始消息箱、批量接收和 8 进程运行时已实现并验证；Phase 2 及后续阶段未开始，未执行项不得视为通过。
+> 历史范围说明：本文记录 2026-12-16 的 Phase 1 门禁。Phase 2 后续已于 2026-12-17 完成，见 [`Phase 2 实现与验证`](FactoryGuard_智守3.1_Phase2实现与验证.md)；本文的未完成项仅代表 Phase 1 门禁时点。
+> 结论边界：Phase 1 的 Source、SourceType、凭据、Source 健康、Ingress 认证/幂等/原始消息箱、批量接收和 8 进程运行时已实现并验证；截至 Phase 1 门禁时点，Phase 2 及后续阶段尚未开始，未执行项不得视为通过。
 
 ## 1. 已确认的 8 进程架构
 
@@ -124,14 +125,14 @@ test/runtime/python-venv/bin/python test/simulators/phase1_blackbox.py --bin-roo
 
 说明：最终已在 2026-12-16 以 `FG_VERIFY_BUILD_ROOT=/tmp/fg-verify-build test/scripts/verify_linux.sh` 完整执行通过：8/8 工程 clean 构建、15/15 CTest、Ruff/mypy/pytest（46 passed）和 Vue 生产构建均通过，脚本输出 `FactoryGuard Linux verification passed`。
 
-## 5. 未完成或仍为目标的项
+## 5. 截至 Phase 1 门禁时的未完成项
 
 - mTLS 客户端证书验证和证书到 `mtlsFingerprint` 的绑定：当前 fail-closed，未实现。
 - Web Source 管理 UI：当前控制台仍以 3.0 设备和频道视图为主；Source/Ingress 管理界面为 `TARGET / NOT IMPLEMENTED`。
-- Phase 2：`telemetry_sample`、`standard_event`、阈值/持续时间/两源规则、状态恢复和触发去重未实现。
+- Phase 2（截至 Phase 1 门禁时尚未开始，后续已于 2026-12-17 完成）：`telemetry_sample`、`standard_event`、阈值/持续时间/两源规则、状态恢复和触发去重当时未实现。
 - Phase 3：旧表 `NOT NULL` 重建、旧险情区域回填、`incident_source`、多源证据和统一时间线未实现；本轮未触碰旧表约束。
 - 真实摄像头/厂商 ONVIF/GB/T 28181 矩阵、两小时稳定性、真实企业 Provider/SMTP/短信网关、另一台干净 Ubuntu 26.04 主机安装/卸载恢复、3.1 正式安装包与生命周期验证均未执行。
-- `ingress.raw.get` 属于后续规范化/重试能力，本轮未实现；`telemetry-v1`、`risk-rule-v1`、`incident-assist-v1` 仍为 `TARGET / NOT IMPLEMENTED`。
+- `ingress.raw.get` 仍属于后续受控重试能力，Phase 1/2 均未实现；`telemetry-v1` 与 `risk-rule-v1` 的后端部分已由后续 Phase 2 实现，`incident-assist-v1` 仍为 `TARGET / NOT IMPLEMENTED`。
 
 ## 6. 运行入口
 
@@ -153,4 +154,4 @@ test/runtime/python-venv/bin/python test/simulators/full_flow_smoke.py --bin-dir
 FG_BIN_DIR=/tmp/fg31-bins test/scripts/test_web_e2e.sh
 ```
 
-Phase 2 门禁尚未开始；在进入 Phase 2 前必须保持本文件第 5 节所列未实现项和目标状态，不得以本文的 Phase 1 结果替代后续阶段验收。
+本文验证结论仅覆盖 Phase 1；Phase 2 后续门禁结果见 [`FactoryGuard_智守3.1_Phase2实现与验证.md`](FactoryGuard_智守3.1_Phase2实现与验证.md)，不得以本文的 Phase 1 结果替代后续阶段验收。

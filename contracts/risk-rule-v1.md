@@ -1,12 +1,12 @@
 # FactoryGuard Risk Rule v1 契约
 
-- 状态：`DRAFT / TARGET / NOT IMPLEMENTED`
+- 状态：`PARTIAL / PHASE 2 RULE ENGINE IMPLEMENTED`；统一 Incident 关联、未关闭险情合并和严重度升级为 `TARGET / PHASE 3`
 - 契约版本：`factoryguard.risk-rule/v1`
 - 冻结日期：2026-12-15
-- 适用阶段：3.1 Phase 0
+- 适用阶段：3.1 Phase 0–5（Phase 2 确定性规则已实现，Phase 3 Incident 事务待实现）
 - 提供者：`fg-core`（规则调度与确定性求值）；`fg-data`（规则、状态、触发和险情事务持久化）
 - 关联：`ingress-v1.md`、`telemetry-v1.md`、`source-type-v1.md`、`incident-assist-v1.md`、`ipc-v2-draft.md`
-- 当前事实：本文定义 3.1 的目标规则模型、状态和去重语义。P0 规则引擎尚未实现；LLM 不参与任何触发结论。
+- 当前事实：Phase 2 已实现声明式白名单规则、P0 比较/持续/变化率/逻辑/两源窗口语义、状态持久化与重启恢复、陈旧计时器复位、`risk_trigger` 并发去重、状态评估计数和审计；`fg-core` 已提供规则 CRUD/启停/评估/状态/触发查询路由。Phase 2 触发记录按 `association_status='PENDING_PHASE3'`、`incident_id=NULL` 保存；统一 Incident 创建/关联、`incident_source`、严重度升级和未关闭险情合并在 Phase 3 实现。LLM 不参与任何规则或触发结论。
 
 ## 1. 定位与不变量
 
@@ -18,7 +18,7 @@
 - 规则只能读取同一 Site/Area 内、当前调用方有权访问的 Source、Point、事件和规则状态。
 - 规则定义是声明式 JSON，不包含 C++、SQL、Shell、JavaScript、DSL 解释器、任意 Webhook、外部 URL 或动态库。
 - 规则评估与持久化必须是可重放的：同一输入、规则版本和状态应得到同一结论。
-- 规则触发、状态变化和险情创建/关联必须在可追踪的事务边界中完成，不能由多个 Worker 重复创建同一险情。
+- Phase 2 的规则触发记录和状态变化必须在可追踪事务中完成；Phase 3 接入统一险情后，险情创建/关联也必须处于同一可追踪事务边界，不能由多个 Worker 重复创建同一险情。
 - 规则触发失败不得删除原始消息、遥测样本或标准事件；失败状态和错误码必须可观测。
 
 ## 2. P0 操作符
@@ -33,6 +33,8 @@ all  any
 cross_source_window
 ```
 
+其中 `sustain` 的语义由叶条件上的 `sustainSeconds` 字段实现，不作为独立叶 `operator` 值；叶 `operator` 取 `gt`/`gte`/`lt`/`lte`/`eq`/`neq`/`rate_gt`/`rate_lt`，逻辑组合取 `all`/`any`/`cross_source_window`。
+
 P0 可以只实现下列最小语义，但不得改变下列操作符的业务含义：
 
 | 形式 | 语义 |
@@ -41,7 +43,7 @@ P0 可以只实现下列最小语义，但不得改变下列操作符的业务�
 | `metric <= threshold` 持续 N 秒 | 单调数值低于或等于阈值并保持 `sustainSeconds` |
 | `boolean/status == value` 持续 N 秒 | 布尔或枚举状态等于目标值并保持 `sustainSeconds` |
 | 同 Site/Area 两个条件在 M 秒窗口内同时成立 | `cross_source_window` 或 `all` 组合 |
-| `rate_gt` / `rate_lt` | 单位时间变化率超过/低于阈值；必须指定时间窗和单位 |
+| `rate_gt` / `rate_lt` | 单位时间变化率超过/低于阈值；必须显式指定 `minSamples` 和时间窗，计算使用窗口内线性斜率 |
 
 附加约束：
 
@@ -130,6 +132,8 @@ contextHash
 version
 ```
 
+Phase 2 实现还持久化 `evaluationCount`、`dedupCount`、`averageEvaluationLatencyMs`、`recoveryFailures` 和 `lastErrorCode`，用于观测评估次数、去重次数、评估延迟和恢复失败。
+
 字段说明：
 
 - `conditionStartedAt`：当前有效条件组合首次成立的 UTC 时间；条件不成立时必须清空或标记复位。
@@ -144,39 +148,41 @@ version
 ### 4.1 重启恢复
 
 - `fg-core`/`fg-data` 重启后必须从 `risk_rule_state`、规则版本和可验证的最近样本重建当前状态。
-- 若状态早于配置的最长有效窗口、规则版本已变化或关键样本缺失，必须安全复位为 `active=false`，不得沿用过期计时器。
+- 若状态早于配置的最长有效窗口、规则版本已变化、评估时间乱序或关键样本缺失，必须安全复位为 `active=false`，不得沿用过期计时器；Phase 2 启动恢复保守复位活跃/计时状态并记录 `RESTART_RESET`/版本变化等恢复错误码。
 - 重启不能重复触发同一 `dedupKey` 的险情；去重和唯一约束必须覆盖重启边界。
 - 规则停用后不继续评估，但历史 `risk_trigger` 和险情关系不得删除。
 
 ## 5. 触发、事务与去重
 
-### 5.1 建议触发流程
+### 5.1 触发流程
 
 1. 对同一 Site/Area、规则版本和输入上下文完成确定性评估。
 2. 条件满足 `sustainSeconds`/`windowSeconds` 后，生成固定 `dedupKey`：
    `ruleId + ":" + areaId + ":" + floor(triggerTime / dedupWindowSeconds)`（`triggerTime` 为 UTC Unix 秒；`dedupWindowSeconds=0` 时使用规范化 `contextHash` 或单调触发序号，不得退化为无限抑制）。
-3. 调用 `fg-data` 的触发提交事务；`fg-data` 复核规则版本、Site/Area、启用状态和当前权限上下文。
-4. 在同一 Site/Area、同一 `incidentType` 和未关闭险情的去重窗口内查找已有险情。
-5. 若存在，追加来源事件/遥测引用并更新严重度（只能按明确的升级规则提升），保存 `risk_trigger`。
-6. 若不存在，创建统一险情（`areaId` 必填、`primarySourceId` 可空）并保存 `risk_trigger`。
-7. 在同一事务写入审计和 `risk_rule_state` 更新；失败时回滚本次触发提交，但保留原始消息和样本。
+3. 调用 `fg-data` 的 `risk.evaluate`/`risk.trigger.commit` 事务；`fg-data` 复核规则版本、Site/Area、启用状态和当前权限上下文。
+4. Phase 2 在 `BEGIN IMMEDIATE` 事务内完成触发键生成、`risk_trigger` 唯一查重、状态更新和脱敏审计；重复提交返回原触发记录并标记 `deduped=true`。
+5. Phase 2 的 `risk_trigger` 写入 `association_status='PENDING_PHASE3'` 和 `incident_id=NULL`，不伪造 `channel_id` 或统一 Incident。
+6. Phase 3 在同一事务内按 Site/Area、`incidentType` 和未关闭险情去重窗口查找/创建/关联统一 Incident、追加 `incident_source` 和来源引用，并只按显式升级规则提升严重度；该步骤当前为 `TARGET / NOT IMPLEMENTED`。
+7. 失败时回滚本次触发事务，但保留已提交的原始消息、遥测样本、标准事件和审计证据。
 
 ### 5.2 并发与唯一性
 
 - `risk_trigger` 必须对 `(rule_id, dedup_key)` 建立唯一约束；同一规则同一去重键只能有一个触发记录。
-- `fg-data` 在 `BEGIN IMMEDIATE` 或等价的原子事务中完成“查未关闭险情 + 创建/关联 + 写 trigger + 更新 state”。
-- 多个 Worker、并发消息或重启重试不得重复创建险情；重复提交返回原触发结果。
+- Phase 2 的 `fg-data` 在 `BEGIN IMMEDIATE` 中完成“写 trigger + 更新 state + 审计”；Phase 3 再加入“查未关闭险情 + 创建/关联 Incident + 写 `incident_source`”。
+- 多个 Worker、并发消息或重启重试不得重复创建同一 `(rule_id, dedup_key)` 的触发；重复提交返回原触发结果。Phase 3 接入 Incident 后还必须保证不重复创建/关联险情。
 - 不同规则可以在同一 Site/Area/窗口内关联同一险情，但必须各自保存 `risk_trigger` 和来源关系。
 - 不同 Site/Area 的规则不得误关联；即使规则 ID 相同也不得跨区复用状态。
 
 ### 5.3 抖动与重复触发
 
 - 条件复位后再次成立，必须重新开始持续计时；不能复用上一次的 `conditionStartedAt`。
-- 在 `dedupWindowSeconds` 内的重复触发默认合并到已有险情并追加来源引用，不重复创建险情。
-- 超出窗口但同类型险情仍未关闭时，是否新建或关联由规则/策略显式决定；默认不得静默丢弃，必须记录决策和审计。
+- Phase 2 在 `dedupWindowSeconds` 内的重复触发返回原 `risk_trigger` 并记录 `DEDUP` 审计，不产生第二条触发记录；Phase 3 才把该合并语义扩展到已有 Incident 和来源引用。
+- Phase 3 中超出窗口但同类型险情仍未关闭时，是否新建或关联由规则/策略显式决定；默认不得静默丢弃，必须记录决策和审计。
 - `active` 仅表示规则条件当前成立，不表示险情已关闭或已处置。
 
 ## 6. 规则与险情映射
+
+本节为 Phase 3 目标，当前未实现；Phase 2 只保存可追踪的 `risk_trigger` 与 `PENDING_PHASE3` 状态。
 
 - 触发创建或关联的险情必须符合 `incident-assist-v1.md` 的统一险情最小字段。
 - 视频规则仍可使用现有 `channel_id` 兼容映射；非视频来源不得强制要求 `channel_id`。
@@ -187,18 +193,24 @@ version
 ## 7. 权限、可观测性与审计
 
 - 规则定义与启停只使用既有权限 `event_rule.manage` 加 Site 范围控制，不新增规则管理权限；规则执行本身不受浏览器连接状态影响，但必须遵守规则所属 Site/Area 的数据边界。
-- 规则评估延迟、评估次数、触发数、去重合并数、状态恢复失败数和失败错误码必须可观测。
-- 审计记录 `ruleId`、`version`、`siteId`、`areaId`、`dedupKey`、`contextHash`、触发结果（新建/关联/合并/拒绝）、险情 ID 和错误码。
+- Phase 2 已在 `risk_rule_state` 中持久化评估次数、去重次数、平均评估延迟、状态恢复失败数和最后错误码；触发审计记录 `ruleId`、`version`、`siteId`、`areaId`、`dedupKey`、`contextHash`、`CREATE`/`DEDUP` 结果和当前空 `incidentId`。
+- Phase 3 接入统一 Incident 后，审计还必须记录关联/合并/拒绝和真实险情 ID。
 - 审计与日志不得记录 Secret、设备凭据、完整原始 payload 或任意 URL。
 
-## 8. Phase 2 实现门禁
+## 8. Phase 2 实现门禁（已通过）与 Phase 3 遗留门禁
 
-以下条件全部满足后，才能把本契约对应条目改为 `IMPLEMENTED`：
+以下 Phase 2 条件已全部满足：
 
-- `gt`/`gte`/`lt`/`lte`/`eq`/`neq`/`sustain`/`rate_gt`/`rate_lt`/`all`/`any`/`cross_source_window` 的最小 P0 语义有单元测试；
+- `gt`/`gte`/`lt`/`lte`/`eq`/`neq`/`sustainSeconds`/`rate_gt`/`rate_lt`/`all`/`any`/`cross_source_window` 的最小 P0 语义有单元测试；
 - 水浸规则（水位高 + 泵停机）和错误关联场景通过；
 - 条件持续、抖动复位、窗口边界、质量码、样本不足和变化率边界有测试；
 - 重启恢复、陈旧状态复位、并发 Worker、重复触发和不同 Site/Area 隔离有测试；
-- `dedupKey` 唯一约束、未关闭险情合并、严重度升级和审计落库有 CTest/黑盒证据；
+- `dedupKey` 唯一约束、重复提交返回原触发、状态指标和审计落库有 CTest/黑盒证据；
 - LLM 不可触发规则、不能覆盖规则结论有负向测试或静态边界证明；
 - 失败时原始消息、遥测、标准事件和审计不被删除。
+
+以下 Phase 3 条件仍未实现，继续为 `TARGET / NOT IMPLEMENTED`：
+
+- 未关闭 Incident 查找/合并、`incident_source` 关联和严重度升级的事务；
+- `risk_trigger.association_status` 从 `PENDING_PHASE3` 更新为真实关联状态；
+- 统一 Incident 迁移与旧视频险情回归。

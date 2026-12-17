@@ -1,12 +1,12 @@
 # FactoryGuard Telemetry v1 契约
 
-- 状态：`DRAFT / TARGET / NOT IMPLEMENTED`
+- 状态：`PARTIAL / PHASE 2 BACKEND IMPLEMENTED`；Phase 5 LLM 上下文消费与 `factId` validator 为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`factoryguard.telemetry/v1`
 - 冻结日期：2026-12-15
-- 适用阶段：3.1 Phase 0
+- 适用阶段：3.1 Phase 0–5（Phase 2 持久化/查询已实现，Phase 5 AI 引用校验待实现）
 - 提供者：`fg-core`（查询与摘要编排）；`fg-data`（唯一持久化与聚合）
 - 关联：`ingress-v1.md`、`source-type-v1.md`、`risk-rule-v1.md`、`incident-assist-v1.md`、`ipc-v2-draft.md`
-- 当前事实：本文定义 3.1 目标遥测模型、查询和 LLM 摘要边界。3.1 业务实现尚未开始；在 Phase 2 的 CTest、黑盒证据和状态文档更新前，不得把本文条目写成已实现能力。
+- 当前事实：`fg-data` 的原始消息先落库、遥测规范化、稳定/回退去重、类型/单位/质量校验、有限查询、摘要聚合、`factId` 生成和保留清理已在 Phase 2 实现并通过 CTest/真实八进程黑盒；`fg-core` 已提供对应 HTTP 编排。LLM 只消费聚合摘要以及 Phase 5 对 `factId` 引用的 validator 仍未实现，不得写成 AI 能力已通过。
 
 ## 1. 目的与边界
 
@@ -80,11 +80,11 @@
 
 ### 3.1 写入顺序
 
-1. `fg-data` 在 Ingress 接收事务中先写入 `ingress_message`。
-2. 后台规范化读取原始消息并校验 SourceType 版本与 Point 定义。
+1. `fg-data` 在 Ingress 接收事务中先写入 `ingress_message` 并提交。
+2. 原始消息持久化后，`fg-data` 执行受控同步规范化，读取原始消息并校验 SourceType 版本与 Point 定义。
 3. 数值、字符串、布尔值按声明类型写入 `telemetry_sample`。
-4. 同一事务更新 `source_health` 和原始消息的 `NORMALIZED`/`FAILED` 状态。
-5. 只有规范化成功且样本幂等成立后，才触发规则评估调度。
+4. 规范化事务内更新原始消息的 `NORMALIZED` 状态和 `source_health` 规范化统计；失败时以独立事务写入 `FAILED`/`RETRYING` 状态和失败统计。
+5. 只有规范化成功且样本幂等成立后，才同步评估同 Site/Area 的启用规则。
 
 ### 3.2 去重规则
 
@@ -112,7 +112,7 @@
 
 ## 5. 查询接口目标
 
-以下能力属于 3.1 Phase 2 目标，当前未实现。所有查询必须经过 `fg-core` 权限检查和 Site 范围检查，通过受权限保护的 UDS 调用 `fg-data`；不接受任意 SQL、任意表名、任意排序表达式或无上限扫描。
+以下查询能力已作为 3.1 Phase 2 后端实现，并通过 `fg-core` 的 `GET /api/telemetry/samples`、`GET /api/telemetry/summary` 和 root-only `POST /api/telemetry/retention/cleanup` 提供给受权调用方。所有查询都经过 `fg-core` 权限检查和 Site 范围检查，通过受权限保护的 UDS 调用 `fg-data`；不接受任意 SQL、任意表名、任意排序表达式或无上限扫描。
 
 | 能力 | 输入 | 输出 |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ LLM 只接收与当前险情相关的聚合摘要，不接收无限量原始高�
 
 字段规则：
 
-- `factId` 由 `fg-core` 在构建上下文时基于固定 TimeWindow、Source、Point 和摘要内容生成；LLM 输出只能引用已存在的 `factId`，不能自行创造。
+- Phase 2 由 `fg-data` 在摘要中基于固定 TimeWindow、Source、Point 和规范化摘要内容（含 `summaryHash`）确定性生成 `factId`；后续 Phase 5 `fg-core`/AI validator 只能引用当前上下文中已存在的 `factId`，不能接受模型自行创造的值。
 - `latest`、`min`、`max`、`first`、`last` 保持原始单位；不得把不同单位的 Point 静默合并。
 - `trendPerMinute` 必须由确定性计算得出；样本不足或时间跨度为零时返回 `null`，并说明原因，不得猜造。
 - `threshold` 来自参与评估的规则版本；无阈值时为 `null`。
@@ -190,14 +190,16 @@ P0 默认策略（全部可配置，但不得关闭审计和险情证据索引�
 
 长期降采样、冷热分层和存储配额属于 P2；P0 只要求有限、可配置、可观测的清理任务，并在清理失败时返回明确错误，不得静默删除。
 
-## 8. Phase 2 实现门禁
+## 8. Phase 2 后端实现门禁（已通过）与 Phase 5 边界
 
-以下条件全部满足后，才能把本契约对应条目改为 `IMPLEMENTED`：
+Phase 2 后端已完成以下验证：
 
 - `telemetry_sample` 写入、类型校验、单位严格匹配、质量码和乱序处理有 CTest；
 - 稳定 `sampleId` 与回退 `value_hash` 去重、同键冲突、并发写入和不重复触发规则有测试；
 - 最新值、时间范围、最近 N 条、窗口聚合、趋势、质量统计、缺测/缺号均有正负向测试；
-- 聚合摘要的 `factId` 可复现，过期/伪造 `factId` 被 AI validator 拒绝；
+- 聚合摘要的 `factId` 可复现，查询游标不可伪造且跨查询失效；
 - 无样本或覆盖不完整时不生成“正常”结论；
-- 保留/清理任务有配置测试，且不会删除险情证据索引和审计；
+- 保留/清理任务有配置测试和 `dryRun`，且不会删除 `risk_trigger` 和审计；
 - 所有查询均经过 Site 范围与权限检查，日志不含原始高频 payload 或敏感信息。
+
+Phase 5 仍需实现并通过独立门禁：把聚合摘要作为无状态 AI 上下文、把 `factId` 绑定到固定上下文、拒绝过期/伪造/越界引用。该项在 Phase 5 前保持 `TARGET / NOT IMPLEMENTED`，不阻塞 Phase 2 数据和查询能力。

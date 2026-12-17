@@ -1,10 +1,10 @@
 # FactoryGuard HTTP/WebSocket API v2 Draft
 
-- 状态：`PARTIAL IMPLEMENTATION / DRAFT`；3.1 Phase 1 Source/Ingress 路由为 `IMPLEMENTED / PHASE 1`，Phase 2+ 路由为 `TARGET / NOT IMPLEMENTED`
+- 状态：`PARTIAL IMPLEMENTATION / DRAFT`；3.1 Phase 1 Source/Ingress 与 Phase 2 遥测/规则路由为 `IMPLEMENTED / PHASE 1–2`，Phase 3+ 统一险情、人工上报和 AI 辅助路由为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`http/v2`
 - 冻结日期：2026-11-30
 - 提供者：`fg-core`
-- 当前事实：本文冻结 `fg-core` 的系统、Agent、Provider、WebSocket 和 3.1 Phase 1 Source/Ingress 路由语义；实现完成度必须以 CTest、黑盒报告、[`3.1 Phase 1 实现与验证`](../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md) 和 3.0 历史状态文档为准。未执行的验证不得写成通过。
+- 当前事实：本文冻结 `fg-core` 的系统、Agent、Provider、WebSocket、3.1 Phase 1 Source/Ingress 和 Phase 2 遥测/RiskRule 路由语义；实现完成度必须以 CTest、黑盒报告、[`3.1 Phase 1 实现与验证`](../docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md)、[`3.1 Phase 2 实现与验证`](../docs/architecture/FactoryGuard_智守3.1_Phase2实现与验证.md) 和 3.0 历史状态文档为准。未执行的验证不得写成通过。
 
 本文冻结 v2 目标，并记录当前迁移中的实现边界。浏览器只访问 `fg-core`，不直接访问任何 C++ 模块、Unix Domain Socket、SQLite、媒体目录或摄像头地址。未实现的条目不得因本文件存在而被视为已通过验收。
 
@@ -245,9 +245,9 @@ Agent 细节见 `agent-snapshot-v1.md` 和自然语言 Agent 设计文档。
 6. Agent 运行入口只接受固定 `reportType`/`siteId`，不存在自由 tool-call API。
 7. 完整 E2E 和停止回收通过后，才可从 Draft 标记为 Frozen。
 
-## 11. 3.1 多源安全接入与 AI 辅助路由（Phase 1 IMPLEMENTED；Phase 2+ TARGET）
+## 11. 3.1 多源安全接入与 AI 辅助路由（Phase 1–2 IMPLEMENTED；Phase 3+ TARGET）
 
-本节定义 FactoryGuard 3.1 的 HTTP 路由增量。11.1 和 11.2 的 SourceType/Source/凭据/健康、发现、单条/批量 Ingress、receipt 已按 Phase 1 实现；11.3 的人工上报和 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。路径、权限、错误码和审计要求必须与 `ingress-v1.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`incident-assist-v1.md`、`permission-catalog-v1.md` 和 `error-codes.md` 保持一致。
+本节定义 FactoryGuard 3.1 的 HTTP 路由增量。11.1 和 11.2 的 SourceType/Source/凭据/健康、发现、单条/批量 Ingress、receipt 已按 Phase 1 实现；11.3 的遥测查询/摘要/保留清理、RiskRule 管理和风险触发查询已按 Phase 2 实现；11.4 的统一险情、人工上报和 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。路径、权限、错误码和审计要求必须与 `ingress-v1.md`、`source-type-v1.md`、`telemetry-v1.md`、`risk-rule-v1.md`、`incident-assist-v1.md`、`permission-catalog-v1.md` 和 `error-codes.md` 保持一致。
 
 通用要求：
 
@@ -270,11 +270,11 @@ Ingress 约束：
 - 请求头使用 `X-FG-Source-Id`、`X-FG-Credential-Id`、`X-FG-Timestamp`、`X-FG-Nonce` 和 `X-FG-Signature`；签名原文与时间窗按 `ingress-v1.md`。
 - 单条消息最大 1 MiB；批量最多 500 项；JSON 深度、数组长度、字符串长度和 `extensions` 声明必须受限。
 - 相同 timestamp/nonce/signature 重放返回 `401 UNAUTHORIZED` 或 `403 FORBIDDEN`；同一 Source 使用新 timestamp/nonce 重试同一 `messageId` 属合法幂等重试，返回已有 receipt，不重复写原始消息或重复触发规则。
-- 接收成功返回持久化 receipt；原始消息先落库，再由后续阶段受控触发规范化。响应不得回显 Secret、完整签名、原始大段 payload 或其他 Source 信息。
+- 接收成功返回持久化 receipt；原始消息先落库，再由 `fg-data` 执行受控同步规范化与规则评估。首次接收返回 `202`，响应包含最终 `processingStatus`（`PROCESSED`/`FAILED`/`RETRYING`）和 `errorCode`；`202` 只表示原始消息已安全落库，不表示规范化或规则处理成功。响应不得回显 Secret、完整签名、原始大段 payload 或其他 Source 信息。
 - 批量请求允许部分成功，响应必须逐项标明 `ACCEPTED`/`DUPLICATE`/`REJECTED` 和稳定错误码，不得把部分失败伪装成整体成功。
 - Source 停用、凭据撤销、跨 Site/Area 绑定、未声明 SourceType/Point/扩展字段、类型/单位/范围错误必须拒绝并进入脱敏审计。
 
-上述 11.1 路由已实现并通过 Phase 1 CTest、真实 8 进程黑盒、批量部分成功、并发同 `messageId`、限流 429 和 Secret/签名泄漏检查；`ingress.raw.get` 等后续规范化/重试能力仍为 Phase 2 目标。
+上述 11.1 路由已实现并通过 Phase 1 CTest、真实 8 进程黑盒、批量部分成功、并发同 `messageId`、限流 429、Secret/签名泄漏检查，以及 Phase 2 规范化/规则/合法重试回归；`ingress.raw.get` 仍为 `TARGET / NOT IMPLEMENTED`。
 
 ### 11.2 Source 与 SourceType 管理
 
@@ -299,9 +299,37 @@ Source 约束：
 
 上述 11.2 路由已实现并通过 Phase 1 CTest/黑盒验证；Source 管理前端 UI 仍为 `TARGET / NOT IMPLEMENTED`。
 
-### 11.3 人工上报与 AI 辅助（TARGET / NOT IMPLEMENTED）
+### 11.3 遥测与确定性规则（IMPLEMENTED / PHASE 2）
 
-以下路由均为 Phase 2+ 目标，当前产品不提供这些接口。
+| Method | Path | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/telemetry/samples` | `telemetry.view` + Site | 查询最新值、最近 N 条或时间范围样本；支持来源/Point/质量过滤和签名游标 |
+| GET | `/api/telemetry/summary` | `telemetry.view` + Site | 返回时间窗聚合摘要、趋势、质量统计、缺测/覆盖度、bucket、`summaryHash` 和 `factId` |
+| POST | `/api/telemetry/retention/cleanup` | root-only | 按 `dryRun`/`asOf` 清理过期遥测和无引用原始消息；保留触发引用样本、触发记录与审计 |
+| GET | `/api/risk-rules` | `event_rule.manage` + Site | 列出授权 Site 内规则 |
+| POST | `/api/risk-rules` | `event_rule.manage` + Site | 创建声明式规则；未知字段、脚本/URL/SQL/路径和非法作用域拒绝 |
+| PUT | `/api/risk-rules/{id}` | `event_rule.manage`；`fg-data` 复核规则 Site/Area | 更新规则并生成新的不可变规则版本 |
+| POST | `/api/risk-rules/{id}/enable` | `event_rule.manage`；`fg-data` 复核规则 Site/Area | 启用规则 |
+| POST | `/api/risk-rules/{id}/disable` | `event_rule.manage`；`fg-data` 复核规则 Site/Area | 停用规则并保留历史状态和触发 |
+| GET | `/api/risk-rules/{id}/state` | `event_rule.manage`；`fg-data` 复核规则 Site/Area | 查询规则状态、恢复错误、评估延迟和去重计数 |
+| POST | `/api/risk-rules/evaluate` | `event_rule.manage` + Site | 对指定规则或 Site/Area 内启用规则执行确定性评估 |
+| GET | `/api/risk-triggers` | `telemetry.view` + Site | 列出授权范围内的去重触发记录和证据 ID 摘要 |
+
+Phase 2 约束：
+
+- 所有浏览器路由要求有效会话；写路由要求 CSRF。客户端不得注入 `requesterUserId`、权限或身份字段，否则返回 `400 BAD_REQUEST`。
+- 查询参数使用显式白名单；重复标量、未知字段、空值和非法列表返回 `400 BAD_REQUEST`。`fg-core` 只做结构解析和前置权限校验，不打开 SQLite、不读取遥测或执行规则；`fg-data` 再次校验权限、Site/Area 和对象归属。
+- 遥测查询受数量和时间范围上限约束；无样本摘要返回 `MISSING`，不得生成“正常”结论。LLM 不接收无限量原始遥测。
+- 规则为声明式白名单，确定性求值，不依赖 LLM；支持 `gt`/`gte`/`lt`/`lte`/`eq`/`neq`、`sustainSeconds`、`rate_gt`/`rate_lt`、`all`/`any` 和同 Site/Area 两源 `cross_source_window`。
+- 重启时保守复位规则计时状态并记录恢复错误码；陈旧/乱序评估不复用旧计时器。同一 `(rule_id, dedup_key)` 只允许一条触发记录，并发/重复提交返回原触发并标记 `deduped=true`。
+- **Phase 2 边界**：`risk_trigger` 以 `association_status='PENDING_PHASE3'`、`incident_id=NULL` 保存；本阶段不创建或关联统一 Incident、不写 `incident_source`、不做严重度升级。该事务属于 Phase 3。
+- `telemetry.sample.ingest` 仅作为 `fg-data` 内部受控写入方法，不向浏览器暴露；样本只能引用已持久化的 Ingress 原始消息。
+
+上述 11.3 路由已实现并通过 Phase 2 CTest 和真实八进程黑盒验证；统一 Incident 关联、人工上报和 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。
+
+### 11.4 人工上报与 AI 辅助（TARGET / NOT IMPLEMENTED）
+
+以下路由属于 Phase 4–5 目标，当前产品不提供这些接口。
 
 | Method | Path | 权限 | 说明 |
 | --- | --- | --- | --- |
@@ -323,9 +351,11 @@ Source 约束：
 - 人工决定只记录 `ACCEPTED`/`REJECTED` 和审计；同一 `(runId, suggestionId)` 只能有一次最终决定。决定不得自动改变险情状态、自动通知或自动控制设备。
 - AI 运行与决定持久化不得保存 Secret、完整 prompt、完整原始上下文或完整敏感人工文本；日志、审计和 WebSocket 事件同样不得泄漏。
 
-### 11.4 实现门禁
+### 11.5 实现门禁
 
 1. Phase 1 路由具备路由级权限、Site 范围、CSRF（浏览器路由）、幂等、冲突、审计和错误脱敏测试：**已通过**。
 2. Ingress 负向测试覆盖错误签名、过期时间戳、重复 Nonce、跨 Source/Site/Area、未声明类型/Point/单位/范围、超长扩展和批量部分成功：**已通过**。
 3. Source 管理负向测试证明 Secret 不以明文/密文出现在查询响应、日志、审计、WebSocket 或普通 IPC 事件中：**已通过**。
-4. Phase 2+ 的 AI/统一险情负向测试尚未执行；对应路由继续为 `TARGET / NOT IMPLEMENTED`，不得写入当前状态文档或前端“已实现”说明。
+4. Phase 2 遥测/规则路由具备会话、CSRF、权限、Site 范围、查询白名单、身份注入拒绝和错误脱敏测试：**已通过**。
+5. Phase 2 测试覆盖遥测规范化/去重/摘要/保留、标准事件暂存、阈值/持续时间/变化率/两源规则、规则状态恢复、触发去重、参数/作用域负向用例和真实八进程黑盒：**已通过**。
+6. Phase 3+ 的统一险情、人工上报和 AI 负向测试尚未执行；对应路由继续为 `TARGET / NOT IMPLEMENTED`，不得写入当前状态文档或前端“已实现”说明。

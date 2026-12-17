@@ -1,10 +1,10 @@
 # FactoryGuard 智守架构文档索引
 
 > 文档版本：V1.1
-> 修订日期：2026-12-16
+> 修订日期：2026-12-17
 > 当前分支：`develop`（FactoryGuard 3.1 活跃开发）
 > 3.0 归档：`master:3.0/`（源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`）
-> 当前状态：3.1 Phase 1（8 进程、Source/Ingress、fg-data V2 迁移和 fg-agent 独立）已完成并通过门禁；Phase 2 尚未开始。3.0 的短时视频主链和已有验证记录保留为历史基线；两小时稳定性、真实摄像头、mTLS 客户端证书、Source 管理 UI 和完整产品门禁仍未通过
+> 当前状态：3.1 Phase 1（8 进程、Source/Ingress、fg-data V2 迁移和 fg-agent 独立）与 Phase 2（V3 迁移、遥测、标准事件暂存、确定性规则、状态恢复和触发去重）已完成并通过门禁；Phase 3 尚未开始。3.0 的短时视频主链和已有验证记录保留为历史基线；两小时稳定性、真实摄像头、mTLS 客户端证书、Source 管理 UI、统一险情和 AI 辅助仍未通过
 
 `docs/architecture/` 不是一组互相复述的长文档，而是按决策、业务、状态、安全、部署和实施计划分工。发生冲突时，按本文第 2 节的职责边界选择唯一事实来源。
 
@@ -14,27 +14,28 @@
 
 1. 本文：先了解文档职责、版本状态和当前基线。
 2. [`FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`](FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)：八进程边界、模块责任、Ingress/Source 安全、确定性规则、无状态 AI、范围和阶段门禁。
-3. [`FactoryGuard_智守3.1_SQLite迁移设计.md`](FactoryGuard_智守3.1_SQLite迁移设计.md)：Phase 1 前向迁移、迁移前备份、事务化迁移、旧表调整、校验、回滚测试和保留策略。
+3. [`FactoryGuard_智守3.1_SQLite迁移设计.md`](FactoryGuard_智守3.1_SQLite迁移设计.md)：Phase 1/2 前向迁移、迁移前备份、事务化迁移、旧表调整、校验、回滚测试和保留策略。
 4. [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)：Phase 1 实际实现、CTest/黑盒/回归验证结果和未实现项。
-5. [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)：Phase 0 历史产出、基线验证结果和 Phase 1 入口。
-6. [`contracts/README.md`](../../contracts/README.md)：3.0 历史/当前契约、Phase 1 已实现契约和 Phase 2+ `DRAFT / TARGET / NOT IMPLEMENTED` 契约索引。
-7. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
-8. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
+5. [`FactoryGuard_智守3.1_Phase2实现与验证.md`](FactoryGuard_智守3.1_Phase2实现与验证.md)：Phase 2 遥测、标准事件、规则、恢复、去重、HTTP 编排和门禁证据。
+6. [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)：Phase 0 历史产出、基线验证结果和 Phase 1 入口。
+7. [`contracts/README.md`](../../contracts/README.md)：3.0 历史/当前契约、Phase 1/2 已实现条目和 Phase 3+ `DRAFT / TARGET / NOT IMPLEMENTED` 契约索引。
+8. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
+9. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
 
 ### 3.0 历史实现与归档参考
 
 以下文档描述已归档的 3.0 基线和实现事实，不是 3.1 已实现能力：
 
-8. [`FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md`](FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md)：2.0 故障证据、重写决策、迁移过程和结构性收益。
-9. [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)：3.0 代码实际完成程度、已验证项和未验证边界。
-10. [`FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`](FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md)：3.0 固定意图问询、授权快照、外发草稿和确认流程。
-11. [`FactoryGuard_智守3.0_LLM应用质量与评测设计.md`](FactoryGuard_智守3.0_LLM应用质量与评测设计.md)：LLM 应用任务、上下文、输出校验和质量评测。
-12. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、权限和秘密边界。
-13. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：3.0 业务对象、状态机、事务和端到端数据流。
-14. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：Ubuntu 26.04 预编译 tar.gz、systemd、备份卸载和部署边界。
-15. [`FactoryGuard_智守3.0_Linux平台支持基线.md`](FactoryGuard_智守3.0_Linux平台支持基线.md)：正式目标、最低源码基线、二进制 ABI 和构建矩阵边界。
-16. [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)：历史 `.deb` 原型和迁移参考，不是当前正式交付方式。
-17. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：3.0 后续里程碑和停止条件，仅供历史追溯。
+10. [`FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md`](FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md)：2.0 故障证据、重写决策、迁移过程和结构性收益。
+11. [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)：3.0 代码实际完成程度、已验证项和未验证边界。
+12. [`FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`](FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md)：3.0 固定意图问询、授权快照、外发草稿和确认流程。
+13. [`FactoryGuard_智守3.0_LLM应用质量与评测设计.md`](FactoryGuard_智守3.0_LLM应用质量与评测设计.md)：LLM 应用任务、上下文、输出校验和质量评测。
+14. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、权限和秘密边界。
+15. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：3.0 业务对象、状态机、事务和端到端数据流。
+16. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：Ubuntu 26.04 预编译 tar.gz、systemd、备份卸载和部署边界。
+17. [`FactoryGuard_智守3.0_Linux平台支持基线.md`](FactoryGuard_智守3.0_Linux平台支持基线.md)：正式目标、最低源码基线、二进制 ABI 和构建矩阵边界。
+18. [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)：历史 `.deb` 原型和迁移参考，不是当前正式交付方式。
+19. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：3.0 后续里程碑和停止条件，仅供历史追溯。
 
 ## 2. 文档唯一职责
 
@@ -42,8 +43,9 @@
 | --- | --- | --- |
 | 本文 | 导航、版本状态和文档职责 | 详细状态表、业务状态机 |
 | `FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md` | 3.1 架构、职责、安全边界、AI 边界、范围和阶段门禁 | 逐项实现完成表、部署教程 |
-| `FactoryGuard_智守3.1_SQLite迁移设计.md` | 3.1 数据迁移、备份、事务、校验、回滚和保留策略 | Phase 2/3 迁移结果 |
-| `FactoryGuard_智守3.1_Phase1实现与验证.md` | Phase 1 实现、自动测试、黑盒和回归证据 | Phase 2+ 实现说明 |
+| `FactoryGuard_智守3.1_SQLite迁移设计.md` | 3.1 数据迁移、备份、事务、校验、回滚和保留策略 | 阶段实现与验证结果（见 Phase 文档） |
+| `FactoryGuard_智守3.1_Phase1实现与验证.md` | Phase 1 实现、自动测试、黑盒和回归证据 | Phase 2+ 实现说明（另见 Phase 2 文档） |
+| `FactoryGuard_智守3.1_Phase2实现与验证.md` | Phase 2 实现、自动测试、黑盒和回归证据 | Phase 3+ 统一险情与 AI 实现说明 |
 | `FactoryGuard_智守3.1_Phase0基线.md` | Phase 0 产出、已执行验证和未执行项（历史快照） | 3.1 当前业务实现说明 |
 | `contracts/README.md` | 当前契约、历史契约和 3.1 目标契约索引 | 业务状态机全文 |
 | `ADR-001-pure-cpp-backend.md` | 已接受的结构决策、替代方案和后果 | 最新构建结果、逐路由状态 |
@@ -101,7 +103,7 @@ test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
 - `PARTIAL` 或“部分实现”：主路径存在，但契约、测试、错误处理或现场验证不完整。
 - `TARGET` 或“目标”：只有设计，不得作为当前能力宣称。
 - `NOT RUN` 或“未执行”：本轮没有可复现验证结果。
-- `DRAFT / TARGET / NOT IMPLEMENTED`：3.1 Phase 2+ 目标契约和未完成条目的统一状态；在对应阶段门禁通过前不得改为已实现。
+- `DRAFT / TARGET / NOT IMPLEMENTED`：3.1 Phase 3+ 目标契约和未完成条目的统一状态；在对应阶段门禁通过前不得改为已实现。
 
 维护规则：
 

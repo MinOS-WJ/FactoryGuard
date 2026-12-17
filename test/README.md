@@ -86,7 +86,7 @@ runtime/python-venv/bin/python -m mypy simulators
 runtime/python-venv/bin/python -m pytest -q simulators/tests
 ```
 
-期望当前基线：8/8 模块构建、15/15 CTest、Ruff 通过、mypy 16 个源文件通过、
+期望当前基线：8/8 模块构建、16/16 CTest、Ruff 通过、mypy 16 个源文件通过、
 pytest 46 项通过、Vue 构建通过。
 
 ## 黑盒与浏览器测试
@@ -105,6 +105,14 @@ test/runtime/python-venv/bin/python test/simulators/phase1_blackbox.py --bin-roo
 ```
 
 该脚本验证 8 个真实产品进程、Source/凭据/Ingress、并发同 `messageId`、批量部分成功、限流 429、Discovery 候选、Provider Secret 单次租约和运行时 Secret/签名泄漏扫描。
+
+Phase 2 遥测/标准事件/规则真实八进程黑盒：
+
+```bash
+test/runtime/python-venv/bin/python test/simulators/phase2_blackbox.py --bin-root /tmp/fg31-bins
+```
+
+该脚本验证 Ingress 规范化、遥测查询与摘要、水浸/事件/两源窗口规则、重启状态恢复、触发去重、保留清理保持触发引用，以及 Secret/签名/原始事件载荷不进入审计和运行日志。
 
 30 分钟四路稳定性观察：
 

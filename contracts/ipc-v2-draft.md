@@ -1,6 +1,6 @@
 # FactoryGuard IPC v2 Draft
 
-- 状态：`IMPLEMENTED FOR PRODUCT RUNTIME FRAMES / DRAFT METHODS`；3.1 Phase 1 方法为 `IMPLEMENTED / PHASE 1`，Phase 2+ 方法为 `TARGET / NOT IMPLEMENTED`
+- 状态：`IMPLEMENTED FOR PRODUCT RUNTIME FRAMES / DRAFT METHODS`；3.1 Phase 1–2 方法为 `IMPLEMENTED / PHASE 1–2`，Phase 3+ 方法为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`ipc/v2`
 - 冻结日期：2026-11-30
 - 适用范围：纯 C++ v2 产品运行时
@@ -522,9 +522,9 @@ v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 4. `rg` 证明 v2 产品路径不存在 Agent tool-call 方法。
 5. 完整 E2E 通过，且停止后无 PID、进程组、socket 或端口残留。
 
-## 12. 3.1 多源接入与 AI 辅助方法（Phase 1 IMPLEMENTED；Phase 2+ TARGET / NOT IMPLEMENTED）
+## 12. 3.1 多源接入与 AI 辅助方法（Phase 1–2 IMPLEMENTED；Phase 3+ TARGET / NOT IMPLEMENTED）
 
-本节定义 FactoryGuard 3.1 的 `fg-data` 方法族。12.1、12.2 的 Phase 1 方法已实现并通过 CTest/8 进程黑盒门禁；12.3–12.5 仍为 `TARGET / NOT IMPLEMENTED`。业务仍经各模块 UDS 调用，不新增 `fg-ingress`、`fg-integration` 或共享 C++ 接口库；`fg-core` 不打开 SQLite，不读取媒体/证据文件，也不接收已存 Source Secret。
+本节定义 FactoryGuard 3.1 的 `fg-data` 方法族。12.1、12.2 的 Phase 1 方法，以及 12.3 的 Phase 2 遥测/规则方法已实现并通过 CTest/8 进程黑盒门禁；12.4–12.5 仍为 `TARGET / NOT IMPLEMENTED`。业务仍经各模块 UDS 调用，不新增 `fg-ingress`、`fg-integration` 或共享 C++ 接口库；`fg-core` 不打开 SQLite，不读取媒体/证据文件，也不接收已存 Source Secret。
 
 ### 12.1 SourceType、Source、Point 与凭据（IMPLEMENTED / PHASE 1）
 
@@ -551,7 +551,7 @@ v2 IPC 只有在以下条件全部满足后才可从 Draft 标记为 Frozen：
 - 不存在返回 Source Secret 明文或密文的通用 IPC 方法；Ingress 校验在 `fg-data` 内部完成。创建/轮换响应中的一次性 Secret 不得进入日志、审计、IPC 错误、WebSocket 或后续查询。
 - 当前 `mtlsFingerprint` 配置的凭据在 HTTP 监听器未实现客户端证书校验前 fail-closed，不能据此宣称 mTLS 已实现。
 
-### 12.2 Ingress 接收、Nonce 与原始消息箱（Phase 1 IMPLEMENTED；`ingress.raw.get` TARGET）
+### 12.2 Ingress 接收、Nonce 与原始消息箱（Phase 1–2 IMPLEMENTED；`ingress.raw.get` TARGET）
 
 Phase 1 已实现：
 
@@ -568,11 +568,12 @@ Phase 1 已实现：
 
 - `fg-core` 将受长度限制的原始请求体、Source 认证头和 traceId 传给 `fg-data`；`ingress.message.accept`/`ingress.batch.accept` 在 `fg-data` 内完成凭据解密、常量时间 HMAC 校验、时间窗校验、Nonce 去重、Source/Site/Area 绑定、`messageId` 幂等和 `ingress_message` 落库。
 - 认证失败返回 `401 UNAUTHORIZED`，越权绑定返回 `403 FORBIDDEN`，语义校验失败返回 `422 VALIDATION_FAILED`；日志与错误详情不得包含 Secret、完整签名或完整原始报文。
-- 接收成功必须返回持久化 receipt，随后才进入异步或受控同步规范化；规范化失败保留原始消息，状态为 `FAILED`/`RETRYING`，不得删除原始证据。
+- Phase 2 中，接收事务先提交原始消息和 receipt，随后由 `fg-data` 执行受控同步规范化并评估同一 Site/Area 的启用规则；`ingress.message.accept`/`ingress.batch.accept` 响应包含最终 `processingStatus` 和 `errorCode`。成功为 `PROCESSED`，失败为 `FAILED`/`RETRYING` 并保留原始消息，不得删除原始证据。
+- 规范化仅在原始消息持久化之后进行；`telemetry`/`event` 分别写入 `telemetry_sample`/`standard_event_v3`，`heartbeat`/`status` 经校验后标记 `PROCESSED`。Phase 2 不创建或关联统一 Incident；规则触发只写 `risk_trigger`，保持 `PENDING_PHASE3`。
 - `ingress.raw.get` 属于后续规范化/重试能力，尚未实现，绝不得经浏览器或静态资源暴露；`ingress.nonce.prune` 只清理超过认证时间窗和重放保护期限的 Nonce。
-- 合法重试（同一 `messageId`、新 timestamp/nonce）必须返回已有 receipt，不重复写原始消息或重复触发规则。
+- 合法重试（同一 `messageId`、新 timestamp/nonce）必须返回已有 receipt，不重复写原始消息、不重复规范化，也不重复评估或触发规则；同一 `messageId` 不同正文仍返回 `CONFLICT`。
 
-### 12.3 遥测与规则（TARGET / NOT IMPLEMENTED）
+### 12.3 遥测与规则（IMPLEMENTED / PHASE 2；Phase 3 Incident 关联 TARGET）
 
 - `telemetry.sample.ingest`
 - `telemetry.sample.query`
@@ -590,10 +591,12 @@ Phase 1 已实现：
 
 规则：
 
-- `telemetry.sample.ingest` 只接受规范化后的样本，校验 SourceType 版本、Point 类型/范围/单位/质量码，并按 `(source_id, sample_id)` 或 `(source_id, source_point_id, observed_at, value_hash)` 去重。
-- 规则评估是确定性计算；LLM 不能触发、覆盖或绕过规则结论。`risk.trigger.commit` 必须在 `fg-data` 事务内完成查重、未关闭险情查找、创建/关联险情、写入 `risk_trigger`/`incident_source` 和审计。
-- 规则定义与启停复用既有权限 `event_rule.manage` + Site 范围，不新增规则管理权限。
-- 清理任务不得删除审计、规则触发记录、险情来源关系或证据摘要。
+- `telemetry.sample.ingest` 仅 root 可调用，必须引用已持久化的 `ingress_message`，校验 SourceType 版本、Point 类型/范围/单位/质量码，并按 `(source_id, sample_id)` 或 `(source_id, source_point_id, observed_at, value_hash)` 去重；同键不同内容返回 `CONFLICT`。
+- `telemetry.sample.query` 支持 `latest`/`recent`/`range`、来源/Point/质量过滤、时间范围上限和签名游标；`telemetry.summary.query` 返回固定时间窗统计、趋势、质量、序号/缺测、覆盖度、bucket、`summaryHash` 和 `factId`，无样本返回 `MISSING` 而非“正常”。`telemetry.retention.cleanup` 仅 root 可调用，支持 `dryRun`/`asOf`，保留触发引用样本、触发记录和审计。
+- 规则是声明式白名单，未知字段、脚本、SQL、URL、路径、动态库和未声明操作符一律拒绝；支持 `gt`/`gte`/`lt`/`lte`/`eq`/`neq`、`sustainSeconds`、`rate_gt`/`rate_lt`、`all`/`any` 和同 Site/Area 两源 `cross_source_window`。
+- 规则评估是确定性计算；LLM 不能触发、覆盖或绕过规则结论。重启时保守复位活跃计时状态并记录恢复错误码；陈旧/乱序评估不复用旧计时器。
+- `risk.trigger.commit` 在 Phase 2 的 `BEGIN IMMEDIATE` 事务内完成查重、`risk_trigger` 写入、规则状态更新和脱敏审计；`(rule_id, dedup_key)` 唯一，重复提交返回原触发并标记 `deduped=true`。Phase 2 的触发记录固定为 `association_status='PENDING_PHASE3'`、`incident_id=NULL`，不查找未关闭险情、不创建/关联 Incident、不写 `incident_source`、不做严重度升级；这些事务扩展属于 Phase 3，当前为 `TARGET / NOT IMPLEMENTED`。
+- 规则定义与启停复用既有权限 `event_rule.manage` + Site 范围，触发查询使用 `telemetry.view` + Site 范围；`fg-data` 复核规则和 Source 的实际 Scope。清理任务不得删除审计、规则触发记录或证据摘要。
 
 ### 12.4 统一险情、多源来源与证据索引（TARGET / NOT IMPLEMENTED）
 
@@ -636,6 +639,12 @@ Phase 1 已通过：
 2. `SO_PEERCRED`、socket 权限、1 MiB 请求体上限、UTF-8/JSON 深度限制和错误脱敏覆盖 Phase 1 新方法。
 3. Source Secret 解密、常量时间 HMAC、时间窗、Nonce 去重和原始消息落库只在 `fg-data`；负向测试证明 Secret 不进入 `fg-core` 响应、日志、审计或 WebSocket。
 
-Phase 2+ 尚未通过，继续保持 `TARGET / NOT IMPLEMENTED`：
+Phase 2 已通过：
 
-4. 遥测、标准事件、规则、险情关联、统一时间线、无状态 AI 运行/决定和 Phase 3 旧表重建均尚未实现或验证。
+4. V3 前向迁移完成备份、单事务、回滚、半迁移拒绝和旧表 `NOT NULL` 不变校验；遥测、标准事件暂存、规则、状态恢复、触发去重和保留清理具备 CTest。
+5. Phase 2 真实八进程黑盒覆盖 Ingress 规范化、水浸/事件/两源窗口规则、窗口边界、重启恢复、去重保持、遥测查询/摘要、保留清理保持触发引用和 Secret/签名/原始载荷泄漏检查。
+6. `risk_trigger` 的 Phase 2 结果保持 `PENDING_PHASE3` 且 `incident_id=NULL`，未伪造频道或统一险情。
+
+Phase 3+ 尚未通过，继续保持 `TARGET / NOT IMPLEMENTED`：
+
+7. 统一 Incident 查找/合并、`incident_source`、多源证据、统一时间线、旧表重建、无状态 AI 运行/决定和人工上报均未实现或验证。
