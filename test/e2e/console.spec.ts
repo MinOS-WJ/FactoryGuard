@@ -1,4 +1,6 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 
 function requiredEnv(name: string): string {
   const value = process.env[name]
@@ -13,6 +15,7 @@ const bootstrapKey = requiredEnv('FG_E2E_BOOTSTRAP_KEY')
 const baseOrigin = new URL(requiredEnv('FG_E2E_BASE_URL')).origin
 const screenshotPath = process.env.FG_E2E_SCREENSHOT_PATH
 const agentScreenshotPath = process.env.FG_E2E_AGENT_SCREENSHOT_PATH
+const reviewScreenshotDir = process.env.FG_E2E_REVIEW_DIR
 const providerBaseUrl = requiredEnv('FG_E2E_PROVIDER_BASE_URL')
 const providerModel = requiredEnv('FG_E2E_PROVIDER_MODEL')
 const providerApiKey = requiredEnv('FG_E2E_PROVIDER_API_KEY')
@@ -20,6 +23,16 @@ const simulatorToken = requiredEnv('FG_E2E_SIMULATOR_TOKEN')
 const providerHealthUrl = new URL('/healthz', providerBaseUrl).toString()
 const limitedUsername = `${username}-limited`
 const limitedPassword = `${password}Aa1!`
+
+if (reviewScreenshotDir) mkdirSync(reviewScreenshotDir, { recursive: true })
+
+async function captureReviewScreenshot(page: Page, name: string) {
+  if (!reviewScreenshotDir) return
+  await page.waitForFunction(() => document.querySelectorAll('.el-message').length === 0, undefined, { timeout: 6_000 })
+    .catch(() => undefined)
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.screenshot({ path: join(reviewScreenshotDir, `${name}.png`), fullPage: false })
+}
 
 function monitorBrowser(page: Page): string[] {
   const failures: string[] = []
@@ -509,6 +522,7 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expectDesktopLayout(page, 1440)
   await expectDesktopLayout(page, 1280)
   await page.setViewportSize({ width: 1440, height: 960 })
+  await captureReviewScreenshot(page, 'dashboard')
 
   await page.getByRole('link', { name: '系统设置' }).click()
   await expect(page).toHaveURL(/\/settings$/)
@@ -518,12 +532,14 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.getByText('factoryguard.db')).toBeVisible()
   await expect(page.getByText('agent_scheduler.db')).toBeVisible()
   await configureMockProvider(page)
+  await captureReviewScreenshot(page, 'settings')
 
   await expectNavigation(page, '安全态势', '/agent')
   await generateReport(page, 'AI 增强 · 固定快照')
   await expect(page.locator('.agent-summary-copy')).toContainText('AI 自动化测试生成的态势摘要。')
   await expect(page.getByText('自动化测试事实', { exact: false })).toBeVisible()
   await expect(page.locator('.agent-finding').filter({ hasText: '自动化测试发现' })).toBeVisible()
+  await captureReviewScreenshot(page, 'agent')
   const completionCountBeforeReplay = await providerCompletionCount(page)
   const replayKey = `report:replay:${Date.now()}`
   const firstRun = await runReportWithKey(page, replayKey)
@@ -710,15 +726,18 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expectNavigation(page, '用户权限', '/users')
   const userRow = page.locator('button.user-row').filter({ hasText: displayName })
   await expect(userRow).toContainText('root')
+  await captureReviewScreenshot(page, 'users')
   await createLimitedAgentUser(page)
   await expectNavigation(page, '实时预览', '/preview')
   const channelCard = page.locator('.channel-card').filter({ hasText: '东门-01' })
   await expect(channelCard).toBeVisible()
   await channelCard.click()
   await expectLiveVideo(page)
+  await captureReviewScreenshot(page, 'preview')
 
   await expectNavigation(page, '设备管理', '/devices')
   await expect(page.getByText('已纳管设备')).toBeVisible()
+  await captureReviewScreenshot(page, 'devices')
   await page.getByRole('button', { name: '发现设备' }).click()
   const discoveryDialog = page.locator('.el-dialog:visible').filter({ hasText: '发现的设备' })
   await expect(discoveryDialog).toBeVisible()
@@ -727,13 +746,17 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(discoveryDialog.getByText('已纳管', { exact: true })).toBeVisible()
   await discoveryDialog.getByRole('button', { name: '取消' }).click()
   await expectNavigation(page, '险情处置', '/incidents')
+  await captureReviewScreenshot(page, 'incidents')
   await expectNavigation(page, '运维监控', '/ops')
   await expect(page.getByText('8 个进程')).toBeVisible()
+  await captureReviewScreenshot(page, 'ops')
   await expectNavigation(page, '审计日志', '/audit')
+  await captureReviewScreenshot(page, 'audit')
 
   await page.locator('.user-chip').click()
   await page.getByRole('menuitem', { name: '退出登录' }).click()
   await expect(page).toHaveURL(/\/login$/)
+  await captureReviewScreenshot(page, 'login')
 
   await page.getByPlaceholder('请输入账号').fill(username)
   await page.getByPlaceholder('请输入密码').fill(`${password}-wrong`)

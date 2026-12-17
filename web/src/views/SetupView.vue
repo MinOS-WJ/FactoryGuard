@@ -65,16 +65,23 @@ async function submit() {
       <section class="login-story">
         <div class="brand brand-large">
           <div class="brand-mark">FG</div>
-          <div><strong>FactoryGuard</strong><span>智守 3.0</span></div>
+          <div><strong>FACTORYGUARD</strong><span>智守 3.1 · 工业安全控制台</span></div>
         </div>
         <div class="story-copy">
+          <span class="auth-kicker">CONTROL ROOM / BOOTSTRAP</span>
           <h1>初始化唯一 root 管理员。</h1>
           <p>系统首次启动不预置 root 账号。此步骤只允许执行一次，初始化后该账号拥有系统内唯一 root 身份。</p>
+          <div class="auth-capabilities" aria-label="初始化约束">
+            <div><span>01</span><b>单次初始化</b><small>完成后关闭完整初始化入口</small></div>
+            <div><span>02</span><b>唯一 root</b><small>其他账号默认零权限</small></div>
+            <div><span>03</span><b>全程审计</b><small>身份变更与授权记录可追溯</small></div>
+          </div>
         </div>
-        <div class="login-story-note">账号名称可以自定义，不要求使用 root。初始化完成前其他账号不能登录。</div>
+        <div class="login-story-note"><span>BOOTSTRAP KEY</span>账号名称可以自定义，不要求使用 root。初始化完成前其他账号不能登录。</div>
       </section>
       <section class="login-panel">
         <div class="login-form setup-form">
+          <span class="auth-form-code">BOOTSTRAP / ROOT</span>
           <h2>创建 root 管理员</h2>
           <p class="muted">请妥善保管账号和密码，系统不会再次显示完整初始化入口。</p>
           <el-form label-position="top" @submit.prevent="submit">

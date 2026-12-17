@@ -314,76 +314,6 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
       </article>
     </section>
 
-    <section v-if="canChat" class="panel agent-chat-panel" data-testid="agent-chat-panel" aria-label="固定意图问询">
-      <div class="panel-head agent-chat-head">
-        <div>
-          <span>固定意图问询</span>
-          <small>每次提交重新采集当前授权快照</small>
-        </div>
-        <el-tag effect="plain">规则引擎 · 无对话历史</el-tag>
-      </div>
-      <div class="agent-chat-boundary">
-        <el-icon><Lock /></el-icon>
-        <p>仅回答总体态势、未关闭险情、设备健康、媒体健康与证据状态。问题、回答和快照均不落库；刷新页面即清除本地显示。</p>
-      </div>
-      <div v-if="chatEntries.length" class="agent-chat-history" data-testid="agent-chat-history">
-        <article v-for="entry in chatEntries" :key="entry.id" class="agent-chat-turn" data-testid="agent-chat-turn">
-          <div class="agent-chat-question" data-testid="agent-chat-question">{{ entry.question }}</div>
-          <div v-if="entry.answer" class="agent-chat-response">
-            <div class="agent-chat-meta">
-              <el-tag size="small" type="success" effect="plain" data-testid="agent-chat-intent">{{ chatIntentLabel(entry.answer.intent) }}</el-tag>
-              <span>规则引擎生成本次回答</span>
-              <code data-testid="agent-chat-snapshot" :data-snapshot-id="entry.answer.snapshotId">{{ entry.answer.snapshotId }}</code>
-            </div>
-            <p class="agent-chat-answer" data-testid="agent-chat-answer">{{ entry.answer.answer }}</p>
-            <el-alert
-              v-if="!entry.answer.coverage.complete"
-              type="warning"
-              show-icon
-              :closable="false"
-              title="本次快照覆盖不完整"
-              :description="`未覆盖来源：${entry.answer.coverage.missingSources.join('、') || '未说明'}。缺失数据不会被推断为正常或不存在。`"
-            />
-            <div class="agent-chat-citations" data-testid="agent-chat-citations">
-              <span>事实引用</span>
-              <el-tag v-for="citation in entry.answer.citations" :key="citation.factId" size="small" effect="plain">
-                {{ citation.label }} · {{ citation.factId }}
-              </el-tag>
-              <small v-if="!entry.answer.citations.length">本次回答没有事实引用</small>
-            </div>
-            <p class="agent-chat-disclosure">{{ entry.answer.disclosure }}</p>
-          </div>
-          <el-alert v-else type="error" show-icon :closable="false" title="问询未完成" :description="entry.error" />
-        </article>
-      </div>
-      <div v-if="chatting" class="agent-chat-pending" data-testid="agent-chat-pending">
-        <span class="agent-chat-question">{{ chatPendingQuestion }}</span>
-        <span>正在采集新的固定快照并校验回答…</span>
-      </div>
-      <div class="agent-chat-compose">
-        <div class="agent-chat-quick">
-          <span>快捷问题</span>
-          <button v-for="question in quickQuestions" :key="question" type="button" :disabled="chatting || !siteId" @click="askAgent(question)">
-            {{ question }}
-          </button>
-        </div>
-        <div class="agent-chat-input-row">
-          <el-input
-            v-model="chatQuestion"
-            data-testid="agent-chat-input"
-            maxlength="500"
-            show-word-limit
-            :disabled="chatting || !siteId"
-            placeholder="例如：当前有哪些未关闭险情？"
-            @keyup.enter.exact="askAgent()"
-          />
-          <el-button type="primary" :loading="chatting" :disabled="!siteId || !chatQuestion.trim()" data-testid="agent-chat-submit" @click="askAgent()">
-            提交问询
-          </el-button>
-        </div>
-      </div>
-    </section>
-
     <div class="agent-workspace">
       <main class="agent-main-column">
         <template v-if="report">
@@ -494,6 +424,76 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
               <el-button v-if="auth.isRoot" text :icon="Setting" @click="$router.push('/settings')">配置 AI 服务</el-button>
               <el-button type="primary" :icon="DocumentChecked" :loading="running" :disabled="!siteId" @click="runReport">
                 生成首份报告
+              </el-button>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="canChat" class="panel agent-chat-panel" data-testid="agent-chat-panel" aria-label="固定意图问询">
+          <div class="panel-head agent-chat-head">
+            <div>
+              <span>固定意图问询</span>
+              <small>每次提交重新采集当前授权快照</small>
+            </div>
+            <el-tag effect="plain">规则引擎 · 无对话历史</el-tag>
+          </div>
+          <div class="agent-chat-boundary">
+            <el-icon><Lock /></el-icon>
+            <p>仅回答总体态势、未关闭险情、设备健康、媒体健康与证据状态。问题、回答和快照均不落库；刷新页面即清除本地显示。</p>
+          </div>
+          <div v-if="chatEntries.length" class="agent-chat-history" data-testid="agent-chat-history">
+            <article v-for="entry in chatEntries" :key="entry.id" class="agent-chat-turn" data-testid="agent-chat-turn">
+              <div class="agent-chat-question" data-testid="agent-chat-question">{{ entry.question }}</div>
+              <div v-if="entry.answer" class="agent-chat-response">
+                <div class="agent-chat-meta">
+                  <el-tag size="small" type="success" effect="plain" data-testid="agent-chat-intent">{{ chatIntentLabel(entry.answer.intent) }}</el-tag>
+                  <span>规则引擎生成本次回答</span>
+                  <code data-testid="agent-chat-snapshot" :data-snapshot-id="entry.answer.snapshotId">{{ entry.answer.snapshotId }}</code>
+                </div>
+                <p class="agent-chat-answer" data-testid="agent-chat-answer">{{ entry.answer.answer }}</p>
+                <el-alert
+                  v-if="!entry.answer.coverage.complete"
+                  type="warning"
+                  show-icon
+                  :closable="false"
+                  title="本次快照覆盖不完整"
+                  :description="`未覆盖来源：${entry.answer.coverage.missingSources.join('、') || '未说明'}。缺失数据不会被推断为正常或不存在。`"
+                />
+                <div class="agent-chat-citations" data-testid="agent-chat-citations">
+                  <span>事实引用</span>
+                  <el-tag v-for="citation in entry.answer.citations" :key="citation.factId" size="small" effect="plain">
+                    {{ citation.label }} · {{ citation.factId }}
+                  </el-tag>
+                  <small v-if="!entry.answer.citations.length">本次回答没有事实引用</small>
+                </div>
+                <p class="agent-chat-disclosure">{{ entry.answer.disclosure }}</p>
+              </div>
+              <el-alert v-else type="error" show-icon :closable="false" title="问询未完成" :description="entry.error" />
+            </article>
+          </div>
+          <div v-if="chatting" class="agent-chat-pending" data-testid="agent-chat-pending">
+            <span class="agent-chat-question">{{ chatPendingQuestion }}</span>
+            <span>正在采集新的固定快照并校验回答…</span>
+          </div>
+          <div class="agent-chat-compose">
+            <div class="agent-chat-quick">
+              <span>快捷问题</span>
+              <button v-for="question in quickQuestions" :key="question" type="button" :disabled="chatting || !siteId" @click="askAgent(question)">
+                {{ question }}
+              </button>
+            </div>
+            <div class="agent-chat-input-row">
+              <el-input
+                v-model="chatQuestion"
+                data-testid="agent-chat-input"
+                maxlength="500"
+                show-word-limit
+                :disabled="chatting || !siteId"
+                placeholder="例如：当前有哪些未关闭险情？"
+                @keyup.enter.exact="askAgent()"
+              />
+              <el-button type="primary" :loading="chatting" :disabled="!siteId || !chatQuestion.trim()" data-testid="agent-chat-submit" @click="askAgent()">
+                提交问询
               </el-button>
             </div>
           </div>

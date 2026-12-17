@@ -25,6 +25,13 @@ const modules = computed(() => (ops.value?.modules || []).map((item) => ({
   key: item.module || item.name || 'unknown',
 })))
 const moduleReady = computed(() => modules.value.filter((item) => isModuleReady(item.status)).length)
+const riskLevel = computed(() => situation.value?.riskLevel || 'low')
+const riskScale = computed(() => ({
+  low: 1,
+  medium: 2,
+  high: 4,
+  critical: 5,
+} as Record<string, number>)[riskLevel.value] || 1)
 const situationHeadline = computed(() => {
   if (highIncidents.value.length) return `存在 ${highIncidents.value.length} 项高危或紧急险情`
   if (openIncidents.value.length) return `有 ${openIncidents.value.length} 项险情待处理`
@@ -80,11 +87,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-loading="loading" class="page-stack">
+  <div v-loading="loading" class="page-stack dashboard-page">
     <el-alert v-if="warning" :title="warning" type="warning" show-icon :closable="false" />
-    <section class="overview-banner" :class="situation?.riskLevel || 'low'">
+
+    <section class="overview-banner" :class="riskLevel">
       <div class="overview-main">
-        <span class="overview-label">当前安全态势</span>
+        <div class="overview-label-row">
+          <span class="overview-label">当前安全态势</span>
+          <span class="overview-code">POSTURE / LIVE</span>
+        </div>
         <h2>{{ situationHeadline }}</h2>
         <p>{{ situationDetail }}</p>
         <div class="overview-actions">
@@ -95,28 +106,59 @@ onBeforeUnmount(() => {
       <div class="risk-summary">
         <span>风险等级</span>
         <strong>{{ situation ? severityLabel(situation.riskLevel) : '观察' }}</strong>
+        <div class="risk-scale" aria-hidden="true">
+          <i v-for="bar in 5" :key="bar" :class="{ active: bar <= riskScale }" />
+        </div>
+        <small>实时聚合 · 5 秒刷新</small>
       </div>
     </section>
 
-    <section class="stat-grid">
-      <article class="stat-card"><span>未关闭险情</span><b>{{ openIncidents.length }}</b><small>高危 {{ highIncidents.length }} 项</small></article>
-      <article class="stat-card"><span>授权频道</span><b>{{ channels.length }}</b><small>在线 {{ onlineChannels }} 路</small></article>
-      <article class="stat-card"><span>模块健康</span><b>{{ moduleReady }}</b><small>{{ ops ? `正常 ${moduleReady} / 共 ${modules.length}` : '需要运维权限' }}</small></article>
-      <article class="stat-card"><span>当前场所</span><b>{{ auth.siteIds.length }}</b><small>按账号范围裁剪</small></article>
+    <section class="stat-grid" aria-label="关键指标">
+      <article class="stat-card stat-card-incident">
+        <div class="stat-card-top"><span>INC-01</span><i class="stat-led" /></div>
+        <span>未关闭险情</span>
+        <b>{{ openIncidents.length }}</b>
+        <small>高危 {{ highIncidents.length }} 项</small>
+      </article>
+      <article class="stat-card stat-card-channel">
+        <div class="stat-card-top"><span>VID-02</span><i class="stat-led" /></div>
+        <span>授权频道</span>
+        <b>{{ channels.length }}</b>
+        <small>在线 {{ onlineChannels }} 路</small>
+      </article>
+      <article class="stat-card stat-card-runtime">
+        <div class="stat-card-top"><span>NODE-03</span><i class="stat-led" /></div>
+        <span>模块健康</span>
+        <b>{{ moduleReady }}</b>
+        <small>{{ ops ? `正常 ${moduleReady} / 共 ${modules.length}` : '需要运维权限' }}</small>
+      </article>
+      <article class="stat-card stat-card-site">
+        <div class="stat-card-top"><span>SITE-04</span><i class="stat-led" /></div>
+        <span>当前场所</span>
+        <b>{{ auth.siteIds.length }}</b>
+        <small>按账号范围裁剪</small>
+      </article>
     </section>
 
     <section class="split-grid">
-      <article class="panel">
-        <div class="panel-head"><div><span>近期险情</span><small>最新业务事实</small></div><el-button text @click="router.push('/incidents')">全部</el-button></div>
+      <article class="panel incident-panel">
+        <div class="panel-head">
+          <div><span>近期险情</span><small>最新业务事实 · INCIDENT QUEUE</small></div>
+          <el-button text @click="router.push('/incidents')">全部</el-button>
+        </div>
         <div v-if="!incidents.length" class="empty-state">当前没有可见险情</div>
         <div v-for="incident in incidents.slice(0, 5)" :key="incident.id" class="incident-row" @click="router.push(`/incidents/${incident.id}`)">
           <span class="severity-dot" :class="incident.severity" />
-          <div><b>{{ incident.title }}</b><small>{{ incident.incidentNo }} · {{ incident.channelName }}</small></div>
+          <div>
+            <b>{{ incident.title }}</b>
+            <small>{{ incident.incidentNo }} · {{ incident.channelName }}</small>
+          </div>
           <el-tag size="small" effect="dark" :type="incident.severity === 'high' || incident.severity === 'critical' ? 'danger' : 'warning'">{{ severityLabel(incident.severity) }}</el-tag>
         </div>
       </article>
-      <article class="panel">
-        <div class="panel-head"><div><span>运行状态</span><small>5 秒自动刷新</small></div></div>
+
+      <article class="panel runtime-panel">
+        <div class="panel-head"><div><span>运行状态</span><small>HOST / MODULE TELEMETRY</small></div></div>
         <template v-if="ops?.host">
           <div class="meter-row"><span>CPU</span><el-progress :percentage="Math.round(ops.host.cpuPercent)" :show-text="false" /><b>{{ ops.host.cpuPercent.toFixed(1) }}%</b></div>
           <div class="meter-row"><span>内存</span><el-progress :percentage="Math.round(ops.host.memoryPercent)" :show-text="false" /><b>{{ ops.host.memoryPercent.toFixed(1) }}%</b></div>
