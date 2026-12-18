@@ -649,7 +649,7 @@ code { font-family: var(--fg-mono); }
 .stat-card-top span { color: var(--fg-subtle); font-family: var(--fg-pixel); font-size: 8px; letter-spacing: .02em; }
 .stat-led { width: 6px; height: 6px; background: #a5ae9f; }
 .stat-card > span { color: var(--fg-muted); font-size: 11px; }
-.stat-card > b { color: var(--fg-ink); font-family: var(--fg-pixel); font-size: 31px; font-weight: 700; line-height: 1.1; letter-spacing: 0; }
+.stat-card > b { color: #10150f; font-family: var(--fg-mono); font-size: 38px; font-weight: 700; line-height: 1; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
 .stat-card > small { color: var(--fg-subtle); font-size: 10px; }
 .stat-card-incident { border-left-color: var(--fg-danger); }
 .stat-card-incident .stat-led { background: var(--fg-danger); }
@@ -921,7 +921,7 @@ code { font-family: var(--fg-mono); }
 }
 .metric-card:hover { border-color: var(--fg-green-border); }
 .metric-card > span { color: var(--fg-muted); font-size: 11px; }
-.metric-card > b { color: var(--fg-ink); font-family: var(--fg-pixel); font-size: 27px; line-height: 1.15; letter-spacing: 0; }
+.metric-card > b { color: #10150f; font-family: var(--fg-mono); font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
 .metric-card small { color: var(--fg-muted); font-family: var(--fg-mono); font-size: 9px; }
 .metric-icon { width: 28px; height: 28px; display: grid; place-items: center; color: var(--fg-green-bright); background: var(--fg-ink); font-size: 16px; }
 .module-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 9px; }
@@ -1665,7 +1665,7 @@ code { font-family: var(--fg-mono); }
   .risk-summary small { justify-self: end; text-align: right; }
   .stat-grid { gap: 8px; }
   .stat-card { min-height: 100px; padding: 12px; }
-  .stat-card > b { font-size: 27px; }
+  .stat-card > b { font-size: 34px; }
   .split-grid { gap: 11px; }
   .section-toolbar, .toolbar-card { flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 11px 12px; }
   .section-toolbar > p { flex: 1 1 220px; }
@@ -1677,7 +1677,7 @@ code { font-family: var(--fg-mono); }
   .incident-tags { justify-content: flex-start; }
   .metric-grid { gap: 8px; }
   .metric-card { padding: 12px; }
-  .metric-card > b { font-size: 23px; }
+  .metric-card > b { font-size: 28px; }
   .module-grid { grid-template-columns: 1fr; }
   .device-channel-list { padding: 4px 12px 10px; }
   .device-channel-row { grid-template-columns: 9px minmax(0, 1fr) auto; }
@@ -1748,11 +1748,11 @@ code { font-family: var(--fg-mono); }
   .risk-summary { padding: 11px 12px; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-card { min-height: 94px; padding: 10px 11px; }
-  .stat-card > b { font-size: 24px; }
+  .stat-card > b { font-size: 32px; }
   .stat-card > small { font-size: 9px; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric-card { padding: 10px 11px; }
-  .metric-card > b { font-size: 21px; }
+  .metric-card > b { font-size: 26px; }
   .incident-hero { padding: 14px; }
   .incident-hero h2 { font-size: 19px; }
   .evidence-state { align-items: flex-start; padding: 11px; }
