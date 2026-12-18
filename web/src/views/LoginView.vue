@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/client'
+import PixelLogo from '../components/PixelLogo.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -31,7 +32,7 @@ async function submit() {
     <div class="login-grid">
       <section class="login-story">
         <div class="brand brand-large">
-          <div class="brand-mark">FG</div>
+          <PixelLogo />
           <div><strong>FACTORYGUARD</strong><span>智守 3.1 · 工业安全控制台</span></div>
         </div>
         <div class="story-copy">
@@ -47,6 +48,10 @@ async function submit() {
         <div class="login-story-note"><span>SECURITY BOUNDARY</span>仅授权账号可访问，关键操作全程记录审计。</div>
       </section>
       <section class="login-panel">
+        <div class="auth-mobile-brand">
+          <PixelLogo />
+          <div><strong>FACTORYGUARD</strong><span>智守 3.1 · 工业安全控制台</span></div>
+        </div>
         <div class="login-form">
           <span class="auth-form-code">CONSOLE ACCESS / 01</span>
           <h2>登录控制台</h2>

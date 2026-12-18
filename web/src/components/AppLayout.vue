@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Connection, DataAnalysis, House, Lock, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
+import { Close, Connection, DataAnalysis, House, Lock, Menu, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
+import PixelLogo from './PixelLogo.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -12,6 +13,7 @@ let retryTimer = 0
 let clockTimer = 0
 let stopped = false
 const connectionState = ref<'connecting' | 'online' | 'offline'>('connecting')
+const navOpen = ref(false)
 const clock = ref(new Date())
 const connectionText = computed(() => ({
   connecting: '实时连接中',
@@ -90,13 +92,32 @@ function connectSocket() {
   }
 }
 
+function closeNavigation() {
+  navOpen.value = false
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') closeNavigation()
+}
+
+function onResize() {
+  if (window.innerWidth > 1024) closeNavigation()
+}
+
 async function logout() {
   await auth.logout()
   router.push('/login')
 }
 
+watch(() => route.fullPath, closeNavigation)
+watch(navOpen, (open) => {
+  document.body.classList.toggle('nav-open', open)
+})
+
 onMounted(() => {
   connectSocket()
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onResize)
   clockTimer = window.setInterval(() => {
     clock.value = new Date()
   }, 1000)
@@ -105,15 +126,21 @@ onBeforeUnmount(() => {
   stopped = true
   window.clearTimeout(retryTimer)
   window.clearInterval(clockTimer)
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onResize)
+  document.body.classList.remove('nav-open')
   socket?.close()
 })
 </script>
 
 <template>
   <div class="app-shell">
-    <aside class="sidebar">
+    <aside class="sidebar" :class="{ open: navOpen }">
+      <button class="sidebar-close" type="button" aria-label="关闭导航" @click="closeNavigation">
+        <el-icon><Close /></el-icon>
+      </button>
       <div class="brand">
-        <div class="brand-mark"><span>FG</span></div>
+        <PixelLogo />
         <div class="brand-copy">
           <strong>FACTORYGUARD</strong>
           <span>智守 3.1 · 工业安全控制台</span>
@@ -125,7 +152,7 @@ onBeforeUnmount(() => {
         <b>8 PROCESS · UDS STAR</b>
       </div>
 
-      <nav class="side-nav" aria-label="主导航">
+      <nav id="side-navigation" class="side-nav" aria-label="主导航">
         <template v-for="group in navGroups" :key="group.key">
           <div class="nav-group-label"><span>{{ group.code }}</span>{{ group.label }}</div>
           <router-link
@@ -134,9 +161,11 @@ onBeforeUnmount(() => {
             :to="item.to"
             class="nav-item"
             :class="{ active: activeItem.to === item.to }"
+            @click="closeNavigation"
           >
             <el-icon><component :is="item.icon" /></el-icon>
             <span>{{ item.label }}</span>
+            <span class="nav-code" aria-hidden="true">{{ item.code }}</span>
           </router-link>
         </template>
       </nav>
@@ -146,14 +175,27 @@ onBeforeUnmount(() => {
         <div class="rail-meta"><span>BUILD</span><b>3.1.0-DEV</b></div>
       </div>
     </aside>
+    <button v-if="navOpen" class="sidebar-backdrop" type="button" aria-label="关闭导航" @click="closeNavigation" />
 
     <section class="main-area">
       <header class="topbar">
-        <div class="topbar-title">
-          <span class="topbar-code">{{ activeItem.code }}</span>
-          <div class="topbar-heading">
-            <span class="topbar-kicker">FACTORYGUARD / CONTROL CONSOLE</span>
-            <h1>{{ activeItem.label }}</h1>
+        <div class="topbar-left">
+          <button
+            class="menu-toggle"
+            type="button"
+            aria-label="打开导航"
+            aria-controls="side-navigation"
+            :aria-expanded="navOpen"
+            @click="navOpen = !navOpen"
+          >
+            <el-icon><Menu /></el-icon>
+          </button>
+          <div class="topbar-title">
+            <span class="topbar-code">{{ activeItem.code }}</span>
+            <div class="topbar-heading">
+              <span class="topbar-kicker">FACTORYGUARD / CONTROL CONSOLE</span>
+              <h1>{{ activeItem.label }}</h1>
+            </div>
           </div>
         </div>
         <div class="top-actions">

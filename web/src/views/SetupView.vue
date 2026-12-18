@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import PixelLogo from '../components/PixelLogo.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -64,7 +65,7 @@ async function submit() {
     <div class="login-grid setup-grid">
       <section class="login-story">
         <div class="brand brand-large">
-          <div class="brand-mark">FG</div>
+          <PixelLogo />
           <div><strong>FACTORYGUARD</strong><span>智守 3.1 · 工业安全控制台</span></div>
         </div>
         <div class="story-copy">
@@ -80,6 +81,10 @@ async function submit() {
         <div class="login-story-note"><span>BOOTSTRAP KEY</span>账号名称可以自定义，不要求使用 root。初始化完成前其他账号不能登录。</div>
       </section>
       <section class="login-panel">
+        <div class="auth-mobile-brand">
+          <PixelLogo />
+          <div><strong>FACTORYGUARD</strong><span>智守 3.1 · 工业安全控制台</span></div>
+        </div>
         <div class="login-form setup-form">
           <span class="auth-form-code">BOOTSTRAP / ROOT</span>
           <h2>创建 root 管理员</h2>
