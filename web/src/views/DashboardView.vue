@@ -53,7 +53,11 @@ async function load(background = false) {
     if (auth.can('incident.view')) calls.push(api<{ incidents: Incident[] }>('/api/incidents').then((data) => { incidents.value = data.incidents }))
     if (auth.can('media.preview.view')) calls.push(api<{ channels: Channel[] }>('/api/channels').then((data) => { channels.value = data.channels }))
     if (auth.can('ops.server.view')) calls.push(api<OpsStatus>('/api/ops/status').then((data) => { ops.value = data }))
-    if (auth.can('agent.view')) calls.push(api<AgentReport | { report: null }>('/api/agent/situation').then((data) => { situation.value = 'id' in data ? data : null }))
+    if (auth.can('agent.view')) {
+      calls.push(api<AgentReport | { report: AgentReport | null }>('/api/agent/situation').then((data) => {
+        situation.value = 'report' in data ? data.report : ('id' in data ? data : null)
+      }))
+    }
     const results = await Promise.allSettled(calls)
     const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     warning.value = failures.length ? `部分数据加载失败：${errorMessage(failures[0].reason)}` : ''
