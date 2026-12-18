@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import type { ManagedUser, PermissionDefinition } from '../api/types'
+import UserGlyph from '../components/UserGlyph.vue'
 
 interface Site { id: string; name: string; status: string }
 const users = ref<ManagedUser[]>([])
@@ -91,7 +92,7 @@ onMounted(load)
       <aside class="user-list panel">
         <div class="panel-head"><div><span>账号</span><small>{{ users.length }} 个应用账号</small></div></div>
         <button v-for="user in users" :key="user.id" class="user-row" :class="{ active: selectedId === user.id }" @click="selectUser(user)">
-          <span class="avatar">{{ user.displayName.slice(0, 1) }}</span>
+          <UserGlyph />
           <div><b>{{ user.displayName }}</b><small>{{ user.username }} · v{{ user.authzVersion }}</small></div>
           <el-tag v-if="user.isRoot" size="small" type="warning" effect="dark">root</el-tag>
           <el-tag v-else-if="user.permissions.some((key) => permissions.find((p) => p.key === key)?.management)" size="small">管理标签</el-tag>

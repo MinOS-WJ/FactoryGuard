@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Close, Connection, DataAnalysis, House, Lock, Menu, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
+import { ArrowDown, Close, Connection, DataAnalysis, House, Lock, Menu, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import PixelLogo from './PixelLogo.vue'
+import UserGlyph from './UserGlyph.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -208,12 +209,13 @@ onBeforeUnmount(() => {
             <small>{{ clockDate }}</small>
           </div>
           <el-dropdown>
-            <button class="user-chip">
-              <span class="avatar">{{ auth.user?.displayName?.slice(0, 1) || 'R' }}</span>
+            <button class="user-chip" type="button">
+              <UserGlyph />
               <span class="user-chip-copy">
                 <b>{{ auth.user?.displayName }}</b>
-                <small>{{ auth.user?.isRoot ? '应用 root' : '授权账号' }}</small>
+                <span class="user-chip-role" :class="{ root: auth.user?.isRoot }">{{ auth.user?.isRoot ? 'ROOT' : '授权账号' }}</span>
               </span>
+              <el-icon class="user-chip-caret" aria-hidden="true"><ArrowDown /></el-icon>
             </button>
             <template #dropdown>
               <el-dropdown-menu>
