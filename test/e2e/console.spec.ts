@@ -26,12 +26,25 @@ const limitedPassword = `${password}Aa1!`
 
 if (reviewScreenshotDir) mkdirSync(reviewScreenshotDir, { recursive: true })
 
-async function captureReviewScreenshot(page: Page, name: string) {
+interface ScreenshotOptions {
+  fullPage?: boolean
+  scrollToTop?: boolean
+}
+
+async function captureReviewScreenshot(page: Page, name: string, options: ScreenshotOptions = {}) {
   if (!reviewScreenshotDir) return
+  const { fullPage = true, scrollToTop = true } = options
   await page.waitForFunction(() => document.querySelectorAll('.el-message').length === 0, undefined, { timeout: 6_000 })
     .catch(() => undefined)
-  await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: join(reviewScreenshotDir, `${name}.png`), fullPage: false })
+  await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0, { timeout: 10_000 })
+  await page.waitForFunction(() => {
+    const targets = document.querySelectorAll('.sidebar, .sidebar-backdrop, .el-overlay, .el-overlay-dialog, .el-dialog')
+    return [...targets].every((element) => element.getAnimations().every((animation) => (
+      animation.playState === 'finished' || animation.playState === 'idle'
+    )))
+  }, undefined, { timeout: 5_000 })
+  if (scrollToTop) await page.evaluate(() => window.scrollTo(0, 0))
+  await page.screenshot({ path: join(reviewScreenshotDir, `${name}.png`), fullPage })
 }
 
 function monitorBrowser(page: Page): string[] {
@@ -97,6 +110,16 @@ async function expectNavigation(page: Page, name: string, path: string) {
   await expect(page).toHaveURL(new RegExp(`${path.replace('/', '\\/')}$`))
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
   await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0)
+}
+
+async function gotoConsoleRoute(page: Page, path: string) {
+  await page.goto(path)
+  await expect(page).toHaveURL(`${baseOrigin}${path}`)
+}
+
+async function gotoConsolePage(page: Page, path: string, heading: string) {
+  await gotoConsoleRoute(page, path)
+  await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
 }
 
 async function expectSocketFaultRecovery(page: Page, route: () => WebSocketRoute | undefined, connections: () => number) {
@@ -509,7 +532,7 @@ async function setProviderEnabled(page: Page, enabled: boolean) {
 }
 
 test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back in', async ({ page }) => {
-  test.setTimeout(220_000)
+  test.setTimeout(300_000)
   const failures = monitorBrowser(page)
   let activeSocketRoute: WebSocketRoute | undefined
   let socketConnections = 0
@@ -521,6 +544,7 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await page.goto('/')
   await expect(page).toHaveURL(/\/setup$/)
   await expect(page.getByRole('heading', { name: '创建 root 管理员' })).toBeVisible()
+  await captureReviewScreenshot(page, 'setup')
 
   await expectSetupValidation(page)
   await page.getByPlaceholder('例如：系统管理员').fill(displayName)
@@ -638,6 +662,8 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(firstTurns.last().getByTestId('agent-chat-citations')).toContainText('险情')
   await expect(firstTurns.last().getByTestId('agent-chat-snapshot'))
     .toHaveAttribute('data-snapshot-id', firstChat.snapshotId)
+  await page.getByTestId('agent-chat-panel').scrollIntoViewIfNeeded()
+  await captureReviewScreenshot(page, 'agent-chat', { fullPage: false, scrollToTop: false })
 
   const quickChatCases = [
     ['当前总体态势如何？', 'SITUATION_SUMMARY', '总体态势'],
@@ -760,9 +786,21 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(discoveryDialog.getByText('东门网络摄像机 01', { exact: true }))
     .toBeVisible({ timeout: 30_000 })
   await expect(discoveryDialog.getByText('已纳管', { exact: true })).toBeVisible()
+  await captureReviewScreenshot(page, 'devices-discovery', { fullPage: false, scrollToTop: false })
   await discoveryDialog.getByRole('button', { name: '取消' }).click()
+  await expect(discoveryDialog).toBeHidden()
+  await page.getByRole('button', { name: '编辑', exact: true }).first().click()
+  const editDialog = page.locator('.el-dialog:visible').filter({ hasText: '编辑设备' })
+  await expect(editDialog).toBeVisible()
+  await expect(editDialog.getByText('设备名称')).toBeVisible()
+  await captureReviewScreenshot(page, 'devices-edit', { fullPage: false, scrollToTop: false })
+  await editDialog.getByRole('button', { name: '取消' }).click()
+  await expect(editDialog).toBeHidden()
   await expectNavigation(page, '险情处置', '/incidents')
   await captureReviewScreenshot(page, 'incidents')
+  await gotoConsoleRoute(page, `/incidents/${incidentId}`)
+  await expect(page.locator('.incident-hero')).toBeVisible()
+  await captureReviewScreenshot(page, 'incident-detail')
   await expectNavigation(page, '运维监控', '/ops')
   await expect(page.getByText('8 个进程')).toBeVisible()
   await captureReviewScreenshot(page, 'ops')
@@ -773,6 +811,9 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await page.getByRole('menuitem', { name: '退出登录' }).click()
   await expect(page).toHaveURL(/\/login$/)
   await captureReviewScreenshot(page, 'login')
+  await expectResponsiveWidth(page, 390, 844)
+  await captureReviewScreenshot(page, 'mobile-login')
+  await page.setViewportSize({ width: 1440, height: 960 })
 
   await page.getByPlaceholder('请输入账号').fill(username)
   await page.getByPlaceholder('请输入密码').fill(`${password}-wrong`)
@@ -787,6 +828,10 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.getByTestId('agent-chat-panel')).toHaveCount(0)
   await expect(page.getByText('固定意图问询', { exact: true })).toHaveCount(0)
   await expectChatPermissionDenied(page)
+  await gotoConsoleRoute(page, '/users')
+  await expect(page).toHaveURL(/\/403$/)
+  await expect(page.getByText('当前账号没有此功能权限')).toBeVisible()
+  await captureReviewScreenshot(page, 'forbidden')
 
   await page.locator('.user-chip').click()
   await page.getByRole('menuitem', { name: '退出登录' }).click()
@@ -815,10 +860,13 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
 
   await expectResponsiveWidth(page, 768, 1024)
   await expect(page.locator('.menu-toggle')).toBeVisible()
+  await captureReviewScreenshot(page, 'tablet-dashboard')
   await expectResponsiveWidth(page, 390, 844)
   await expect(page.locator('.menu-toggle')).toBeVisible()
+  await captureReviewScreenshot(page, 'mobile-dashboard')
   await page.locator('.menu-toggle').click()
   await expect(page.locator('.sidebar')).toHaveClass(/open/)
+  await captureReviewScreenshot(page, 'mobile-nav', { fullPage: false, scrollToTop: false })
   await page.locator('.sidebar.open .nav-item').filter({ hasText: '设备管理' }).click()
   await expect(page).toHaveURL(/\/devices$/)
   await expect(page.locator('.sidebar')).not.toHaveClass(/open/)
@@ -830,6 +878,57 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expectNoHorizontalOverflow(page)
   await expectResponsiveWidth(page, 360, 740)
   await expectNoHorizontalOverflow(page)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await gotoConsolePage(page, '/preview', '实时预览')
+  await expect(page.locator('.channel-card').filter({ hasText: '东门-01' })).toBeVisible()
+  const mobileVideo = page.locator('.hls-player video')
+  await expect(mobileVideo).toBeVisible({ timeout: 30_000 })
+  await expect.poll(async () => mobileVideo.evaluate((element) => {
+    const media = element as HTMLVideoElement
+    return media.videoWidth === 1280 && media.videoHeight === 720 && media.readyState >= 2
+  }), { timeout: 30_000, intervals: [250, 500, 1_000] }).toBe(true)
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-preview')
+
+  await gotoConsolePage(page, '/devices', '设备管理')
+  await expect(page.getByText('已纳管设备')).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-devices')
+
+  await gotoConsolePage(page, '/incidents', '险情处置')
+  await expect(page.locator('.el-table__row').first()).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-incidents')
+
+  await gotoConsoleRoute(page, `/incidents/${incidentId}`)
+  await expect(page.locator('.incident-hero')).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-incident-detail')
+
+  await gotoConsolePage(page, '/agent', '安全态势')
+  await expect(page.getByTestId('agent-chat-panel')).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-agent')
+
+  await gotoConsolePage(page, '/ops', '运维监控')
+  await expect(page.getByText('8 个进程')).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-ops')
+
+  await gotoConsolePage(page, '/users', '用户权限')
+  await expect(page.locator('button.user-row').first()).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-users')
+
+  await gotoConsolePage(page, '/settings', '系统设置')
+  await expect(page.locator('.settings-module')).toHaveCount(8)
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-settings')
+
+  await gotoConsolePage(page, '/audit', '审计日志')
+  await expectNoHorizontalOverflow(page)
+  await captureReviewScreenshot(page, 'mobile-audit')
 
   expect(failures).toEqual([])
 })
