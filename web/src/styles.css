@@ -911,8 +911,10 @@ code { font-family: var(--fg-mono); }
 /* Operations and module telemetry */
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .metric-card {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 124px;
   padding: 15px 16px;
   background: var(--fg-surface);
   border: 1px solid var(--fg-border);
@@ -920,10 +922,15 @@ code { font-family: var(--fg-mono); }
   transition: border-color .08s linear;
 }
 .metric-card:hover { border-color: var(--fg-green-border); }
-.metric-card > span { color: var(--fg-muted); font-size: 11px; }
+.metric-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.metric-card-head span { color: var(--fg-muted); font-size: 11px; font-weight: 700; letter-spacing: .01em; }
+.metric-dot { width: 7px; height: 7px; flex: 0 0 auto; background: var(--fg-green-border); }
 .metric-card > b { color: #10150f; font-family: var(--fg-mono); font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
-.metric-card small { color: var(--fg-muted); font-family: var(--fg-mono); font-size: 9px; }
-.metric-icon { width: 28px; height: 28px; display: grid; place-items: center; color: var(--fg-green-bright); background: var(--fg-ink); font-size: 16px; }
+.metric-card-visual { margin-top: auto; padding-top: 4px; }
+.metric-card-visual .el-progress-bar__outer { height: 6px; }
+.metric-card-handle { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.metric-card-handle span { color: var(--fg-muted); font-size: 10px; line-height: 1.45; }
+.metric-card-handle code { padding: 2px 5px; color: var(--fg-text-soft); background: var(--fg-surface-muted); border: 1px solid #d5dbd3; font-family: var(--fg-mono); font-size: 9px; white-space: nowrap; }
 .module-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 9px; }
 .module-card {
   padding: 12px;
@@ -1676,8 +1683,10 @@ code { font-family: var(--fg-mono); }
   .incident-hero { flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px; }
   .incident-tags { justify-content: flex-start; }
   .metric-grid { gap: 8px; }
-  .metric-card { padding: 12px; }
+  .metric-card { min-height: 116px; padding: 12px; }
+  .metric-card-head span { font-size: 10px; }
   .metric-card > b { font-size: 28px; }
+  .metric-card-handle span { font-size: 9px; }
   .module-grid { grid-template-columns: 1fr; }
   .device-channel-list { padding: 4px 12px 10px; }
   .device-channel-row { grid-template-columns: 9px minmax(0, 1fr) auto; }
@@ -1751,7 +1760,7 @@ code { font-family: var(--fg-mono); }
   .stat-card > b { font-size: 32px; }
   .stat-card > small { font-size: 9px; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .metric-card { padding: 10px 11px; }
+  .metric-card { min-height: 110px; padding: 10px 11px; }
   .metric-card > b { font-size: 26px; }
   .incident-hero { padding: 14px; }
   .incident-hero h2 { font-size: 19px; }

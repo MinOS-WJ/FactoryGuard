@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Cpu, Refresh } from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
 import { useAuthStore } from '../stores/auth'
@@ -119,11 +119,36 @@ onBeforeUnmount(() => {
       <el-button :icon="Refresh" @click="refresh">刷新快照</el-button>
     </section>
 
-    <section class="metric-grid">
-      <article v-if="data?.host" class="metric-card"><div class="metric-icon"><el-icon><Cpu /></el-icon></div><span>CPU</span><b>{{ data.host.cpuPercent.toFixed(1) }}%</b><el-progress :percentage="Math.round(data.host.cpuPercent)" :show-text="false" /></article>
-      <article v-if="data?.host" class="metric-card"><span>内存</span><b>{{ data.host.memoryPercent.toFixed(1) }}%</b><el-progress :percentage="Math.round(data.host.memoryPercent)" :show-text="false" /></article>
-      <article v-if="data?.host" class="metric-card"><span>磁盘</span><b>{{ diskPercent }}%</b><el-progress :percentage="diskPercent" :show-text="false" /></article>
-      <article v-if="data?.host" class="metric-card"><span>文件描述符</span><b>{{ data.host.handleCount }}</b><small>进程 {{ data.host.processId }}</small></article>
+    <section class="metric-grid" aria-label="主机实时指标">
+      <article v-if="data?.host" class="metric-card">
+        <div class="metric-card-head"><span>CPU 使用率</span><i class="metric-dot" /></div>
+        <b>{{ data.host.cpuPercent.toFixed(1) }}%</b>
+        <div class="metric-card-visual">
+          <el-progress :percentage="Math.round(data.host.cpuPercent)" :show-text="false" />
+        </div>
+      </article>
+      <article v-if="data?.host" class="metric-card">
+        <div class="metric-card-head"><span>内存占用</span><i class="metric-dot" /></div>
+        <b>{{ data.host.memoryPercent.toFixed(1) }}%</b>
+        <div class="metric-card-visual">
+          <el-progress :percentage="Math.round(data.host.memoryPercent)" :show-text="false" />
+        </div>
+      </article>
+      <article v-if="data?.host" class="metric-card">
+        <div class="metric-card-head"><span>磁盘使用率</span><i class="metric-dot" /></div>
+        <b>{{ diskPercent }}%</b>
+        <div class="metric-card-visual">
+          <el-progress :percentage="diskPercent" :show-text="false" />
+        </div>
+      </article>
+      <article v-if="data?.host" class="metric-card">
+        <div class="metric-card-head"><span>打开文件与连接</span><i class="metric-dot" /></div>
+        <b>{{ data.host.handleCount }}</b>
+        <div class="metric-card-visual metric-card-handle">
+          <span>fg-ops 当前打开的文件与网络连接</span>
+          <code>PID {{ data.host.processId }}</code>
+        </div>
+      </article>
     </section>
 
     <el-alert v-if="data && !data.host" title="当前账号只有服务器总体状态权限，CPU、内存和磁盘明细已脱敏" type="info" :closable="false" />
