@@ -48,9 +48,14 @@ const navGroups = computed(() => {
     .filter((group) => group.items.length > 0)
 })
 
-const activeItem = computed(() => navItems.value.find((item) => (
-  item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)
-)) || navItems.value[0])
+const activeItem = computed(() => {
+  if (route.path === '/403') {
+    return { to: '/403', label: '访问受限', code: 'ERR-403', group: 'system', icon: Lock, show: true }
+  }
+  return navItems.value.find((item) => (
+    item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)
+  )) || navItems.value[0]
+})
 
 const clockTime = computed(() => clock.value.toLocaleTimeString('zh-CN', {
   hour12: false,
