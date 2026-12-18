@@ -152,6 +152,22 @@ async function expectDesktopLayout(page: Page, width: number) {
   })
 }
 
+async function expectResponsiveWidth(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height })
+  await expect.poll(() => page.evaluate(() => ({
+    width: window.innerWidth,
+    horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+  })), `responsive layout should not overflow at ${width}px`).toEqual({
+    width,
+    horizontalOverflow: false,
+  })
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+    .toBe(true)
+}
+
 async function videoTime(video: ReturnType<Page['locator']>): Promise<number> {
   return video.evaluate((element) => (element as HTMLVideoElement).currentTime)
 }
@@ -787,6 +803,33 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByRole('heading', { level: 1, name: '安全总览' })).toBeVisible()
   await expect(page.getByText('实时连接正常')).toBeVisible()
+
+  await expectResponsiveWidth(page, 1024, 768)
+  await expect(page.locator('.menu-toggle')).toBeVisible()
+  await expect(page.locator('.sidebar')).not.toHaveClass(/open/)
+  await page.locator('.menu-toggle').click()
+  await expect(page.locator('.sidebar')).toHaveClass(/open/)
+  await expect(page.locator('.sidebar-backdrop')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.sidebar')).not.toHaveClass(/open/)
+
+  await expectResponsiveWidth(page, 768, 1024)
+  await expect(page.locator('.menu-toggle')).toBeVisible()
+  await expectResponsiveWidth(page, 390, 844)
+  await expect(page.locator('.menu-toggle')).toBeVisible()
+  await page.locator('.menu-toggle').click()
+  await expect(page.locator('.sidebar')).toHaveClass(/open/)
+  await page.locator('.sidebar.open .nav-item').filter({ hasText: '设备管理' }).click()
+  await expect(page).toHaveURL(/\/devices$/)
+  await expect(page.locator('.sidebar')).not.toHaveClass(/open/)
+  await expect(page.getByText('已纳管设备')).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await page.locator('.menu-toggle').click()
+  await page.locator('.sidebar.open .nav-item').filter({ hasText: '安全总览' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expectNoHorizontalOverflow(page)
+  await expectResponsiveWidth(page, 360, 740)
+  await expectNoHorizontalOverflow(page)
 
   expect(failures).toEqual([])
 })
