@@ -1,46 +1,35 @@
-# FactoryGuard 智守 3.0 Debian 安装包
+# FactoryGuard 智守 3.1 Debian 安装包原型
 
-该目录提供 Ubuntu 本地 `.deb` 安装包原型。安装包把七个 C++ ELF、Vue 生产构建、启停脚本和 systemd unit 放入系统目录，目标机不需要 Python、Node、npm 或编译器。
+该目录提供 Ubuntu 本地 `.deb` 安装包原型，不是当前正式交付方式。安装包把八个 C++ ELF、Vue 生产构建、启停脚本和 systemd unit 放入系统目录，目标机不需要 Python、Node、npm 或编译器。正式交付路径仍是 `packaging/linux/` 的 Ubuntu 26.04 预编译 tar.gz。
 
 ## 构建
 
 在仓库根目录执行：
 
 ```bash
-FG_DEB_REVISION=6 ./scripts/package_deb.sh
-FG_DEB_REVISION=6 ./scripts/package_deb.sh --skip-build --smoke
+FG_DEB_REVISION=1 ./scripts/package_deb.sh
+FG_DEB_REVISION=1 ./scripts/package_deb.sh --skip-build --smoke
 ```
 
 当前修订按目标 Ubuntu 版本隔离输出：
 
 ```text
-test/build/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
-test/build/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb.sha256
-test/build/deb/ubuntu-24.04/factoryguard_3.0.0-6_amd64.deb
-test/build/deb/ubuntu-24.04/factoryguard_3.0.0-6_amd64.deb.sha256
+test/build/deb/ubuntu-26.04/factoryguard_3.1.0~dev1-1_amd64.deb
+test/build/deb/ubuntu-26.04/factoryguard_3.1.0~dev1-1_amd64.deb.sha256
+test/build/deb/ubuntu-24.04/factoryguard_3.1.0~dev1-1_amd64.deb
+test/build/deb/ubuntu-24.04/factoryguard_3.1.0~dev1-1_amd64.deb.sha256
 ```
 
 正式推荐和部署只使用 Ubuntu 26.04 LTS x86_64 原生构建产物；Ubuntu 24.04 LTS 仅作最低源码兼容验证。不同 Ubuntu LTS 的包不得混装。
 
-当前已组装 `3.0.0-6` Ubuntu 26.04 开发包：
+当前源码包路径默认生成 `3.1.0~dev1-1` 开发原型；它属于 3.1 Phase 1–2 的内部验证产物，实际 commit、worktree、工具链和 SHA-256 以构建输出及包内 `BUILD-INFO.txt` 为准。历史 3.0 `.deb` 的验证记录保留在仓库历史中，不能替代当前原型验收。
 
-```text
-path=test/build/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
-sha256=15c57eedb735e8c935e0a06f3bc8fa022f7766f6d7dfabd1d3ca8c5e98460908
-bytes=2087956
-installed-size=6432 KB
-commit=9ed1ea91bfd5
-worktree=dirty
-```
-
-该包已通过 `dpkg-deb --info`、`dpkg-deb --contents`、7 个产品 ELF、BUILD-INFO 和 SHA-256 检查；尚未运行包内 smoke，也未安装、升级或卸载。
-
-`--smoke` 会把 deb 解包到临时目录，执行 preflight、七进程启动、`/health`、`/api/bootstrap/status` 和停止回收。它不会修改系统数据目录。
+`--smoke` 会把 deb 解包到临时目录，执行 preflight、八进程启动、`/health`、`/api/bootstrap/status` 和停止回收。它不会修改系统数据目录。
 
 ## 安装
 
 ```bash
-sudo dpkg -i test/build/deb/ubuntu-26.04/factoryguard_3.0.0-6_amd64.deb
+sudo dpkg -i test/build/deb/ubuntu-26.04/factoryguard_3.1.0~dev1-1_amd64.deb
 sudo systemctl status factoryguard.service
 sudo journalctl -u factoryguard.service --since "10 min ago"
 ```
@@ -153,7 +142,7 @@ less RESTORE.txt
 ## 布局
 
 ```text
-/usr/lib/factoryguard/bin/                 七个 C++ 产品进程
+/usr/lib/factoryguard/bin/                 八个 C++ 产品进程
 /usr/lib/factoryguard/web/dist/            Vue 生产构建
 /usr/lib/factoryguard/scripts/             启停、预检和 smoke 脚本
 /etc/factoryguard/factoryguard.env         非敏感配置（conffile）
@@ -168,7 +157,7 @@ less RESTORE.txt
 
 - 正式推荐 Ubuntu 26.04 LTS x86_64；Ubuntu 24.04 LTS 仅作为最低源码兼容构建基线。Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在当前发布范围内。
 - 包内二进制动态链接系统 Qt 6、OpenSSL 和 libav；没有捆绑运行库，`.deb` 必须在目标 Ubuntu 版本原生构建。
-- 历史 `3.0.0-5` 已在 Ubuntu 26.04.1 主机完成真实安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级；systemd enabled/active，七个产品进程全部 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，bootstrap 状态接口正常。当前 `3.0.0-6` 尚未执行安装、升级或真实 purge 验收，历史结果不能替代新修订包。
+- 历史 `3.0.0-5` 已在 Ubuntu 26.04.1 主机完成真实安装和 `3.0.0-4 → 3.0.0-5` 覆盖升级；systemd enabled/active，七个历史产品进程全部 READY，`127.0.0.1:9995` 的 `/health` 返回 HTTP 200，bootstrap 状态接口正常。该结果只属于 3.0 历史基线；当前 3.1 `3.1.0~dev1` 原型尚未执行真实安装、升级或 purge 验收，历史结果不能替代当前原型验收。
 - 更早的加固前版本已完成一次真实 `dpkg -i`、首次初始化、服务启动和 `sudo apt purge factoryguard`；卸载后包、unit、端口、运行目录、配置、安装文件及包创建账号均已复核清理，家目录备份保留且数据库完整性检查通过。加固版维护脚本的临时目录回归已覆盖摘要、特殊文件失败保护和清理顺序，但尚需执行一次真实 purge 验收。
-- 当前 `3.0.0-6` 的真实重启、安装、升级、回滚和跨版本数据库恢复仍待目标机验收。
-- P0-1 UDS 来源白名单和 P0-2 密钥域分离对应代码与自动测试已落地，但仍待人工复审和当前 tar.gz 交付验收；本目录只保留历史 `.deb` 参考，不是当前正式交付路径。
+- 当前 3.1 开发原型的真实重启、安装、升级、回滚和跨版本数据库恢复仍待目标机验收。
+- P0-1 UDS 来源白名单和 P0-2 密钥域分离对应代码与自动测试已落地，但仍待人工复审和当前 tar.gz 交付验收；本目录只保留 `.deb` 原型参考，不是当前正式交付路径。

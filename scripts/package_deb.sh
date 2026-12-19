@@ -24,8 +24,8 @@ if [[ ! "$OS_MAJOR" =~ ^[0-9]+$ ]] || (( OS_MAJOR < 24 )); then
 fi
 OUTPUT_DIR="${FG_DEB_OUTPUT_DIR:-$ROOT/test/build/deb/${OS_ID}-${OS_VERSION}}"
 BUILD_ROOT="${FG_DEB_BUILD_ROOT:-$ROOT/test/build/linux}"
-VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
-REVISION="${FG_DEB_REVISION:-6}"
+VERSION="${FG_PACKAGE_VERSION:-3.1.0~dev1}"
+REVISION="${FG_DEB_REVISION:-1}"
 MAINTAINER="${FG_DEB_MAINTAINER:-FactoryGuard Maintainers <factoryguard@localhost>}"
 BUILD=1
 RUN_SMOKE=0
@@ -43,8 +43,8 @@ Options:
   --skip-build          Reuse existing C++ and Vue build outputs
   --smoke               Extract the built deb and run the packaged smoke test
   --output-dir PATH     Package output root (default: <repo>/test/build/deb/<distro-version>)
-  --version VERSION     Component version (default: 3.0.0)
-  --revision REVISION   Debian package revision (default: 6)
+  --version VERSION     Component version (default: 3.1.0~dev1)
+  --revision REVISION   Debian package revision (default: 1)
   --maintainer VALUE    Debian Maintainer field
   --allow-dirty         Allow packaging an uncommitted worktree
   -h, --help            Show this help
@@ -257,7 +257,9 @@ if [[ "$(find "$PKGROOT/usr/lib/factoryguard/bin" -mindepth 1 -maxdepth 1 -type 
 fi
 
 cat > "$PKGROOT/usr/share/doc/factoryguard/BUILD-INFO.txt" <<EOF
-product=FactoryGuard 智守 3.0
+product=FactoryGuard 智守 3.1
+release_channel=development
+stage=phase1-phase2-development
 package_type=debian-installation-package
 version=$VERSION
 revision=$REVISION
@@ -268,6 +270,7 @@ host_os=$OS_NAME
 host_arch=$(uname -m)
 minimum_supported_ubuntu=24.04
 package_abi=host-native
+product_processes=8
 compiler=$(g++ --version | sed -n '1p')
 cmake=$(cmake --version | sed -n '1p')
 python_product_runtime=none
@@ -285,7 +288,7 @@ Standards-Version: 4.7.0
 Package: factoryguard
 Architecture: amd64
 Depends: \${shlibs:Depends}, \${misc:Depends}
-Description: FactoryGuard 智守 3.0 local installation package
+Description: FactoryGuard 智守 3.1 development installation package
  Multi-process C++ factory safety runtime with a fixed-snapshot, auditable
  Agent report path.
 EOF
@@ -323,7 +326,7 @@ X-FactoryGuard-Target: ubuntu-${OS_VERSION}-${ARCH}
 Section: admin
 Priority: optional
 Homepage: https://github.com/MinOS-WJ/FactoryGuard
-Description: FactoryGuard 智守 3.0 local installation package
+Description: FactoryGuard 智守 3.1 development installation package
  Multi-process C++ factory safety runtime with a fixed-snapshot, auditable
  Agent report path. The package installs the eight product processes, the
  Vue production assets, a systemd unit and non-secret runtime configuration.
