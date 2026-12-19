@@ -26,8 +26,8 @@ source test/scripts/activate_toolchain.sh
 当前默认输出：
 
 ```text
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 打包中间目录 `test/build/package/` 会在成功或失败后清理。包内主要文件：
@@ -68,7 +68,7 @@ package_abi=host-native
 ## 安装
 
 ```bash
-cd test/artifacts
+cd dist
 sha256sum -c FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 tar -xzf FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
 cd FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64

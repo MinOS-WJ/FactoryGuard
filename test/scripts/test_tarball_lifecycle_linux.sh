@@ -30,11 +30,15 @@ else
 fi
 
 if [[ -z "$PACKAGE_ARCHIVE" ]]; then
-  mapfile -t archives < <(find "$ROOT/test/artifacts" -maxdepth 1 -type f \
-    -name 'FactoryGuard-*-ubuntu-26.04-x86_64.tar.gz' -printf '%T@ %p\n' \
-    | sort -nr | awk '{print $2}')
+  mapfile -t archives < <(
+    for dir in "$ROOT/dist" "$ROOT/test/artifacts"; do
+      [[ -d "$dir" ]] || continue
+      find "$dir" -maxdepth 1 -type f \
+        -name 'FactoryGuard-*-ubuntu-26.04-x86_64.tar.gz' -printf '%T@ %p\n'
+    done | sort -nr | awk '{print $2}'
+  )
   ((${#archives[@]} > 0)) || {
-    echo "no FactoryGuard tar.gz was found under test/artifacts" >&2
+    echo "no FactoryGuard tar.gz was found under dist or test/artifacts" >&2
     exit 2
   }
   PACKAGE_ARCHIVE="${archives[0]}"

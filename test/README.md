@@ -203,22 +203,23 @@ test/simulators/generate_test_videos.sh
 最终只保留：
 
 ```text
-test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-当前归档必须从最终 clean commit 构建。包内 `BUILD-INFO.txt` 记录实际 commit、
-`worktree=clean`、构建时间和工具链版本；实际大小与 SHA-256 以同目录
-`.sha256` 清单为准，避免文档提交反过来改变最终包哈希。
+当前 `dist/` 保存 3.1 Phase 1–2 的 `3.1.0-dev` 开发验证包，不是正式 3.1 发布包。
+正式发布包必须从最终 clean commit 构建；包内 `BUILD-INFO.txt` 记录实际 commit、
+`worktree=clean`、构建时间、工具链版本和 `product_processes=8`。实际大小与
+SHA-256 以同目录 `.sha256` 清单为准，避免文档提交反过来改变最终包哈希。
 
 打包脚本使用 `test/build/package/`，成功后自动删除 staging 和构建输出。
 `--smoke` 会在 staging 载荷上启动八进程、检查 `/health` 和
-`/api/bootstrap/status`，再验证停止后的 PID/socket 回收。当前打包脚本与产物
-命名仍沿用 3.0 归档兼容路径；3.1 正式安装包与生命周期验收尚未执行。
+`/api/bootstrap/status`，再验证停止后的 PID/socket 回收。测试包脚本默认优先查找
+`dist/`，同时兼容历史 `test/artifacts/`。
 
 安装、监听地址修改、卸载备份与恢复说明见
 `packaging/linux/README.md` 和
-`docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md`。
+`docs/architecture/FactoryGuard_智守3.1_Ubuntu部署设计.md`。
 
 完整安装生命周期回归：
 

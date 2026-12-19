@@ -71,8 +71,8 @@ Ubuntu 26.04 原生开发包构建：
 当前默认输出：
 
 ```text
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 包内包含八个 C++ ELF、Vue 生产构建、预检/启停/smoke 脚本、安装器、卸载器、

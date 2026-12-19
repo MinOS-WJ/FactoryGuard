@@ -104,8 +104,8 @@ source test/scripts/activate_toolchain.sh
 当前默认输出：
 
 ```text
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 打包脚本会构建或复用八个 C++ 模块和 Vue 生产构建，检查动态依赖，组装 staging，
@@ -150,7 +150,7 @@ product_processes=8
 目标机安装：
 
 ```bash
-cd test/artifacts
+cd dist
 sha256sum -c FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 tar -xzf FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
 cd FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64

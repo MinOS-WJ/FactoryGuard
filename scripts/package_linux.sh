@@ -21,7 +21,7 @@ if [[ "$(uname -m)" != "x86_64" ]]; then
   exit 2
 fi
 
-OUTPUT_DIR="${FG_PACKAGE_OUTPUT_DIR:-$ROOT/test/artifacts}"
+OUTPUT_DIR="${FG_PACKAGE_OUTPUT_DIR:-$ROOT/dist}"
 BUILD_ROOT="${FG_PACKAGE_BUILD_ROOT:-$ROOT/test/build/package}"
 VERSION="${FG_PACKAGE_VERSION:-3.1.0-dev}"
 PRODUCT_NAME="FactoryGuard 智守 3.1"
@@ -40,13 +40,13 @@ Usage: scripts/package_linux.sh [options]
 
 Build and assemble the precompiled FactoryGuard 3.1 development tar.gz for
 Ubuntu 26.04 LTS. Only the final archive and its .sha256 file are retained under
-test/artifacts by default; staging directories and package build outputs are
+dist by default; staging directories and package build outputs are
 removed.
 
 Options:
   --skip-build          Reuse existing C++ and Vue build outputs
   --smoke               Run the packaged runtime health/start/stop smoke test
-  --output-dir PATH     Final artifact directory (default: test/artifacts)
+  --output-dir PATH     Final artifact directory (default: dist)
   --version VERSION     Package version label (default: 3.1.0-dev)
   --allow-dirty         Allow packaging an uncommitted worktree
   --keep-build          Keep package build outputs under test/build/package

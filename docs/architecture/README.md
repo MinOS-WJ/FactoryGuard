@@ -91,8 +91,8 @@ factoryguard-supervisor
 当前开发的默认输出为：
 
 ```text
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 该产物是 3.1 Phase 1–2 的八进程开发验证包，不是正式 3.1 发布包。正式发布前仍需完成后续阶段门禁、安装/卸载生命周期、升级/回滚和对应验收记录；运行时、构建目录、数据库、密钥、日志、媒体和证据不提交 Git。

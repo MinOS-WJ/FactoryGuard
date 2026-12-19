@@ -38,6 +38,8 @@ web/blob-report/
 /test/artifacts/e2e/
 /test/artifacts/stability/
 /test/artifacts/playwright-results/
+/dist/
+/ScShoot/
 
 # Generated test recordings and media
 /videos-for-test/

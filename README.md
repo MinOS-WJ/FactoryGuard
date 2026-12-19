@@ -98,7 +98,7 @@ test/                           全部测试脚本、模拟器、E2E、素材和
 docs/                           架构、审核、测试和迁移文档
 ```
 
-`test/` 的完整目录和命令见 [`test/README.md`](test/README.md)。其中 `test/runtime/`、`test/build/` 和 `test/artifacts/` 均被 Git 忽略；`test/fixtures/videos/` 只提交说明和校验和，不提交生成视频。
+`test/` 的完整目录和命令见 [`test/README.md`](test/README.md)。其中 `test/runtime/`、`test/build/` 和 `test/artifacts/` 均被 Git 忽略；`dist/` 只保存本机交付包，`ScShoot/` 只保存本机验收截图，两者同样不提交 Git。`test/fixtures/videos/` 只提交说明和校验和，不提交生成视频。
 
 ## 原生构建依赖
 
@@ -197,8 +197,8 @@ cd /home/fgdev/workspace/FactoryGuard
 打包输出目录只保留当前一版开发包和校验和：
 
 ```text
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+dist/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
 实际 commit、构建时间、工具链版本、开发通道和阶段记录在包内 `BUILD-INFO.txt`；
@@ -215,7 +215,7 @@ Node.js、Playwright、MediaMTX、数据库、密钥、日志、媒体、证据�
 ## 3.1 开发包安装与卸载说明
 
 ```bash
-cd test/artifacts
+cd dist
 sha256sum -c FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 tar -xzf FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
 cd FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64
