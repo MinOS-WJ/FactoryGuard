@@ -8,7 +8,7 @@ FactoryGuard 智守 3.1 面向 Linux x86_64，是 FactoryGuard 3.0 产品的下�
 - **当前代码基线**：Phase 1–2 的 8 进程架构、fg-data V2/V3 前向迁移、Source/SourceType/凭据/健康、Ingress 认证/幂等/原始消息箱/规范化、遥测样本、标准事件暂存、确定性规则、状态恢复、触发去重和 fg-core HTTP 编排已实现并验证；统一险情、多源证据、人工上报和 AI 辅助仍**尚未实现**。
 - **正式运行与预编译基线**：Ubuntu 26.04 LTS x86_64；Ubuntu 24.04 LTS 仅保留为最低源码兼容构建基线。
 
-详细边界见 [`3.1 设计基线`](docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md) 和 [`3.0 Linux 平台支持基线`](docs/architecture/FactoryGuard_智守3.0_Linux平台支持基线.md)。
+详细边界见 [`3.1 设计基线`](docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md) 和 [`3.1 Linux 平台支持基线`](docs/architecture/FactoryGuard_智守3.1_Linux平台支持基线.md)。
 
 ## 当前状态
 
@@ -183,33 +183,42 @@ mock Provider 使用测试内随机密钥，只验证确定性代码链路，不
 ./test/scripts/verify_quality.sh --all
 ```
 
-## 3.0 基线预编译 tar.gz（不是 3.1 产物）
+## 3.1 Phase 1–2 开发验证 tar.gz
 
-正式交付物是 Ubuntu 26.04 LTS x86_64 预编译 tar.gz，不是 `.deb`。以下流程和文件名属于已归档的 3.0 基线；3.1 尚未生成新的正式安装包，必须在对应阶段完成后重新构建和验收：
+正式交付路径是 Ubuntu 26.04 LTS x86_64 预编译 tar.gz，不是 `.deb`。当前 `develop`
+已经切换到八进程 3.1 打包链，默认生成 `3.1.0-dev` 开发验证包；它是阶段验证工件，
+不是正式 3.1 发布包。正式发布仍须等待 Phase 3–6 门禁和发布验收：
 
 ```bash
 cd /home/fgdev/workspace/FactoryGuard
 ./scripts/package_linux.sh --smoke
 ```
 
-3.0 归档前最终目录只保留一版包和校验和：
+打包输出目录只保留当前一版开发包和校验和：
 
 ```text
-test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-归档必须从最终 clean commit 生成。实际 commit、构建时间和工具链版本记录在包内 `BUILD-INFO.txt`；实际大小和 SHA-256 以同目录 `.sha256` 清单为准，文档不再硬编码会随最终提交变化的历史哈希。
+实际 commit、构建时间、工具链版本、开发通道和阶段记录在包内 `BUILD-INFO.txt`；
+实际大小和 SHA-256 以同目录 `.sha256` 清单为准。正式发布包必须从最终 clean
+commit 构建。
 
-打包中间目录为 `test/build/package/`，成功或失败后由脚本清理。包内包含七个 C++ ELF、Vue 生产构建、预检/启停/smoke 脚本、安装器、卸载器、systemd unit、构建信息和动态依赖清单；不包含 Python、Node.js、Playwright、MediaMTX、数据库、密钥、日志、媒体、证据、FFmpeg CLI 或构建目录。
+打包中间目录为 `test/build/package/`，成功或失败后由脚本清理。包内包含八个 C++
+ELF（`factoryguard-supervisor`、`fg-core`、`fg-data`、`fg-ops`、`fg-discovery`、
+`fg-media`、`fg-egress`、`fg-agent`）、Vue 生产构建、预检/启停/smoke 脚本、安装器、
+卸载器、systemd unit、构建信息、八进程 manifest 和动态依赖清单；不包含 Python、
+Node.js、Playwright、MediaMTX、数据库、密钥、日志、媒体、证据、FFmpeg CLI 或
+构建目录。
 
-## 3.0 基线安装与卸载说明（历史）
+## 3.1 开发包安装与卸载说明
 
 ```bash
 cd test/artifacts
-sha256sum -c FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
-tar -xzf FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
-cd FactoryGuard-3.0.0-ubuntu-26.04-x86_64
+sha256sum -c FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
+tar -xzf FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+cd FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64
 sudo ./install.sh --install-runtime-deps
 ```
 
@@ -229,7 +238,7 @@ sudo ./install.sh \
 主要安装布局：
 
 ```text
-/opt/factoryguard/                         七个 ELF、Web、脚本和卸载器
+/opt/factoryguard/                         八个 ELF、Web、脚本和卸载器
 /etc/factoryguard/factoryguard.env         非敏感运行配置
 /var/lib/factoryguard/                     数据、密钥、媒体和证据
 /var/log/factoryguard/                     日志
@@ -248,7 +257,7 @@ sudo factoryguardctl restart
 sudo factoryguardctl logs
 ```
 
-卸载器先停止并禁用服务、确认七个产品进程退出，再把 `/var/lib/factoryguard/`、`/var/log/factoryguard/` 和 `/etc/factoryguard/` 备份到安装用户 HOME：
+卸载器先停止并禁用服务、确认八个产品进程退出，再把 `/var/lib/factoryguard/`、`/var/log/factoryguard/` 和 `/etc/factoryguard/` 备份到安装用户 HOME：
 
 ```text
 /home/<安装用户>/factoryguard-backups/factoryguard-backup-<UTC时间>.XXXXXX/
@@ -258,7 +267,11 @@ root 安装时默认使用 `/root/factoryguard-backups/`；也可以通过安装
 
 备份目录为 `0700`，可能包含数据库、主密钥、bootstrap token、媒体和证据，不得上传到 Git、聊天工具、工单或共享目录。`RESTORE.txt` 和 `SHA256SUMS` 位于每个备份目录内。卸载器会清理 `/opt/factoryguard/`、`/etc/factoryguard/`、`/var/lib/factoryguard/`、`/var/log/factoryguard/`、`/run/factoryguard/`、systemd unit、`factoryguardctl` 和卸载 helper；只删除由本安装器创建的 `factoryguard` 用户和组。
 
-详细说明见 [`packaging/linux/README.md`](packaging/linux/README.md) 和 [`Ubuntu 部署设计`](docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md)。
+详细说明见 [`packaging/linux/README.md`](packaging/linux/README.md) 和
+[`3.1 Ubuntu 部署设计`](docs/architecture/FactoryGuard_智守3.1_Ubuntu部署设计.md)。
+3.0 七进程历史归档说明保留在
+[`3.0 Ubuntu 部署设计`](docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md)，
+不用于宣称当前 3.1 开发包已完成正式发布验收。
 
 ## 文档
 
@@ -266,6 +279,8 @@ root 安装时默认使用 `/root/factoryguard-backups/`；也可以通过安装
 - [`docs/architecture/FactoryGuard_智守3.1_Phase0基线.md`](docs/architecture/FactoryGuard_智守3.1_Phase0基线.md)：3.1 Phase 0 产出与验证记录。
 - [`docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`](docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)：3.1 架构设计基线。
 - [`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`](docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md)：3.1 数据库迁移设计。
+- [`docs/architecture/FactoryGuard_智守3.1_Ubuntu部署设计.md`](docs/architecture/FactoryGuard_智守3.1_Ubuntu部署设计.md)：3.1 八进程 tar.gz、systemd、备份卸载和阶段边界。
+- [`docs/architecture/FactoryGuard_智守3.1_Linux平台支持基线.md`](docs/architecture/FactoryGuard_智守3.1_Linux平台支持基线.md)：3.1 Linux 目标、构建门禁和二进制兼容边界。
 - [`FactoryGuard_智守3.0_纯C++实现状态.md`](docs/architecture/FactoryGuard_智守3.0_纯C++实现状态.md)：3.0 历史实现与未验证边界。
 - [`docs/testing/验收报告.md`](docs/testing/验收报告.md)：3.0 已执行验证记录。
 - [`docs/testing/C++质量门禁.md`](docs/testing/C++质量门禁.md)：C++ 质量门禁。

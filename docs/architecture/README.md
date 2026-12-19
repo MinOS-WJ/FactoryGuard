@@ -1,7 +1,7 @@
 # FactoryGuard 智守架构文档索引
 
 > 文档版本：V1.1
-> 修订日期：2026-12-17
+> 修订日期：2026-12-18
 > 当前分支：`develop`（FactoryGuard 3.1 活跃开发）
 > 3.0 归档：`master:3.0/`（源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`）
 > 当前状态：3.1 Phase 1（8 进程、Source/Ingress、fg-data V2 迁移和 fg-agent 独立）与 Phase 2（V3 迁移、遥测、标准事件暂存、确定性规则、状态恢复和触发去重）已完成并通过门禁；Phase 3 尚未开始。3.0 的短时视频主链和已有验证记录保留为历史基线；两小时稳定性、真实摄像头、mTLS 客户端证书、Source 管理 UI、统一险情和 AI 辅助仍未通过
@@ -18,24 +18,26 @@
 4. [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)：Phase 1 实际实现、CTest/黑盒/回归验证结果和未实现项。
 5. [`FactoryGuard_智守3.1_Phase2实现与验证.md`](FactoryGuard_智守3.1_Phase2实现与验证.md)：Phase 2 遥测、标准事件、规则、恢复、去重、HTTP 编排和门禁证据。
 6. [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)：Phase 0 历史产出、基线验证结果和 Phase 1 入口。
-7. [`contracts/README.md`](../../contracts/README.md)：3.0 历史/当前契约、Phase 1/2 已实现条目和 Phase 3+ `DRAFT / TARGET / NOT IMPLEMENTED` 契约索引。
-8. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
-9. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
+7. [`FactoryGuard_智守3.1_Ubuntu部署设计.md`](FactoryGuard_智守3.1_Ubuntu部署设计.md)：Ubuntu 26.04 八进程预编译 tar.gz、systemd、备份卸载和阶段边界。
+8. [`FactoryGuard_智守3.1_Linux平台支持基线.md`](FactoryGuard_智守3.1_Linux平台支持基线.md)：3.1 发布目标、八模块源码兼容基线和二进制 ABI 边界。
+9. [`contracts/README.md`](../../contracts/README.md)：3.0 历史/当前契约、Phase 1/2 已实现条目和 Phase 3+ `DRAFT / TARGET / NOT IMPLEMENTED` 契约索引。
+10. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
+11. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
 
 ### 3.0 历史实现与归档参考
 
 以下文档描述已归档的 3.0 基线和实现事实，不是 3.1 已实现能力：
 
-10. [`FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md`](FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md)：2.0 故障证据、重写决策、迁移过程和结构性收益。
-11. [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)：3.0 代码实际完成程度、已验证项和未验证边界。
-12. [`FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`](FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md)：3.0 固定意图问询、授权快照、外发草稿和确认流程。
-13. [`FactoryGuard_智守3.0_LLM应用质量与评测设计.md`](FactoryGuard_智守3.0_LLM应用质量与评测设计.md)：LLM 应用任务、上下文、输出校验和质量评测。
-14. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、权限和秘密边界。
-15. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：3.0 业务对象、状态机、事务和端到端数据流。
-16. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：Ubuntu 26.04 预编译 tar.gz、systemd、备份卸载和部署边界。
-17. [`FactoryGuard_智守3.0_Linux平台支持基线.md`](FactoryGuard_智守3.0_Linux平台支持基线.md)：正式目标、最低源码基线、二进制 ABI 和构建矩阵边界。
-18. [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)：历史 `.deb` 原型和迁移参考，不是当前正式交付方式。
-19. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：3.0 后续里程碑和停止条件，仅供历史追溯。
+12. [`FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md`](FactoryGuard_智守3.0_Python2.0到C++3.0架构演进复盘.md)：2.0 故障证据、重写决策、迁移过程和结构性收益。
+13. [`FactoryGuard_智守3.0_纯C++实现状态.md`](FactoryGuard_智守3.0_纯C++实现状态.md)：3.0 代码实际完成程度、已验证项和未验证边界。
+14. [`FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md`](FactoryGuard_智守3.0_自然语言Agent与外发安全设计.md)：3.0 固定意图问询、授权快照、外发草稿和确认流程。
+15. [`FactoryGuard_智守3.0_LLM应用质量与评测设计.md`](FactoryGuard_智守3.0_LLM应用质量与评测设计.md)：LLM 应用任务、上下文、输出校验和质量评测。
+16. [`FactoryGuard_智守3.0_可信模块身份与秘密边界.md`](FactoryGuard_智守3.0_可信模块身份与秘密边界.md)：UDS 来源、权限和秘密边界。
+17. [`FactoryGuard_智守3.0_数据流与业务设计.md`](FactoryGuard_智守3.0_数据流与业务设计.md)：3.0 业务对象、状态机、事务和端到端数据流。
+18. [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)：3.0 历史预编译 tar.gz、systemd、备份卸载和部署边界。
+19. [`FactoryGuard_智守3.0_Linux平台支持基线.md`](FactoryGuard_智守3.0_Linux平台支持基线.md)：3.0 历史目标、最低源码基线、二进制 ABI 和构建矩阵边界。
+20. [`FactoryGuard_智守3.0_Debian打包设计.md`](FactoryGuard_智守3.0_Debian打包设计.md)：历史 `.deb` 原型和迁移参考，不是当前正式交付方式。
+21. [`FactoryGuard_智守3.0开发目标与实施计划.md`](FactoryGuard_智守3.0开发目标与实施计划.md)：3.0 后续里程碑和停止条件，仅供历史追溯。
 
 ## 2. 文档唯一职责
 
@@ -82,18 +84,18 @@ factoryguard-supervisor
 
 ## 4. Linux 源码构建与 Ubuntu 26.04 预编译 tar.gz
 
-产品正式运行与预编译交付基线为 **Ubuntu 26.04 LTS x86_64**；Ubuntu 24.04 LTS 仅保留为最低源码兼容构建基线。Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在本阶段支持范围内。历史 3.0 预编译 tar.gz 的目录、安装器和卸载备份设计仍见 [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md) 与 `packaging/linux/`；3.1 尚未生成新的正式安装包。
+产品正式运行与预编译交付基线为 **Ubuntu 26.04 LTS x86_64**；Ubuntu 24.04 LTS 仅保留为最低源码兼容构建基线。Ubuntu 22.04 及更早版本、其他 Linux 发行版和非 x86_64 架构不在本阶段支持范围内。3.1 Phase 1–2 当前使用八个 C++ 模块构建 `3.1.0-dev` 开发验证 tar.gz；正式 3.1 发布包仍须等待 Phase 3–6 门禁和发布验收。3.1 打包、systemd 和卸载设计见 [`FactoryGuard_智守3.1_Ubuntu部署设计.md`](FactoryGuard_智守3.1_Ubuntu部署设计.md) 与 [`FactoryGuard_智守3.1_Linux平台支持基线.md`](FactoryGuard_智守3.1_Linux平台支持基线.md)，3.0 七进程历史设计保留在 [`FactoryGuard_智守3.0_Ubuntu部署设计.md`](FactoryGuard_智守3.0_Ubuntu部署设计.md)。
 
 兼容构建通过 `test/scripts/install_linux_build_deps.sh` 安装系统开发依赖，再由 `test/scripts/test_cpp_linux_matrix.sh --build-only` 在全新目录配置并编译八个独立工程。完整测试统一运行 `test/scripts/verify_linux.sh`，常规构建输出到 `test/build/linux/`，不向产品源码目录写入构建垃圾。
 
-3.0 归档前最终交付物为：
+当前开发的默认输出为：
 
 ```text
-test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz
-test/artifacts/FactoryGuard-3.0.0-ubuntu-26.04-x86_64.tar.gz.sha256
+test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz
+test/artifacts/FactoryGuard-3.1.0-dev-ubuntu-26.04-x86_64.tar.gz.sha256
 ```
 
-该产物是 3.0 历史基线，不是 3.1 的构建结果。3.1 打包、安装和生命周期测试必须等对应阶段完成后重新生成并记录；运行时、构建目录、数据库、密钥、日志、媒体和证据不提交 Git。
+该产物是 3.1 Phase 1–2 的八进程开发验证包，不是正式 3.1 发布包。正式发布前仍需完成后续阶段门禁、安装/卸载生命周期、升级/回滚和对应验收记录；运行时、构建目录、数据库、密钥、日志、媒体和证据不提交 Git。
 
 ## 5. 状态标记与维护规则
 

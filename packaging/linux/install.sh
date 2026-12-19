@@ -12,7 +12,16 @@ RUN_DIR="/run/factoryguard"
 UNIT_FILE="/etc/systemd/system/factoryguard.service"
 CTL_FILE="/usr/local/bin/factoryguardctl"
 UNINSTALL_HELPER="/usr/local/sbin/factoryguard-uninstall"
-PACKAGE_VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
+PACKAGE_PRODUCT="${FG_PACKAGE_PRODUCT:-}"
+PACKAGE_VERSION="${FG_PACKAGE_VERSION:-}"
+if [[ -z "$PACKAGE_PRODUCT" && -r "$PACKAGE_ROOT/BUILD-INFO.txt" ]]; then
+  PACKAGE_PRODUCT="$(sed -n 's/^product=//p' "$PACKAGE_ROOT/BUILD-INFO.txt" | head -n 1)"
+fi
+if [[ -z "$PACKAGE_VERSION" && -r "$PACKAGE_ROOT/BUILD-INFO.txt" ]]; then
+  PACKAGE_VERSION="$(sed -n 's/^version=//p' "$PACKAGE_ROOT/BUILD-INFO.txt" | head -n 1)"
+fi
+PACKAGE_PRODUCT="${PACKAGE_PRODUCT:-FactoryGuard 智守 3.1}"
+PACKAGE_VERSION="${PACKAGE_VERSION:-3.1.0-dev}"
 
 HOST_VALUE=""
 PORT_VALUE=""
@@ -329,10 +338,11 @@ install -m 0755 -o root -g root "$PACKAGE_ROOT/factoryguardctl" "$INSTALL_ROOT/f
 install -m 0644 -o root -g root "$PACKAGE_ROOT/README.md" "$INSTALL_ROOT/README.md"
 install -m 0644 -o root -g root "$PACKAGE_ROOT/LICENSE" "$INSTALL_ROOT/LICENSE"
 install -m 0644 -o root -g root "$PACKAGE_ROOT/THIRD_PARTY_NOTICES.md" "$INSTALL_ROOT/THIRD_PARTY_NOTICES.md"
-if [[ -f "$PACKAGE_ROOT/docs/Ubuntu部署设计.md" ]]; then
-  install -m 0644 -o root -g root "$PACKAGE_ROOT/docs/Ubuntu部署设计.md" \
-    "$INSTALL_ROOT/docs/Ubuntu部署设计.md"
-fi
+for doc in Ubuntu部署设计.md Linux平台支持基线.md; do
+  if [[ -f "$PACKAGE_ROOT/docs/$doc" ]]; then
+    install -m 0644 -o root -g root "$PACKAGE_ROOT/docs/$doc" "$INSTALL_ROOT/docs/$doc"
+  fi
+done
 if [[ -f "$PACKAGE_ROOT/BUILD-INFO.txt" ]]; then
   install -m 0644 -o root -g root "$PACKAGE_ROOT/BUILD-INFO.txt" "$INSTALL_ROOT/BUILD-INFO.txt"
 fi
@@ -356,7 +366,7 @@ install -m 0755 -o root -g root "$PACKAGE_ROOT/uninstall.sh" "$UNINSTALL_HELPER"
 
 state_tmp="$(mktemp "$CONFIG_DIR/.install-state.XXXXXX")"
 {
-  printf 'product=FactoryGuard 智守 3.0\n'
+  printf 'product=%s\n' "$PACKAGE_PRODUCT"
   printf 'version=%s\n' "$PACKAGE_VERSION"
   printf 'install_root=%s\n' "$INSTALL_ROOT"
   printf 'backup_root=%s\n' "$BACKUP_ROOT"

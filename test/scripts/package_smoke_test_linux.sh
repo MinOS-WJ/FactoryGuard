@@ -64,7 +64,7 @@ started=1
 
 health_ok=0
 for _ in $(seq 1 50); do
-  if curl --noproxy '*' -fsS "http://$(url_host "$CONNECT_HOST"):$PORT/health" >/dev/null 2>&1; then
+  if curl --noproxy '*' -fsS "http://$(url_host "$CONNECT_HOST"):$PORT/health" > "$TMP_ROOT/health.json" 2>/dev/null; then
     health_ok=1
     break
   fi
@@ -74,6 +74,23 @@ if (( health_ok == 0 )); then
   echo "FactoryGuard health endpoint did not become ready" >&2
   exit 4
 fi
+grep -q '"status":"READY"' "$TMP_ROOT/health.json" || {
+  echo "FactoryGuard health endpoint is not READY" >&2
+  cat "$TMP_ROOT/health.json" >&2
+  exit 4
+}
+module_count="$(grep -o '"name":"[^"]*"' "$TMP_ROOT/health.json" | wc -l)"
+if (( module_count != 8 )); then
+  echo "FactoryGuard package health reported ${module_count} modules; expected 8" >&2
+  cat "$TMP_ROOT/health.json" >&2
+  exit 4
+fi
+for module in factoryguard-supervisor fg-core fg-data fg-ops fg-discovery fg-media fg-egress fg-agent; do
+  grep -q "\"name\":\"$module\"" "$TMP_ROOT/health.json" || {
+    echo "FactoryGuard package health is missing module: $module" >&2
+    exit 4
+  }
+done
 
 curl --noproxy '*' -fsS "http://$(url_host "$CONNECT_HOST"):$PORT/api/bootstrap/status" >/dev/null
 "$SCRIPT_ROOT/scripts/stop_linux.sh"

@@ -23,26 +23,31 @@ fi
 
 OUTPUT_DIR="${FG_PACKAGE_OUTPUT_DIR:-$ROOT/test/artifacts}"
 BUILD_ROOT="${FG_PACKAGE_BUILD_ROOT:-$ROOT/test/build/package}"
-VERSION="${FG_PACKAGE_VERSION:-3.0.0}"
+VERSION="${FG_PACKAGE_VERSION:-3.1.0-dev}"
+PRODUCT_NAME="FactoryGuard 智守 3.1"
+RELEASE_CHANNEL="${FG_PACKAGE_RELEASE_CHANNEL:-development}"
+PACKAGE_STAGE="${FG_PACKAGE_STAGE:-phase1-phase2-development}"
 BUILD=1
 RUN_SMOKE=0
 ALLOW_DIRTY=0
 KEEP_BUILD=0
 MODULES=(factoryguard-supervisor fg-core fg-data fg-ops fg-discovery fg-media fg-egress fg-agent)
+PROCESS_COUNT="${#MODULES[@]}"
 
 usage() {
   cat <<'USAGE'
 Usage: scripts/package_linux.sh [options]
 
-Build and assemble the precompiled FactoryGuard tar.gz for Ubuntu 26.04 LTS.
-Only the final archive and its .sha256 file are retained under test/artifacts by
-default; staging directories and package build outputs are removed.
+Build and assemble the precompiled FactoryGuard 3.1 development tar.gz for
+Ubuntu 26.04 LTS. Only the final archive and its .sha256 file are retained under
+test/artifacts by default; staging directories and package build outputs are
+removed.
 
 Options:
   --skip-build          Reuse existing C++ and Vue build outputs
   --smoke               Run the packaged runtime health/start/stop smoke test
   --output-dir PATH     Final artifact directory (default: test/artifacts)
-  --version VERSION     Package version label (default: 3.0.0)
+  --version VERSION     Package version label (default: 3.1.0-dev)
   --allow-dirty         Allow packaging an uncommitted worktree
   --keep-build          Keep package build outputs under test/build/package
   -h, --help            Show this help
@@ -172,9 +177,9 @@ install -m 0644 "$ROOT/packaging/linux/factoryguard.env" "$STAGING/factoryguard.
 install -m 0644 "$ROOT/packaging/linux/README.md" "$STAGING/README.md"
 install -m 0644 "$ROOT/LICENSE" "$STAGING/LICENSE"
 install -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGING/THIRD_PARTY_NOTICES.md"
-install -m 0644 "$ROOT/docs/architecture/FactoryGuard_智守3.0_Ubuntu部署设计.md" \
+install -m 0644 "$ROOT/docs/architecture/FactoryGuard_智守3.1_Ubuntu部署设计.md" \
   "$STAGING/docs/Ubuntu部署设计.md"
-install -m 0644 "$ROOT/docs/architecture/FactoryGuard_智守3.0_Linux平台支持基线.md" \
+install -m 0644 "$ROOT/docs/architecture/FactoryGuard_智守3.1_Linux平台支持基线.md" \
   "$STAGING/docs/Linux平台支持基线.md"
 
 runtime_packages=()
@@ -216,7 +221,9 @@ fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 cat > "$STAGING/BUILD-INFO.txt" <<BUILDINFO
-product=FactoryGuard 智守 3.0
+product=FactoryGuard 智守 3.1
+release_channel=$RELEASE_CHANNEL
+stage=$PACKAGE_STAGE
 package_type=precompiled-installable-tarball
 version=$VERSION
 commit=$COMMIT
@@ -224,6 +231,7 @@ worktree=$WORKTREE_STATE
 built_at_utc=$STAMP
 target_os=Ubuntu 26.04 LTS
 target_arch=x86_64
+product_processes=$PROCESS_COUNT
 package_abi=host-native
 compiler=$(g++ --version | sed -n '1p')
 cmake=$(cmake --version | sed -n '1p')
@@ -236,10 +244,14 @@ BUILDINFO
 cat > "$STAGING/manifest/cpp-stack.json" <<MANIFEST
 {
   "schemaVersion": "1.0",
+  "product": "$PRODUCT_NAME",
+  "releaseChannel": "$RELEASE_CHANNEL",
+  "stage": "$PACKAGE_STAGE",
   "packageType": "precompiled-installable-tarball",
   "target": "ubuntu-26.04-x86_64",
   "version": "$VERSION",
   "commit": "$COMMIT",
+  "processCount": $PROCESS_COUNT,
   "protocol": "v2",
   "modules": [
     "factoryguard-supervisor",

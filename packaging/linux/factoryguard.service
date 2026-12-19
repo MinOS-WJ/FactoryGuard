@@ -1,5 +1,5 @@
 [Unit]
-Description=FactoryGuard 智守 3.0 industrial safety runtime
+Description=FactoryGuard 智守 3.1 industrial safety runtime
 Documentation=file:///opt/factoryguard/README.md
 After=network-online.target
 Wants=network-online.target
