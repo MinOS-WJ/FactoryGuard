@@ -35,6 +35,8 @@
 | OA-015 | P0 | L0 | 非对象根 | 数组、字符串、数字、null | 拒绝为非法响应 | 同上 | PASS |
 | OA-016 | P0 | L0 | 超长正文 | 提取文本超过 128 KiB | `UPSTREAM_INVALID_RESPONSE`，不越界 | 同上 | PASS（128 KiB 精确边界和 +1 字节） |
 | OA-017 | P2 | L0 | Unicode 文本 | 中文、emoji、组合字符 | 原样保留，长度按 UTF-8 字节校验 | 同上 | PASS |
+| OA-018 | P0 | L0 | 输出预算耗尽 | Chat `finish_reason=length` / Responses `incomplete_details.reason=max_output_tokens`，仅有 `reasoning_content` 或截断正文 | `PROVIDER_OUTPUT_TRUNCATED`，不把推理内容当最终文本 | `llmContentCompatibilityMatrix` + `llmTransport` | PASS |
+| OA-019 | P0 | L0 | 空最终文本 | `content=""` / `output_text=""`，或只有推理内容且正常结束 | `EMPTY_LLM_CONTENT` | 同上 | PASS |
 
 ## 3. HTTP 与错误矩阵
 
@@ -77,7 +79,7 @@
 ## 6. 已知兼容边界
 
 - 当前产品不实现 stream/SSE；`stream=false` 请求后只接受完整 JSON。
-- 不读取 `usage`、`finish_reason`、`system_fingerprint` 等展示元数据，只验证其可被安全忽略。
+- 不展示 `usage`、`finish_reason`、`system_fingerprint` 等展示元数据；但会读取 `finish_reason` 和 Responses `incomplete_details` 来识别输出截断，`reasoning_content` 不当作最终文本。
 - Chat 旧版 `/completions` 的 `choices[].text` 不是当前 `chat_completions` 模式契约。
 - Responses tool call、reasoning、refusal 和其他非文本 content part 不进入报告；没有文本时明确失败并触发规则降级。
 - 429 当前按上游拒绝处理，不读取 `Retry-After` 自动重试；由上层规则降级避免重试风暴。
