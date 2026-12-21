@@ -40,6 +40,7 @@ web/blob-report/
 /test/artifacts/playwright-results/
 /dist/
 /ScShoot/
+/VMtest/
 
 # Generated test recordings and media
 /videos-for-test/
