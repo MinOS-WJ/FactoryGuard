@@ -111,7 +111,7 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         if(!idempotencyKey.isEmpty()){
             if(!exec(agentDb_,"BEGIN IMMEDIATE;",nullptr)){oerr(e,"INTERNAL","agent run transaction failed");return {};}
             sqlite3_stmt* existing=nullptr;
-            if(!prepare(agentDb_,"SELECT request_hash,site_id,report_type,status,run_id,report_id,mode FROM agent_run_idempotency WHERE requester_user_id=? AND idempotency_key=?",&existing,nullptr)){
+            if(!prepare(agentDb_,"SELECT request_hash,site_id,report_type,status,run_id,report_id,mode,error FROM agent_run_idempotency WHERE requester_user_id=? AND idempotency_key=?",&existing,nullptr)){
                 exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","idempotency lookup failed");return {};
             }
             sqlite3_bind_text(existing,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
@@ -124,6 +124,7 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
             const QString storedRunId=found?text(existing,4):QString();
             const QString storedReportId=found?text(existing,5):QString();
             const QString storedMode=found?text(existing,6):QString();
+            const QString storedError=found?text(existing,7):QString();
             sqlite3_finalize(existing);
             if(found){
                 exec(agentDb_,"ROLLBACK;",nullptr);
@@ -139,8 +140,10 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
                    replayReport.value("generatedBy").toString()!=storedMode){
                     oerr(e,"INTERNAL","stored agent idempotency replay is inconsistent");return {};
                 }
-                return QJsonObject{{"runId",storedRunId},{"reportId",storedReportId},{"mode",storedMode},
+                QJsonObject replay{{"runId",storedRunId},{"reportId",storedReportId},{"mode",storedMode},
                                    {"report",replayReport},{"replayed",true}};
+                if(!storedError.isEmpty())replay.insert("error",storedError);
+                return replay;
             }
             const QString id=newId(),ts=now();sqlite3_stmt* s=nullptr;
             if(!prepare(agentDb_,"INSERT INTO agent_run_idempotency(requester_user_id,idempotency_key,request_hash,site_id,report_type,status,run_id,created_at,updated_at) VALUES(?,?,?,?,?,'RUNNING',?,?,?)",&s,nullptr)){
@@ -495,7 +498,7 @@ QJsonObject DataStore::methodProvider(const QString& method,const QJsonObject& p
         if(!derr.isEmpty()){oerr(e,"INTERNAL","provider key encryption failed");return {};}
         sqlite3_stmt* s=nullptr;if(!prepare(db_,"INSERT INTO provider_config(id,provider_mode,base_url,model,secret_cipher,timeout_seconds,max_output_tokens,enabled,updated_at) VALUES('provider-default',?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider_mode=excluded.provider_mode,base_url=excluded.base_url,model=excluded.model,secret_cipher=CASE WHEN length(excluded.secret_cipher)>0 THEN excluded.secret_cipher ELSE provider_config.secret_cipher END,timeout_seconds=excluded.timeout_seconds,max_output_tokens=excluded.max_output_tokens,enabled=excluded.enabled,updated_at=excluded.updated_at",&s,nullptr)){oerr(e,"INTERNAL","provider config save failed");return {};}
         sqlite3_bind_text(s,1,p.value("providerMode").toString("responses").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("baseUrl").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("model").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);
-        if(cipher.isEmpty())sqlite3_bind_null(s,4);else sqlite3_bind_blob(s,4,cipher.constData(),cipher.size(),SQLITE_TRANSIENT);sqlite3_bind_int(s,5,p.value("timeoutSeconds").toInt(45));sqlite3_bind_int(s,6,p.value("maxOutputTokens").toInt(1200));sqlite3_bind_int(s,7,p.value("enabled").toBool(false)?1:0);sqlite3_bind_text(s,8,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(cipher.isEmpty())sqlite3_bind_null(s,4);else sqlite3_bind_blob(s,4,cipher.constData(),cipher.size(),SQLITE_TRANSIENT);sqlite3_bind_int(s,5,p.value("timeoutSeconds").toInt(90));sqlite3_bind_int(s,6,p.value("maxOutputTokens").toInt(4096));sqlite3_bind_int(s,7,p.value("enabled").toBool(false)?1:0);sqlite3_bind_text(s,8,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
         if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);oerr(e,"INTERNAL","provider config save failed");return {};}
         sqlite3_finalize(s);
         s=nullptr;

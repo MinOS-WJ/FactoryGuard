@@ -13,6 +13,12 @@ interface RunResponse {
   mode: 'llm' | 'rules'
   report: AgentReport
   replayed: boolean
+  degradation?: AgentDegradation
+}
+
+interface AgentDegradation {
+  code: string
+  message: string
 }
 
 interface SituationResponse {
@@ -38,6 +44,7 @@ const provider = ref<AgentProviderConfig | null>(null)
 const siteId = ref(auth.siteIds[0] || '')
 const loading = ref(true)
 const running = ref(false)
+const reportDegradation = ref<AgentDegradation | null>(null)
 const reportListUnavailable = ref(false)
 const chatQuestion = ref('')
 const chatEntries = ref<ChatEntry[]>([])
@@ -82,7 +89,7 @@ const providerSummary = computed(() => {
 })
 const providerDetail = computed(() => {
   if (!auth.isRoot) return 'Provider 配置由应用 root 管理'
-  if (providerReady.value) return `固定快照发送前已脱敏 · 超时 ${provider.value?.timeoutSeconds || 45}s`
+  if (providerReady.value) return `固定快照发送前已脱敏 · 超时 ${provider.value?.timeoutSeconds || 90}s`
   return '系统仍会生成确定性的规则报告，不会中断分析'
 })
 const coverageText = computed(() => {
@@ -127,9 +134,11 @@ function queryForSite(extra = '') {
 async function loadReport(notify = false) {
   try {
     const data = await api<SituationResponse>(`/api/agent/situation${queryForSite()}`)
+    if (data.report?.id !== report.value?.id) reportDegradation.value = null
     report.value = data.report
   } catch (error) {
     report.value = null
+    reportDegradation.value = null
     if (notify) ElMessage.error(errorMessage(error))
   }
 }
@@ -218,6 +227,7 @@ async function selectReport(item: AgentReportListItem) {
   loading.value = true
   try {
     report.value = await api<AgentReport>(`/api/agent/reports/${encodeURIComponent(item.id)}`)
+    reportDegradation.value = null
   } catch (error) {
     ElMessage.error(`报告读取失败：${errorMessage(error)}`)
   } finally {
@@ -236,8 +246,15 @@ async function runReport() {
       timeout: 120_000,
     })
     report.value = result.report
+    reportDegradation.value = result.degradation || null
     await loadReports()
-    ElMessage.success(result.mode === 'llm' ? 'AI 增强态势报告已生成' : '规则态势报告已生成')
+    if (result.mode === 'llm') {
+      ElMessage.success('AI 增强态势报告已生成')
+    } else if (result.degradation) {
+      ElMessage.warning(`AI 报告已降级：${result.degradation.message}`)
+    } else {
+      ElMessage.success('规则态势报告已生成')
+    }
   } catch (error) {
     ElMessage.error(`报告生成失败：${errorMessage(error)}`)
   } finally {
@@ -259,6 +276,7 @@ function onAgentEvent() {
 
 watch(siteId, () => {
   report.value = null
+  reportDegradation.value = null
   chatQuestion.value = ''
   chatEntries.value = []
   chatPendingQuestion.value = ''
@@ -340,6 +358,15 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
             :closable="false"
             title="快照覆盖不完整，报告已明确降级"
             :description="`未覆盖来源：${missingSources.join('、') || '未说明'}。缺失数据不会被推断为正常或不存在。`"
+          />
+
+          <el-alert
+            v-if="reportDegradation && report.generatedBy === 'rules'"
+            type="warning"
+            show-icon
+            :closable="false"
+            title="AI 增强报告已降级为规则报告"
+            :description="`${reportDegradation.message}（错误码：${reportDegradation.code}）`"
           />
 
           <section class="agent-report-grid">

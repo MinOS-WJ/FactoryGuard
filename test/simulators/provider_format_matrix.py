@@ -35,12 +35,23 @@ SCENARIOS: tuple[tuple[str, str], ...] = (
     ("bom_utf8", "llm"),
     ("invalid_report", "rules"),
     ("empty_content", "rules"),
+    ("truncated", "rules"),
     ("malformed_json", "rules"),
     ("http_429", "rules"),
     ("http_500", "rules"),
     ("oversized_content", "rules"),
     ("default", "llm"),
 )
+
+EXPECTED_DEGRADATION_CODES = {
+    "invalid_report": "LLM_REPORT_INVALID",
+    "empty_content": "EMPTY_LLM_CONTENT",
+    "truncated": "PROVIDER_OUTPUT_TRUNCATED",
+    "malformed_json": "UPSTREAM_INVALID_RESPONSE",
+    "http_429": "UPSTREAM_REJECTED",
+    "http_500": "UPSTREAM_REJECTED",
+    "oversized_content": "UPSTREAM_INVALID_RESPONSE",
+}
 
 
 class ProviderFormatError(ProviderSmokeError):
@@ -67,6 +78,7 @@ def _set_scenario(
 
 def _assert_report_mode(body: dict[str, Any], expected_mode: str, scenario: str) -> None:
     report = body.get("report")
+    degradation = body.get("degradation")
     if body.get("mode") != expected_mode:
         raise ProviderFormatError(
             f"scenario {scenario}: mode={body.get('mode')!r}, expected {expected_mode!r}"
@@ -79,6 +91,17 @@ def _assert_report_mode(body: dict[str, Any], expected_mode: str, scenario: str)
         raise ProviderFormatError(f"scenario {scenario}: report coverage is missing")
     if not isinstance(report.get("id"), str) or not report.get("id"):
         raise ProviderFormatError(f"scenario {scenario}: report id is missing")
+    if expected_mode == "llm":
+        if degradation is not None:
+            raise ProviderFormatError(f"scenario {scenario}: unexpected degradation metadata")
+        return
+    expected_code = EXPECTED_DEGRADATION_CODES.get(scenario)
+    if not isinstance(degradation, dict) or degradation.get("code") != expected_code:
+        raise ProviderFormatError(
+            f"scenario {scenario}: degradation code={degradation!r}, expected {expected_code!r}"
+        )
+    if not isinstance(degradation.get("message"), str) or not degradation["message"]:
+        raise ProviderFormatError(f"scenario {scenario}: degradation message is missing")
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -143,14 +166,31 @@ def main(argv: list[str] | None = None) -> int:
 
         for scenario, expected_mode in SCENARIOS:
             _set_scenario(client, str(args.control_url), secret, scenario)
+            report_key = f"format:{scenario}:{secrets.token_hex(8)}"
             report = client.post(
                 "/api/agent/reports/run",
-                headers={**headers, "Idempotency-Key": f"format:{scenario}:{secrets.token_hex(8)}"},
+                headers={**headers, "Idempotency-Key": report_key},
                 json={"reportType": "situation", "siteId": "site-demo"},
             )
             responses.append(report.content)
             report_body = _require_status(report, 200, f"provider format scenario {scenario}")
             _assert_report_mode(report_body, expected_mode, scenario)
+            if scenario == "truncated":
+                replay = client.post(
+                    "/api/agent/reports/run",
+                    headers={**headers, "Idempotency-Key": report_key},
+                    json={"reportType": "situation", "siteId": "site-demo"},
+                )
+                responses.append(replay.content)
+                replay_body = _require_status(replay, 200, "truncated fallback replay")
+                if (
+                    replay_body.get("replayed") is not True
+                    or replay_body.get("mode") != "rules"
+                    or replay_body.get("degradation") != report_body.get("degradation")
+                ):
+                    raise ProviderFormatError(
+                        "truncated fallback replay did not preserve degradation metadata"
+                    )
             if expected_mode == "llm":
                 llm_scenarios.append(scenario)
             else:

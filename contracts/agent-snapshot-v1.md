@@ -184,6 +184,14 @@ ReportValidator 必须执行：
 - 校验器拒绝输出。
 - 快照覆盖不足且无法生成可信总结。
 
+当 Provider 已配置并启用但本轮调用失败时，`fg-egress` 必须区分并返回稳定错误码：
+`PROVIDER_OUTPUT_TRUNCATED`（例如 `finish_reason=length` 或 Responses
+`max_output_tokens`，模型只产生推理内容或截断正文）、`EMPTY_LLM_CONTENT`（没有最终文本）、
+`UPSTREAM_REJECTED`、`UPSTREAM_INVALID_RESPONSE`、`TIMEOUT` 等。`fg-agent` 只向
+`/api/agent/reports/run` 响应和幂等记录暴露脱敏后的 `degradation {code,message}`，
+不得回传 API 密钥、完整 Prompt、原始上游响应体或内部 IPC 错误细节；规则报告本身仍保持
+固定 `agent-report/v1` 字段，不把诊断字段混入报告 JSON。
+
 规则报告只使用快照事实：
 
 - 高危未关闭险情数量。

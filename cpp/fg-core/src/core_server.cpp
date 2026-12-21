@@ -98,7 +98,10 @@ QHttpServerResponse ipcErrorResponse(const IpcClientError& error) {
     else if (error.code == QStringLiteral("NOT_IMPLEMENTED")) status = QHttpServerResponse::StatusCode::NotImplemented;
     else if (error.code == QStringLiteral("UPSTREAM_REJECTED")
              || error.code == QStringLiteral("UPSTREAM_REDIRECT_REJECTED")
-             || error.code == QStringLiteral("UPSTREAM_INVALID_RESPONSE")) {
+             || error.code == QStringLiteral("UPSTREAM_INVALID_RESPONSE")
+             || error.code == QStringLiteral("PROVIDER_OUTPUT_TRUNCATED")
+             || error.code == QStringLiteral("EMPTY_LLM_CONTENT")
+             || error.code == QStringLiteral("PROVIDER_PROBE_REJECTED")) {
         status = QHttpServerResponse::StatusCode::BadGateway;
     }
     return errorResponse(status, error.code.toLatin1(), error.message.toUtf8(), error.retryable);

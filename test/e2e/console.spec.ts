@@ -764,6 +764,8 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   expect(providerConfig.enabled).toBe(true)
   expect(providerConfig.hasApiKey).toBe(true)
   await generateReport(page, '规则降级报告')
+  await expect(page.getByText('AI 增强报告已降级为规则报告')).toBeVisible()
+  await expect(page.getByText(/错误码：UPSTREAM_REJECTED/)).toBeVisible()
 
   await expectNavigation(page, '用户权限', '/users')
   const userRow = page.locator('button.user-row').filter({ hasText: displayName })

@@ -160,13 +160,23 @@ HLS 响应：
   "reportId": "uuid",
   "mode": "rules",
   "report": {},
-  "replayed": false
+  "replayed": false,
+  "degradation": {
+    "code": "PROVIDER_OUTPUT_TRUNCATED",
+    "message": "模型输出被截断，未生成最终 JSON 正文；请提高最大输出 Token 后重试。"
+  }
 }
 ```
 
 `mode` 只能是 `llm` 或 `rules`。HTTP 响应不得只返回 `queued`；若上游失败，
 必须返回确定性规则报告或明确错误，不得伪造完成。成功后仍通过 WebSocket 广播
 `agent.report.ready`，供其他已打开页面刷新，但调用页面不依赖该通知取得结果。
+当 Provider 已配置并启用、但本轮 LLM 调用失败而回退为规则报告时，响应必须包含可选的
+`degradation` 对象，给出 `error-codes.md` 中的稳定错误码和固定脱敏说明，例如
+`PROVIDER_OUTPUT_TRUNCATED`、`EMPTY_LLM_CONTENT`、`UPSTREAM_REJECTED` 或
+`LLM_REPORT_INVALID`。同一幂等键的完成重放返回相同 `mode` 和 `degradation`，不得
+再次调用 Provider。未配置或未启用 Provider 时直接生成规则报告，不要求 `degradation`。
+`degradation.message` 不得包含 API 密钥、完整 Prompt、原始上游响应体或内部 IPC 细节。
 
 `/api/agent/situation` 只返回当前会话可见场所的脱敏快照摘要；不得包含密码、
 令牌、设备凭据、真实 RTSP URL、媒体路径、完整提示词或内部 IPC 信息。
@@ -178,6 +188,9 @@ Provider 写入接口只接受固定字段，读取接口只返回配置摘要�
 但已有旧密文时必须为 `true`。Provider 测试只验证 allow-list 内的连接和鉴权，不得发送业务数据；
 只有上游模型内容去除首尾空白后严格等于 `OK` 才返回 200，否则返回 HTTP 502
 `PROVIDER_PROBE_REJECTED`，且响应不得回显模型原文。
+`PUT /api/agent/provider` 未提供 `timeoutSeconds` 或 `maxOutputTokens` 时，服务端默认
+分别为 90 秒和 4096 Token；前端 DeepSeek 模板使用相同默认值，避免推理模型把输出预算
+全部消耗在推理内容后静默降级。
 
 固定意图问询 `/api/agent/chat` 只接受：
 

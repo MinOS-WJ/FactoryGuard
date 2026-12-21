@@ -517,12 +517,14 @@ void EgressSelftest::llmContentCompatibilityMatrix() {
     for (const ValidCase& testCase : validCases) {
         QString content;
         QString error;
+        QString errorCode;
         QVERIFY2(extractLlmContent(testCase.body, QString::fromLatin1(testCase.mode),
-                                  &content, &error),
+                                  &content, &error, &errorCode),
                  qPrintable(QStringLiteral("%1: %2")
                                 .arg(QString::fromLatin1(testCase.name), error)));
         QCOMPARE(content, testCase.expected);
         QVERIFY(error.isEmpty());
+        QVERIFY(errorCode.isEmpty());
     }
 
     struct InvalidCase {
@@ -555,6 +557,50 @@ void EgressSelftest::llmContentCompatibilityMatrix() {
         QVERIFY2(!extractLlmContent(testCase.body, QString::fromLatin1(testCase.mode),
                                    &content, &error),
                  testCase.name);
+        QVERIFY(content.isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    struct FailureCodeCase {
+        const char* name;
+        const char* mode;
+        QByteArray body;
+        const char* expectedCode;
+    };
+    const QList<FailureCodeCase> failureCodeCases{
+        {"chat truncated with reasoning", "chat_completions",
+         QByteArrayLiteral(R"({"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"reasoning used the budget"}}]})"),
+         "PROVIDER_OUTPUT_TRUNCATED"},
+        {"chat truncated with partial content", "chat_completions",
+         QByteArrayLiteral(R"({"choices":[{"finish_reason":"length","message":{"content":"{\"partial\":true}"}}]})"),
+         "PROVIDER_OUTPUT_TRUNCATED"},
+        {"chat reasoning only", "chat_completions",
+         QByteArrayLiteral(R"({"choices":[{"finish_reason":"stop","message":{"content":"","reasoning_content":"only reasoning"}}]})"),
+         "EMPTY_LLM_CONTENT"},
+        {"chat empty content", "chat_completions",
+         QByteArrayLiteral(R"({"choices":[{"finish_reason":"stop","message":{"content":""}}]})"),
+         "EMPTY_LLM_CONTENT"},
+        {"responses empty output_text", "responses",
+         QByteArrayLiteral(R"({"output_text":""})"),
+         "EMPTY_LLM_CONTENT"},
+        {"responses incomplete output budget", "responses",
+         QByteArrayLiteral(R"({"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"content":[{"type":"reasoning","text":"only reasoning"}]}]})"),
+         "PROVIDER_OUTPUT_TRUNCATED"},
+        {"responses reasoning only", "responses",
+         QByteArrayLiteral(R"({"output":[{"content":[{"type":"reasoning","text":"only reasoning"}]}]})"),
+         "EMPTY_LLM_CONTENT"},
+        {"malformed response", "chat_completions",
+         QByteArrayLiteral(R"({"choices":[]})"),
+         "UPSTREAM_INVALID_RESPONSE"}
+    };
+    for (const FailureCodeCase& testCase : failureCodeCases) {
+        QString content;
+        QString error;
+        QString errorCode;
+        QVERIFY2(!extractLlmContent(testCase.body, QString::fromLatin1(testCase.mode),
+                                    &content, &error, &errorCode),
+                 testCase.name);
+        QCOMPARE(errorCode, QString::fromLatin1(testCase.expectedCode));
         QVERIFY(content.isEmpty());
         QVERIFY(!error.isEmpty());
     }
@@ -761,10 +807,28 @@ void EgressSelftest::llmTransport() {
     QCOMPARE(response.value("error").toObject().value("code").toString(),
              QStringLiteral("UPSTREAM_INVALID_RESPONSE"));
 
+    params.insert(QStringLiteral("providerMode"), QStringLiteral("chat_completions"));
+    responseBody = R"({"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"reasoning used the budget"}}]})";
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("PROVIDER_OUTPUT_TRUNCATED"));
+    QVERIFY(!response.value("error").toObject().value("message").toString().isEmpty());
+
+    responseBody = R"({"choices":[{"finish_reason":"stop","message":{"content":"","reasoning_content":"only reasoning"}}]})";
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("EMPTY_LLM_CONTENT"));
+
+    params.insert(QStringLiteral("providerMode"), QStringLiteral("responses"));
     responseBody = R"({"output_text":""})";
     response = call(socket, "egress.llm.complete", params);
     QCOMPARE(response.value("error").toObject().value("code").toString(),
-             QStringLiteral("UPSTREAM_INVALID_RESPONSE"));
+             QStringLiteral("EMPTY_LLM_CONTENT"));
+
+    responseBody = R"({"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"content":[{"type":"reasoning","text":"only reasoning"}]}]})";
+    response = call(socket, "egress.llm.complete", params);
+    QCOMPARE(response.value("error").toObject().value("code").toString(),
+             QStringLiteral("PROVIDER_OUTPUT_TRUNCATED"));
 
     for (const QByteArray &malformed : {
              QByteArrayLiteral("[]"),

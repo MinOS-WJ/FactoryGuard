@@ -206,11 +206,11 @@ import sys
 mode, raw = sys.argv[1:3]
 summary = json.loads(raw)
 assert summary.get("providerMode") == mode, summary
-assert summary.get("scenarioCount") == 11, summary
+assert summary.get("scenarioCount") == 12, summary
 assert len(summary.get("llmScenarios", [])) == 5, summary
-assert len(summary.get("fallbackScenarios", [])) == 6, summary
-assert summary.get("postRequests") == 11, summary
-assert summary.get("completionRequests") == 9, summary
+assert len(summary.get("fallbackScenarios", [])) == 7, summary
+assert summary.get("postRequests") == 12, summary
+assert summary.get("completionRequests") == 10, summary
 print(
     "Provider format matrix passed: "
     f"mode={mode} scenarios={summary['scenarioCount']} "

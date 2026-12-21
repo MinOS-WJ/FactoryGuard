@@ -321,6 +321,14 @@ def main(argv: list[str] | None = None) -> int:
                 or fallback_report.get("generatedBy") != "rules"
             ):
                 raise ProviderSmokeError("provider failure did not produce a rules fallback")
+            degradation = fallback_body.get("degradation")
+            if (
+                not isinstance(degradation, dict)
+                or degradation.get("code") != "UPSTREAM_REJECTED"
+                or not isinstance(degradation.get("message"), str)
+                or not degradation["message"]
+            ):
+                raise ProviderSmokeError("provider fallback did not expose a sanitized degradation reason")
 
             chat = client.post(
                 "/api/agent/chat",

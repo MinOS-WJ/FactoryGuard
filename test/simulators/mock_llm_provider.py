@@ -27,6 +27,7 @@ SUPPORTED_SCENARIOS = frozenset(
         "bom_utf8",
         "invalid_report",
         "empty_content",
+        "truncated",
         "malformed_json",
         "http_429",
         "http_500",
@@ -233,8 +234,52 @@ def _formatted_payload(path: str, content: str, scenario: str) -> dict[str, Any]
 
     if scenario == "empty_content":
         if path.endswith("/responses"):
-            return {"output": [{"content": [{"type": "output_text", "text": ""}]}]}
-        return {"choices": [{"message": {"content": ""}}]}
+            return {
+                "status": "completed",
+                "output": [
+                    {
+                        "content": [
+                            {"type": "reasoning", "text": "only reasoning"},
+                            {"type": "output_text", "text": ""},
+                        ]
+                    }
+                ],
+            }
+        return {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "content": "",
+                        "reasoning_content": "only reasoning",
+                    },
+                }
+            ]
+        }
+
+    if scenario == "truncated":
+        if path.endswith("/responses"):
+            return {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [{"content": [{"type": "reasoning", "text": "budget exhausted"}]}],
+            }
+        return {
+            "choices": [
+                {
+                    "finish_reason": "length",
+                    "message": {
+                        "content": "",
+                        "reasoning_content": "reasoning used the entire output budget",
+                    },
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 2006,
+                "completion_tokens": 1200,
+                "completion_tokens_details": {"reasoning_tokens": 1200},
+            },
+        }
 
     if scenario == "invalid_report":
         return _wrapped_content(path, "not an agent report")

@@ -22,12 +22,14 @@ const providerApiKey = ref('')
 const providerTestResult = ref<AgentProviderTestResult | null>(null)
 const providerTestError = ref('')
 const providerFormError = ref('')
+const DEFAULT_PROVIDER_TIMEOUT_SECONDS = 90
+const DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS = 4096
 const providerForm = reactive({
   providerMode: 'chat_completions' as 'responses' | 'chat_completions',
   baseUrl: 'https://api.deepseek.com/v1',
   model: 'deepseek-flash',
-  timeoutSeconds: 45,
-  maxOutputTokens: 1200,
+  timeoutSeconds: DEFAULT_PROVIDER_TIMEOUT_SECONDS,
+  maxOutputTokens: DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS,
   enabled: false,
 })
 
@@ -84,8 +86,8 @@ async function loadProvider() {
       providerForm.providerMode = result.providerMode || 'chat_completions'
       providerForm.baseUrl = result.baseUrl || ''
       providerForm.model = result.model || ''
-      providerForm.timeoutSeconds = result.timeoutSeconds || 45
-      providerForm.maxOutputTokens = result.maxOutputTokens || 1200
+      providerForm.timeoutSeconds = result.timeoutSeconds || DEFAULT_PROVIDER_TIMEOUT_SECONDS
+      providerForm.maxOutputTokens = result.maxOutputTokens || DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS
       providerForm.enabled = Boolean(result.enabled)
     }
   } catch (error) {
@@ -99,8 +101,8 @@ function applyDeepSeekPreset() {
   providerForm.providerMode = 'chat_completions'
   providerForm.baseUrl = 'https://api.deepseek.com/v1'
   providerForm.model = 'deepseek-flash'
-  providerForm.timeoutSeconds = 45
-  providerForm.maxOutputTokens = 1200
+  providerForm.timeoutSeconds = DEFAULT_PROVIDER_TIMEOUT_SECONDS
+  providerForm.maxOutputTokens = DEFAULT_PROVIDER_MAX_OUTPUT_TOKENS
   providerFormError.value = ''
 }
 
@@ -284,6 +286,7 @@ onMounted(() => Promise.all([load(), loadProvider()]))
             </el-form-item>
             <el-form-item label="最大输出 Token">
               <el-input-number v-model="providerForm.maxOutputTokens" :min="1" :max="32768" controls-position="right" :disabled="providerSaving || providerTesting" />
+              <div class="settings-hint">推理模型建议至少 4096；输出被截断时会自动降级并提示原因。</div>
             </el-form-item>
           </div>
           <div class="provider-form-caption">

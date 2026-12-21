@@ -25,7 +25,82 @@ namespace {
 
 constexpr int kMaxProviderTimeoutSeconds = 300;
 constexpr int kMaxProviderOutputTokens = 32 * 1024;
+constexpr int kDefaultProviderTimeoutSeconds = 90;
+constexpr int kDefaultProviderOutputTokens = 4096;
 constexpr qsizetype kMaxProviderApiKeyBytes = 8192;
+
+QString degradationCodeFromIpc(const QString& code) {
+    if (code == QStringLiteral("FORBIDDEN")) return QStringLiteral("PROVIDER_ORIGIN_NOT_ALLOWED");
+    if (code == QStringLiteral("NOT_FOUND")) return QStringLiteral("PROVIDER_KEY_MISSING");
+    if (code == QStringLiteral("BAD_REQUEST")) return QStringLiteral("LLM_REQUEST_INVALID");
+    if (code == QStringLiteral("CONFLICT") || code == QStringLiteral("INTERNAL")) {
+        return QStringLiteral("LLM_UNAVAILABLE");
+    }
+    return code;
+}
+
+QString normalizedDegradationCode(const QString& code) {
+    static const QSet<QString> known{
+        QStringLiteral("PROVIDER_OUTPUT_TRUNCATED"),
+        QStringLiteral("EMPTY_LLM_CONTENT"),
+        QStringLiteral("PROVIDER_KEY_MISSING"),
+        QStringLiteral("PROVIDER_ORIGIN_NOT_ALLOWED"),
+        QStringLiteral("PROVIDER_PROMPT_INVALID"),
+        QStringLiteral("PROVIDER_UNAVAILABLE"),
+        QStringLiteral("LLM_REPORT_INVALID"),
+        QStringLiteral("LLM_REQUEST_INVALID"),
+        QStringLiteral("LLM_UNAVAILABLE"),
+        QStringLiteral("TIMEOUT"),
+        QStringLiteral("UPSTREAM_REJECTED"),
+        QStringLiteral("UPSTREAM_REDIRECT_REJECTED"),
+        QStringLiteral("UPSTREAM_INVALID_RESPONSE"),
+        QStringLiteral("UNAVAILABLE")
+    };
+    return known.contains(code) ? code : QStringLiteral("LLM_UNAVAILABLE");
+}
+
+QString degradationMessageFor(const QString& code) {
+    if (code == QStringLiteral("PROVIDER_OUTPUT_TRUNCATED")) {
+        return QStringLiteral("模型输出被截断，未生成最终 JSON 正文；请提高最大输出 Token 后重试。");
+    }
+    if (code == QStringLiteral("EMPTY_LLM_CONTENT")) {
+        return QStringLiteral("模型未返回最终文本，可能只输出了推理内容；请提高最大输出 Token 或更换模型后重试。");
+    }
+    if (code == QStringLiteral("PROVIDER_KEY_MISSING")) {
+        return QStringLiteral("AI 服务已启用但缺少 API 密钥。");
+    }
+    if (code == QStringLiteral("PROVIDER_ORIGIN_NOT_ALLOWED")) {
+        return QStringLiteral("AI 服务地址不在出站白名单中。");
+    }
+    if (code == QStringLiteral("PROVIDER_PROMPT_INVALID")) {
+        return QStringLiteral("固定快照提示词无法构建。");
+    }
+    if (code == QStringLiteral("LLM_REPORT_INVALID")) {
+        return QStringLiteral("模型输出未通过固定报告校验，已使用规则报告。");
+    }
+    if (code == QStringLiteral("LLM_REQUEST_INVALID")) {
+        return QStringLiteral("AI 服务请求参数无效。");
+    }
+    if (code == QStringLiteral("TIMEOUT")) {
+        return QStringLiteral("AI 服务响应超时，请检查网络或提高超时时间。");
+    }
+    if (code == QStringLiteral("UPSTREAM_REJECTED")) {
+        return QStringLiteral("AI 服务拒绝了请求或返回非成功状态，请检查密钥、模型和配额。");
+    }
+    if (code == QStringLiteral("UPSTREAM_REDIRECT_REJECTED")) {
+        return QStringLiteral("AI 服务返回了不允许的重定向。");
+    }
+    if (code == QStringLiteral("UPSTREAM_INVALID_RESPONSE")) {
+        return QStringLiteral("AI 服务返回了无效响应，无法解析最终文本。");
+    }
+    return QStringLiteral("AI 服务暂时不可用，已使用规则报告。");
+}
+
+QJsonObject degradationObject(const QString& code) {
+    const QString normalized = normalizedDegradationCode(code);
+    return QJsonObject{{QStringLiteral("code"), normalized},
+                       {QStringLiteral("message"), degradationMessageFor(normalized)}};
+}
 
 [[noreturn]] void fail(AgentError& error, const QString& code, const QString& message,
                        bool retryable = false) {
@@ -127,7 +202,7 @@ QJsonObject validatedProviderConfig(const QJsonObject& body, AgentError& error) 
     if (!body.value(QStringLiteral("enabled")).isBool()) {
         fail(error, QStringLiteral("BAD_REQUEST"), QStringLiteral("enabled must be boolean"));
     }
-    int timeoutSeconds = 45;
+    int timeoutSeconds = kDefaultProviderTimeoutSeconds;
     if (body.contains(QStringLiteral("timeoutSeconds"))) {
         if (!body.value(QStringLiteral("timeoutSeconds")).isDouble()) {
             fail(error, QStringLiteral("BAD_REQUEST"), QStringLiteral("timeoutSeconds must be a number"));
@@ -140,7 +215,7 @@ QJsonObject validatedProviderConfig(const QJsonObject& body, AgentError& error) 
         }
         timeoutSeconds = static_cast<int>(value);
     }
-    int maxOutputTokens = 1200;
+    int maxOutputTokens = kDefaultProviderOutputTokens;
     if (body.contains(QStringLiteral("maxOutputTokens"))) {
         if (!body.value(QStringLiteral("maxOutputTokens")).isDouble()) {
             fail(error, QStringLiteral("BAD_REQUEST"), QStringLiteral("maxOutputTokens must be a number"));
@@ -448,11 +523,18 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
                 fail(error, QStringLiteral("INTERNAL"),
                      QStringLiteral("replayed agent run is incomplete"));
             }
-            return QJsonObject{{QStringLiteral("runId"), begin.value(QStringLiteral("runId")).toString()},
-                               {QStringLiteral("reportId"), reportId},
-                               {QStringLiteral("mode"), mode},
-                               {QStringLiteral("report"), replayReport},
-                               {QStringLiteral("replayed"), true}};
+            QJsonObject replayResponse{
+                {QStringLiteral("runId"), begin.value(QStringLiteral("runId")).toString()},
+                {QStringLiteral("reportId"), reportId},
+                {QStringLiteral("mode"), mode},
+                {QStringLiteral("report"), replayReport},
+                {QStringLiteral("replayed"), true}};
+            const QString storedDegradation = begin.value(QStringLiteral("error")).toString();
+            if (!storedDegradation.isEmpty()) {
+                replayResponse.insert(QStringLiteral("degradation"),
+                                      degradationObject(storedDegradation));
+            }
+            return replayResponse;
         }
         runId = begin.value(QStringLiteral("runId")).toString();
         if (runId.isEmpty()) {
@@ -467,54 +549,60 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
         }
         AgentReportBuildResult reportResult = ruleReport;
         QString reportMode = QStringLiteral("rules");
-        bool llmPathFailed = false;
-        if (QFileInfo::exists(QDir(ipcDirectory_).filePath(QStringLiteral("factoryguard-egress.sock")))) {
-            try {
-                const QJsonObject providerConfig = callData(
-                    QStringLiteral("provider.config.get"),
-                    QJsonObject{{QStringLiteral("requesterUserId"), requesterId}}).result;
-                if (providerConfig.value(QStringLiteral("configured")).toBool()
-                    && providerConfig.value(QStringLiteral("enabled")).toBool()) {
-                    if (!providerConfig.value(QStringLiteral("hasApiKey")).toBool()) {
-                        llmPathFailed = true;
+        QString degradationCode;
+        const auto markDegraded = [&](const QString& code) {
+            if (degradationCode.isEmpty()) {
+                degradationCode = normalizedDegradationCode(code);
+            }
+        };
+        try {
+            const QJsonObject providerConfig = callData(
+                QStringLiteral("provider.config.get"),
+                QJsonObject{{QStringLiteral("requesterUserId"), requesterId}}).result;
+            if (providerConfig.value(QStringLiteral("configured")).toBool()
+                && providerConfig.value(QStringLiteral("enabled")).toBool()) {
+                if (!QFileInfo::exists(QDir(ipcDirectory_).filePath(
+                        QStringLiteral("factoryguard-egress.sock")))) {
+                    markDegraded(QStringLiteral("PROVIDER_UNAVAILABLE"));
+                } else if (!providerConfig.value(QStringLiteral("hasApiKey")).toBool()) {
+                    markDegraded(QStringLiteral("PROVIDER_KEY_MISSING"));
+                } else {
+                    const QString baseUrl = providerConfig.value(QStringLiteral("baseUrl")).toString();
+                    const QJsonObject allowlist = callEgress(
+                        QStringLiteral("egress.allowlist.check"),
+                        QJsonObject{{QStringLiteral("url"), baseUrl}}).result;
+                    if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
+                        markDegraded(QStringLiteral("PROVIDER_ORIGIN_NOT_ALLOWED"));
                     } else {
-                        const QString baseUrl = providerConfig.value(QStringLiteral("baseUrl")).toString();
-                        const QJsonObject allowlist = callEgress(
-                            QStringLiteral("egress.allowlist.check"),
-                            QJsonObject{{QStringLiteral("url"), baseUrl}}).result;
-                        if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
-                            llmPathFailed = true;
+                        const QString prompt = buildAgentPrompt(snapshot);
+                        if (prompt.isEmpty()) {
+                            markDegraded(QStringLiteral("PROVIDER_PROMPT_INVALID"));
                         } else {
-                            const QString prompt = buildAgentPrompt(snapshot);
-                            if (prompt.isEmpty()) {
-                                llmPathFailed = true;
+                            const QJsonObject providerResult = callEgress(
+                                QStringLiteral("egress.llm.complete"),
+                                QJsonObject{
+                                    {QStringLiteral("baseUrl"), baseUrl},
+                                    {QStringLiteral("providerMode"), providerConfig.value(QStringLiteral("providerMode")).toString()},
+                                    {QStringLiteral("model"), providerConfig.value(QStringLiteral("model")).toString()},
+                                    {QStringLiteral("secretMode"), QStringLiteral("provider_lease")},
+                                    {QStringLiteral("prompt"), prompt},
+                                    {QStringLiteral("timeoutSeconds"), providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
+                                    {QStringLiteral("maxOutputTokens"), providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
+                                }).result;
+                            const AgentReportBuildResult llmReport = parseLlmReport(
+                                providerResult.value(QStringLiteral("content")).toString(), snapshot);
+                            if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
+                                reportResult = llmReport;
+                                reportMode = QStringLiteral("llm");
                             } else {
-                                const QJsonObject providerResult = callEgress(
-                                    QStringLiteral("egress.llm.complete"),
-                                    QJsonObject{
-                                        {QStringLiteral("baseUrl"), baseUrl},
-                                        {QStringLiteral("providerMode"), providerConfig.value(QStringLiteral("providerMode")).toString()},
-                                        {QStringLiteral("model"), providerConfig.value(QStringLiteral("model")).toString()},
-                                        {QStringLiteral("secretMode"), QStringLiteral("provider_lease")},
-                                        {QStringLiteral("prompt"), prompt},
-                                        {QStringLiteral("timeoutSeconds"), providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
-                                        {QStringLiteral("maxOutputTokens"), providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
-                                    }).result;
-                                const AgentReportBuildResult llmReport = parseLlmReport(
-                                    providerResult.value(QStringLiteral("content")).toString(), snapshot);
-                                if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
-                                    reportResult = llmReport;
-                                    reportMode = QStringLiteral("llm");
-                                } else {
-                                    llmPathFailed = true;
-                                }
+                                markDegraded(QStringLiteral("LLM_REPORT_INVALID"));
                             }
                         }
                     }
                 }
-            } catch (const IpcClientError&) {
-                llmPathFailed = true;
             }
+        } catch (const IpcClientError& ipc) {
+            markDegraded(degradationCodeFromIpc(ipc.code));
         }
         const AgentReportValidation validation = validateAgentReport(reportResult.report, snapshot);
         if (!validation.valid) {
@@ -542,7 +630,7 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
         }
         const bool complete = snapshot.value(QStringLiteral("coverage")).toObject()
                                   .value(QStringLiteral("complete")).toBool();
-        const QString runStatus = (!complete || llmPathFailed)
+        const QString runStatus = (!complete || !degradationCode.isEmpty())
             ? QStringLiteral("DEGRADED") : QStringLiteral("DONE");
         callData(QStringLiteral("agent.run.finish"),
                  QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
@@ -552,15 +640,17 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
                              {QStringLiteral("requestHash"), requestHash},
                              {QStringLiteral("reportId"), reportId},
                              {QStringLiteral("mode"), reportMode},
-                             {QStringLiteral("error"), llmPathFailed
-                                 ? QStringLiteral("LLM provider unavailable or report rejected")
-                                 : QString()}});
+                             {QStringLiteral("error"), degradationCode}});
         runStarted = false;
-        return QJsonObject{{QStringLiteral("runId"), runId},
-                           {QStringLiteral("reportId"), reportId},
-                           {QStringLiteral("mode"), reportMode},
-                           {QStringLiteral("report"), persistedReport},
-                           {QStringLiteral("replayed"), false}};
+        QJsonObject response{{QStringLiteral("runId"), runId},
+                             {QStringLiteral("reportId"), reportId},
+                             {QStringLiteral("mode"), reportMode},
+                             {QStringLiteral("report"), persistedReport},
+                             {QStringLiteral("replayed"), false}};
+        if (!degradationCode.isEmpty()) {
+            response.insert(QStringLiteral("degradation"), degradationObject(degradationCode));
+        }
+        return response;
     } catch (const AgentError& runError) {
         finishFailed(QStringLiteral("%1: %2").arg(runError.code, runError.message));
         throw;
@@ -652,7 +742,7 @@ QJsonObject AgentService::providerTest(const QJsonObject& params, AgentError& er
                 {QStringLiteral("secretMode"), QStringLiteral("provider_lease")},
                 {QStringLiteral("prompt"), QStringLiteral("Reply with exactly OK. Do not add any other text.")},
                 {QStringLiteral("timeoutSeconds"), config.value(QStringLiteral("timeoutSeconds")).toInt()},
-                {QStringLiteral("maxOutputTokens"), std::min(32, config.value(QStringLiteral("maxOutputTokens")).toInt())}
+                {QStringLiteral("maxOutputTokens"), std::min(256, config.value(QStringLiteral("maxOutputTokens")).toInt())}
             }).result;
         const QString content = providerResult.value(QStringLiteral("content")).toString();
         if (content.trimmed() != QStringLiteral("OK")) {

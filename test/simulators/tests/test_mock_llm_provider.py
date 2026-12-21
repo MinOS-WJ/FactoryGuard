@@ -110,6 +110,32 @@ def test_oversized_content_exceeds_product_limit() -> None:
     assert len(content.encode("utf-8")) == MAX_LLM_CONTENT_BYTES + 1
 
 
+@pytest.mark.parametrize(
+    ("path", "scenario"),
+    [
+        ("/v1/chat/completions", "empty_content"),
+        ("/v1/chat/completions", "truncated"),
+        ("/v1/responses", "empty_content"),
+        ("/v1/responses", "truncated"),
+    ],
+)
+def test_reasoning_only_and_truncated_fixtures(path: str, scenario: str) -> None:
+    prompt = "instructions\nSNAPSHOT_BEGIN\n" + json.dumps(snapshot()) + "\nSNAPSHOT_END"
+    payload = completion_payload(path, prompt, scenario)
+    if path.endswith("/responses"):
+        if scenario == "truncated":
+            assert payload["status"] == "incomplete"
+            assert payload["incomplete_details"]["reason"] == "max_output_tokens"
+        else:
+            assert payload["status"] == "completed"
+        assert payload["output"][0]["content"][0]["type"] == "reasoning"
+    else:
+        choice = payload["choices"][0]
+        assert choice["message"]["content"] == ""
+        assert choice["message"]["reasoning_content"]
+        assert choice["finish_reason"] == ("length" if scenario == "truncated" else "stop")
+
+
 def test_missing_snapshot_or_fact_is_rejected() -> None:
     with pytest.raises(MockProviderError, match="SNAPSHOT"):
         snapshot_from_prompt("not an agent prompt")

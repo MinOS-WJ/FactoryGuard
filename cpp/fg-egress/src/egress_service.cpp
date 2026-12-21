@@ -1073,8 +1073,14 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
         }
         QString content;
         QString parseError;
-        if (!extractLlmContent(responseBody, providerMode, &content, &parseError)) {
-            sendResponse(socket, id, {}, ipcError("UPSTREAM_INVALID_RESPONSE", parseError));
+        QString parseErrorCode;
+        if (!extractLlmContent(responseBody, providerMode, &content, &parseError,
+                               &parseErrorCode)) {
+            sendResponse(socket, id, {},
+                         ipcError(parseErrorCode.isEmpty()
+                                      ? QStringLiteral("UPSTREAM_INVALID_RESPONSE")
+                                      : parseErrorCode,
+                                  parseError));
             return;
         }
         sendResponse(socket, id,

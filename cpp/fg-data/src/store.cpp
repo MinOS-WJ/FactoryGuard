@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS idempotency_record (
   created_at TEXT NOT NULL, PRIMARY KEY(actor_id,endpoint,idempotency_key));
 CREATE TABLE IF NOT EXISTS provider_config (
   id TEXT PRIMARY KEY, provider_mode TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
-  secret_cipher BLOB, timeout_seconds INTEGER NOT NULL DEFAULT 45, max_output_tokens INTEGER NOT NULL DEFAULT 1200,
+  secret_cipher BLOB, timeout_seconds INTEGER NOT NULL DEFAULT 90, max_output_tokens INTEGER NOT NULL DEFAULT 4096,
   enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS integration_secret (
   id TEXT PRIMARY KEY, secret_type TEXT NOT NULL UNIQUE, secret_cipher BLOB NOT NULL, status TEXT NOT NULL,
