@@ -45,6 +45,10 @@ async function choose(channel: Channel) {
   }
 }
 
+function recreateSession() {
+  if (selected.value && !starting.value) void choose(selected.value)
+}
+
 onMounted(loadChannels)
 </script>
 
@@ -61,7 +65,7 @@ onMounted(loadChannels)
           <div><span>{{ selected?.name || '选择频道' }}</span><small>{{ selected?.siteName }} · {{ selected?.deviceName }}</small></div>
           <el-tag v-if="selected" :type="selected.status === 'ONLINE' ? 'success' : 'info'">{{ channelStatusLabel(selected.status) }}</el-tag>
         </div>
-        <HlsPlayer v-if="playlist" :src="playlist" />
+        <HlsPlayer v-if="playlist" :src="playlist" @recreate="recreateSession" />
         <div v-else class="video-placeholder">
           <el-icon :size="46"><VideoCamera /></el-icon>
           <span>{{ starting ? '正在建立 HLS 会话…' : '选择频道开始预览' }}</span>

@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Hls from 'hls.js'
 
 const props = defineProps<{ src: string; active?: boolean }>()
+const emit = defineEmits<{ (event: 'recreate'): void }>()
 const video = ref<HTMLVideoElement>()
 const state = ref<'idle' | 'loading' | 'playing' | 'error'>('idle')
 const message = ref('')
@@ -42,6 +43,20 @@ async function load() {
     })
     hls.on(Hls.Events.ERROR, (_event, data) => {
       if (!data.fatal) return
+      const statusCode = data.response?.code
+      if (statusCode === 404) {
+        state.value = 'loading'
+        message.value = 'HLS 会话已失效，正在重新建立'
+        emit('recreate')
+        return
+      }
+      if (retryAttempt >= 6 && (statusCode === 409 || statusCode === 503)) {
+        retryAttempt = 0
+        state.value = 'loading'
+        message.value = '媒体会话长时间未就绪，正在重新建立'
+        emit('recreate')
+        return
+      }
       if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hls) {
         const delay = Math.min(1000 * 2 ** retryAttempt, 8000)
         retryAttempt += 1
