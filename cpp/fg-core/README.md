@@ -60,3 +60,11 @@ cpp/fg-core/build/fg-core --host 127.0.0.1 --port 9995 --web-root web/dist --run
 - 连接器凭据创建/轮换/停用为 root-only，一次性 Secret 响应设置 `Cache-Control: no-store` 与 `Pragma: no-cache`。
 - 业务写路由成功后广播 WebSocket `fg:event` 并调用 `fg-agent` 的 `agent.event.notify`；`/api/connectors/probe` 经 `fg-discovery` 的 `connector.probe` 执行契约探测。
 - `fg-core` 仍不打开 SQLite、不读取媒体、不直连协议、不发起外部网络。
+
+
+## 3.1 控制台增量路由
+
+- 自助改密：`POST /api/auth/change-password`；成功后清除会话 Cookie 并要求重新登录。
+- 用户管理：`PUT /api/users/{id}`（显示名）、`POST /api/users/{id}/status`（启停，root 保护）、`POST /api/users/{id}/reset-password`（管理员重置非 root 密码，默认强制改密并撤销会话）。
+- 险情工作台：`GET /api/incidents/{id}/assist` 只读聚合既有快照报告、事件摘要、规则建议与关联拓扑/场景/业务事件，供处置页面展示摘要和建议；不自动改变险情状态，不是 Phase 5 AI 辅助已实现声明。
+- 浏览器侧拓扑采用地铁线路图 / PCB 八方向走线、过孔拐点和按场景闭包自动排布；Agent 页面拆分为态势报告、事件摘要、自然问询和历史报告页签并采用渐进披露；用户权限页面支持新建、改名、启停、逐项授权和管理员重置密码。

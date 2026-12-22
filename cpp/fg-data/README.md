@@ -39,3 +39,10 @@ ctest --test-dir cpp/fg-data/build --output-on-failure
 - 态势事件：`situation.event.append`、`events.recent`、`events.subscribe`、`agent.event.cursor`、`agent.event.ack`、`agent.event_brief.save`、`agent.events.list`；payload 做敏感键过滤与长度控制。
 - V4 未修改 Phase 3 才处理的旧表 `NOT NULL` 约束；统一 Incident、多源证据、人工上报与 Phase 5 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。
 - `fg-data-phase3prep-selftest` 覆盖 V4 迁移、拓扑/场景/连接器/凭据/事件脱敏/导入导出 round-trip。
+
+
+## 3.1 用户管理与险情只读辅助摘要增量
+
+- `user.list` 增加 `mustChangePassword`、`createdAt`、`updatedAt`；新增 `user.update`（显示名）、`user.status.set`（ACTIVE/DISABLED，拒绝 root）、`user.password.reset`（仅非 root，默认强制下次改密，撤销全部会话）和 `auth.change_password`（校验当前密码，12–128 位，成功后撤销全部会话）。
+- 新增 `incident.assist`：只读聚合已有 `agent_report_v2`、`agent_event_brief`、规则建议、关联拓扑节点/场景闭包/业务事件和事实引用。它不创建 AI 运行、不改变险情状态、不写通知或设备控制，不代表 Phase 5 `ai.incident.assess` 已实现。
+- `fg-data-phase3prep-selftest` 增加 `user-management` 与 `incident-assist` 用例，覆盖 root 保护、管理员重置密码、旧密码失效、强制改密、自助改密、会话撤销、只读摘要、拓扑关联和权限拒绝。

@@ -127,6 +127,44 @@ QJsonObject DataStore::methodAuthz(const QString& method,const QJsonObject& p,Pr
         ProjectError local; if(uid.isEmpty()||perm.isEmpty()||!authorize(uid,perm,site,local)){err(e,"FORBIDDEN","permission denied");return {};}
         return QJsonObject{{"allowed",true},{"authzVersion",userContext(uid,local).value("authzVersion")}};
     }
+    if(method=="auth.change_password"){
+        const QString requester=p.value("requesterUserId").toString();
+        const QString current=p.value("currentPassword").toString();
+        const QString next=p.value("newPassword").toString();
+        if(requester.isEmpty()||current.isEmpty()||next.size()<12||next.size()>128){
+            err(e,"BAD_REQUEST","currentPassword and a 12-128 character newPassword are required");return {};
+        }
+        if(current==next){err(e,"BAD_REQUEST","newPassword must differ from currentPassword");return {};}
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"SELECT password_hash,status FROM app_user WHERE id=?",&s,nullptr)){
+            err(e,"INTERNAL","user lookup failed");return {};
+        }
+        sqlite3_bind_text(s,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(s)!=SQLITE_ROW){sqlite3_finalize(s);err(e,"UNAUTHORIZED","invalid user");return {};}
+        const QString hash=text(s,0),status=text(s,1);sqlite3_finalize(s);
+        if(status!="ACTIVE"||!fgPasswordVerify(current,hash)){
+            err(e,"UNAUTHORIZED","current password is invalid");return {};
+        }
+        const QString newHash=fgPasswordHash(next);
+        if(newHash.isEmpty()){err(e,"INTERNAL","password hash failed");return {};}
+        if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){err(e,"INTERNAL","transaction failed");return {};}
+        if(!prepare(db_,"UPDATE app_user SET password_hash=?,must_change_password=0,authz_version=authz_version+1,updated_at=? WHERE id=?",&s,nullptr)){
+            exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","password change failed");return {};
+        }
+        sqlite3_bind_text(s,1,newHash.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,2,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,3,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool updated=sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(db_)==1;sqlite3_finalize(s);
+        if(!updated){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","password change failed");return {};}
+        int revoked=0;
+        if(prepare(db_,"DELETE FROM auth_session WHERE user_id=?",&s,nullptr)){
+            sqlite3_bind_text(s,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(s);revoked=sqlite3_changes(db_);sqlite3_finalize(s);
+        }
+        if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","commit failed");return {};}
+        audit(requester,"AUTH_PASSWORD_CHANGE","USER",requester,"SUCCESS");
+        return QJsonObject{{"updated",true},{"reauthRequired",true},{"sessionsRevoked",revoked}};
+    }
     err(e,"BAD_REQUEST","unknown authz method");return {};
 }
 
@@ -134,7 +172,7 @@ QJsonObject DataStore::methodUsers(const QString& method,const QJsonObject& p,Pr
     const QString requester=p.value("requesterUserId").toString();
     if(!isRoot(requester)){err(e,"FORBIDDEN","only root can manage users");return {};}
     if(method=="user.list"){
-        sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT id,username,display_name,status,is_root,authz_version FROM app_user ORDER BY is_root DESC,username",&s,nullptr)){err(e,"INTERNAL","user query failed");return {};}
+        sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT id,username,display_name,status,is_root,authz_version,must_change_password,created_at,updated_at FROM app_user ORDER BY is_root DESC,username",&s,nullptr)){err(e,"INTERNAL","user query failed");return {};}
         QJsonArray out;while(sqlite3_step(s)==SQLITE_ROW){
             const QString uid=text(s,0);QJsonArray perms,sites;
             sqlite3_stmt* ps=nullptr;
@@ -144,7 +182,7 @@ QJsonObject DataStore::methodUsers(const QString& method,const QJsonObject& p,Pr
             if(prepare(db_,"SELECT site_id FROM user_site_scope WHERE user_id=? ORDER BY site_id",&ps,nullptr)){
                 sqlite3_bind_text(ps,1,uid.toUtf8().constData(),-1,SQLITE_TRANSIENT);while(sqlite3_step(ps)==SQLITE_ROW)sites.append(text(ps,0));sqlite3_finalize(ps);
             }
-            out.append(QJsonObject{{"id",uid},{"username",text(s,1)},{"displayName",text(s,2)},{"status",text(s,3)},{"isRoot",integer(s,4)==1},{"authzVersion",integer(s,5)},{"permissions",perms},{"siteIds",sites}});
+            out.append(QJsonObject{{"id",uid},{"username",text(s,1)},{"displayName",text(s,2)},{"status",text(s,3)},{"isRoot",integer(s,4)==1},{"authzVersion",integer(s,5)},{"mustChangePassword",integer(s,6)==1},{"createdAt",text(s,7)},{"updatedAt",text(s,8)},{"permissions",perms},{"siteIds",sites}});
         }sqlite3_finalize(s);return QJsonObject{{"users",out}};
     }
     if(method=="user.create"){
@@ -188,7 +226,8 @@ QJsonObject DataStore::methodUsers(const QString& method,const QJsonObject& p,Pr
         }
         audit(requester,"USER_CREATE","USER",id,"SUCCESS",username);
         return QJsonObject{{"user",QJsonObject{{"id",id},{"username",username},{"displayName",displayName},
-            {"status","ACTIVE"},{"isRoot",false},{"authzVersion",1},{"permissions",QJsonArray{}},{"siteIds",QJsonArray{}}}}};
+            {"status","ACTIVE"},{"isRoot",false},{"authzVersion",1},{"mustChangePassword",true},
+            {"createdAt",ts},{"updatedAt",ts},{"permissions",QJsonArray{}},{"siteIds",QJsonArray{}}}}};
     }
     if(method=="user.permission.set"){
         const QString target=p.value("userId").toString();
@@ -284,6 +323,98 @@ QJsonObject DataStore::methodUsers(const QString& method,const QJsonObject& p,Pr
         if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","commit failed");return {};}
         audit(requester,"USER_SCOPE_SET","USER",target,"SUCCESS",QString::fromUtf8(QJsonDocument(sites).toJson(QJsonDocument::Compact)));
         return QJsonObject{{"updated",true},{"userId",target}};
+    }
+    if(method=="user.update"){
+        const QString target=p.value("userId").toString();
+        const QString displayName=p.value("displayName").toString().trimmed();
+        if(target.isEmpty()||displayName.isEmpty()||displayName.size()>64){
+            err(e,"BAD_REQUEST","userId and displayName (1-64 characters) are required");return {};
+        }
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"UPDATE app_user SET display_name=?,updated_at=? WHERE id=?",&s,nullptr)){
+            err(e,"INTERNAL","user update failed");return {};
+        }
+        sqlite3_bind_text(s,1,displayName.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,2,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,3,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool ok=sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(db_)==1;sqlite3_finalize(s);
+        if(!ok){err(e,"NOT_FOUND","user not found");return {};}
+        audit(requester,"USER_UPDATE","USER",target,"SUCCESS",displayName);
+        return QJsonObject{{"updated",true},{"userId",target},{"displayName",displayName}};
+    }
+    if(method=="user.status.set"){
+        const QString target=p.value("userId").toString();
+        const QString status=p.value("status").toString();
+        if(target.isEmpty()||(status!="ACTIVE"&&status!="DISABLED")){
+            err(e,"BAD_REQUEST","userId and status (ACTIVE or DISABLED) are required");return {};
+        }
+        sqlite3_stmt* lookup=nullptr;
+        if(!prepare(db_,"SELECT is_root FROM app_user WHERE id=?",&lookup,nullptr)){
+            err(e,"INTERNAL","user lookup failed");return {};
+        }
+        sqlite3_bind_text(lookup,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(lookup)!=SQLITE_ROW){sqlite3_finalize(lookup);err(e,"NOT_FOUND","user not found");return {};}
+        const bool targetIsRoot=sqlite3_column_int(lookup,0)==1;sqlite3_finalize(lookup);
+        if(targetIsRoot){err(e,"CONFLICT","root account cannot be disabled or re-enabled through user status");return {};}
+        if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){err(e,"INTERNAL","transaction failed");return {};}
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"UPDATE app_user SET status=?,authz_version=authz_version+1,updated_at=? WHERE id=?",&s,nullptr)){
+            exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","user status update failed");return {};
+        }
+        sqlite3_bind_text(s,1,status.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,2,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,3,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool updated=sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(db_)==1;sqlite3_finalize(s);
+        if(!updated){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","user status update failed");return {};}
+        int revoked=0;
+        if(status=="DISABLED"){
+            if(prepare(db_,"DELETE FROM auth_session WHERE user_id=?",&s,nullptr)){
+                sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                sqlite3_step(s);revoked=sqlite3_changes(db_);sqlite3_finalize(s);
+            }
+        }
+        if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","commit failed");return {};}
+        audit(requester,"USER_STATUS_SET","USER",target,"SUCCESS",status);
+        return QJsonObject{{"updated",true},{"userId",target},{"status",status},{"sessionsRevoked",revoked}};
+    }
+    if(method=="user.password.reset"){
+        const QString target=p.value("userId").toString();
+        const QString password=p.value("password").toString();
+        const bool requireChange=p.value("requireChange").toBool(true);
+        if(target.isEmpty()||password.size()<12||password.size()>128){
+            err(e,"BAD_REQUEST","userId and a 12-128 character password are required");return {};
+        }
+        sqlite3_stmt* lookup=nullptr;
+        if(!prepare(db_,"SELECT is_root FROM app_user WHERE id=?",&lookup,nullptr)){
+            err(e,"INTERNAL","user lookup failed");return {};
+        }
+        sqlite3_bind_text(lookup,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(sqlite3_step(lookup)!=SQLITE_ROW){sqlite3_finalize(lookup);err(e,"NOT_FOUND","user not found");return {};}
+        const bool targetIsRoot=sqlite3_column_int(lookup,0)==1;sqlite3_finalize(lookup);
+        if(targetIsRoot){
+            err(e,"CONFLICT","root password must be changed by root through self-service");return {};
+        }
+        const QString hash=fgPasswordHash(password);
+        if(hash.isEmpty()){err(e,"INTERNAL","password hash failed");return {};}
+        if(!exec(db_,"BEGIN IMMEDIATE;",nullptr)){err(e,"INTERNAL","transaction failed");return {};}
+        sqlite3_stmt* s=nullptr;
+        if(!prepare(db_,"UPDATE app_user SET password_hash=?,must_change_password=?,authz_version=authz_version+1,updated_at=? WHERE id=?",&s,nullptr)){
+            exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","password reset failed");return {};
+        }
+        sqlite3_bind_text(s,1,hash.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_int(s,2,requireChange?1:0);
+        sqlite3_bind_text(s,3,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        sqlite3_bind_text(s,4,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        const bool updated=sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(db_)==1;sqlite3_finalize(s);
+        if(!updated){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","password reset failed");return {};}
+        int revoked=0;
+        if(prepare(db_,"DELETE FROM auth_session WHERE user_id=?",&s,nullptr)){
+            sqlite3_bind_text(s,1,target.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_step(s);revoked=sqlite3_changes(db_);sqlite3_finalize(s);
+        }
+        if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","commit failed");return {};}
+        audit(requester,"USER_PASSWORD_RESET","USER",target,"SUCCESS",requireChange?"must-change":"reset");
+        return QJsonObject{{"updated",true},{"userId",target},{"mustChangePassword",requireChange},{"sessionsRevoked",revoked}};
     }
     err(e,"BAD_REQUEST","unknown user method");return {};
 }

@@ -635,6 +635,228 @@ bool testSituationEvents(DataStore& store, const TopologyIds& ids) {
     return require(briefFound, QStringLiteral("agent event brief not listed"));
 }
 
+bool testUserManagement(DataStore& store) {
+    const QJsonObject created = dispatchOk(store, QStringLiteral("user.create"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("username"), QStringLiteral("reset-target")},
+                    {QStringLiteral("displayName"), QStringLiteral("Reset Target")},
+                    {QStringLiteral("password"), QStringLiteral("InitialPassword123!")}});
+    const QString userId = created.value(QStringLiteral("user")).toObject()
+                               .value(QStringLiteral("id")).toString();
+    if (!require(!userId.isEmpty(), QStringLiteral("user.create failed"))) return false;
+
+    const QJsonObject listed = dispatchOk(store, QStringLiteral("user.list"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")}});
+    bool listedWithFlag = false;
+    for (const QJsonValue& value : listed.value(QStringLiteral("users")).toArray()) {
+        const QJsonObject item = value.toObject();
+        if (item.value(QStringLiteral("id")).toString() == userId
+            && item.value(QStringLiteral("mustChangePassword")).toBool()
+            && item.contains(QStringLiteral("createdAt"))) {
+            listedWithFlag = true;
+        }
+    }
+    if (!require(listedWithFlag, QStringLiteral("user.list missing mustChangePassword metadata"))) {
+        return false;
+    }
+
+    const QJsonObject updated = dispatchOk(store, QStringLiteral("user.update"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("userId"), userId},
+                    {QStringLiteral("displayName"), QStringLiteral("Reset Target Updated")}});
+    if (!require(updated.value(QStringLiteral("displayName")).toString()
+                     == QStringLiteral("Reset Target Updated"),
+                 QStringLiteral("user.update failed"))) {
+        return false;
+    }
+
+    // Non-root cannot manage users.
+    if (!expectError(store, QStringLiteral("user.update"),
+            QJsonObject{{QStringLiteral("requesterUserId"), userId},
+                        {QStringLiteral("userId"), userId},
+                        {QStringLiteral("displayName"), QStringLiteral("Self Update")}},
+            QStringLiteral("FORBIDDEN"), QStringLiteral("non-root user update"))) {
+        return false;
+    }
+
+    // Root cannot be disabled or reset through admin endpoints.
+    if (!expectError(store, QStringLiteral("user.status.set"),
+            QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                        {QStringLiteral("userId"), QStringLiteral("user-root")},
+                        {QStringLiteral("status"), QStringLiteral("DISABLED")}},
+            QStringLiteral("CONFLICT"), QStringLiteral("disable root"))) {
+        return false;
+    }
+    if (!expectError(store, QStringLiteral("user.password.reset"),
+            QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                        {QStringLiteral("userId"), QStringLiteral("user-root")},
+                        {QStringLiteral("password"), QStringLiteral("RootResetPassword123!")}},
+            QStringLiteral("CONFLICT"), QStringLiteral("admin reset root password"))) {
+        return false;
+    }
+
+    // Admin resets forgotten password; sessions are revoked and change is forced.
+    const QString temporaryPassword = QStringLiteral("TemporaryPassword123!");
+    const QJsonObject reset = dispatchOk(store, QStringLiteral("user.password.reset"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("userId"), userId},
+                    {QStringLiteral("password"), temporaryPassword},
+                    {QStringLiteral("requireChange"), true}});
+    if (!require(reset.value(QStringLiteral("updated")).toBool()
+                     && reset.value(QStringLiteral("mustChangePassword")).toBool(),
+                 QStringLiteral("admin password reset failed"))) {
+        return false;
+    }
+    if (!expectError(store, QStringLiteral("auth.login"),
+            QJsonObject{{QStringLiteral("username"), QStringLiteral("reset-target")},
+                        {QStringLiteral("password"), QStringLiteral("InitialPassword123!")}},
+            QStringLiteral("UNAUTHORIZED"), QStringLiteral("old password after reset"))) {
+        return false;
+    }
+    const QJsonObject loginAfterReset = dispatchOk(store, QStringLiteral("auth.login"),
+        QJsonObject{{QStringLiteral("username"), QStringLiteral("reset-target")},
+                    {QStringLiteral("password"), temporaryPassword}});
+    if (!require(loginAfterReset.value(QStringLiteral("user")).toObject()
+                     .value(QStringLiteral("mustChangePassword")).toBool(),
+                 QStringLiteral("reset login did not require password change"))) {
+        return false;
+    }
+
+    // Self-service change password: wrong current rejected, correct current accepted.
+    if (!expectError(store, QStringLiteral("auth.change_password"),
+            QJsonObject{{QStringLiteral("requesterUserId"), userId},
+                        {QStringLiteral("currentPassword"), QStringLiteral("WrongPassword123!")},
+                        {QStringLiteral("newPassword"), QStringLiteral("ChangedPassword456!")}},
+            QStringLiteral("UNAUTHORIZED"), QStringLiteral("change password wrong current"))) {
+        return false;
+    }
+    const QString finalPassword = QStringLiteral("ChangedPassword456!");
+    const QJsonObject changed = dispatchOk(store, QStringLiteral("auth.change_password"),
+        QJsonObject{{QStringLiteral("requesterUserId"), userId},
+                    {QStringLiteral("currentPassword"), temporaryPassword},
+                    {QStringLiteral("newPassword"), finalPassword}});
+    if (!require(changed.value(QStringLiteral("updated")).toBool()
+                     && changed.value(QStringLiteral("reauthRequired")).toBool(),
+                 QStringLiteral("self password change failed"))) {
+        return false;
+    }
+    const QJsonObject loginAfterChange = dispatchOk(store, QStringLiteral("auth.login"),
+        QJsonObject{{QStringLiteral("username"), QStringLiteral("reset-target")},
+                    {QStringLiteral("password"), finalPassword}});
+    if (!require(!loginAfterChange.value(QStringLiteral("user")).toObject()
+                     .value(QStringLiteral("mustChangePassword")).toBool(),
+                 QStringLiteral("password change did not clear mustChangePassword"))) {
+        return false;
+    }
+
+    // Disable user revokes access; re-enable restores it.
+    const QJsonObject disabled = dispatchOk(store, QStringLiteral("user.status.set"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("userId"), userId},
+                    {QStringLiteral("status"), QStringLiteral("DISABLED")}});
+    if (!require(disabled.value(QStringLiteral("status")).toString() == QStringLiteral("DISABLED"),
+                 QStringLiteral("user disable failed"))) {
+        return false;
+    }
+    if (!expectError(store, QStringLiteral("auth.login"),
+            QJsonObject{{QStringLiteral("username"), QStringLiteral("reset-target")},
+                        {QStringLiteral("password"), finalPassword}},
+            QStringLiteral("UNAUTHORIZED"), QStringLiteral("disabled user login"))) {
+        return false;
+    }
+    dispatchOk(store, QStringLiteral("user.status.set"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("userId"), userId},
+                    {QStringLiteral("status"), QStringLiteral("ACTIVE")}});
+    return true;
+}
+
+bool testIncidentAssist(DataStore& store) {
+    const QJsonObject ingested = dispatchOk(store, QStringLiteral("event.ingest"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("channelId"), QStringLiteral("ch-1")},
+                    {QStringLiteral("sourceType"), QStringLiteral("camera")},
+                    {QStringLiteral("sourceId"), QStringLiteral("dev-ch1")},
+                    {QStringLiteral("eventType"), QStringLiteral("intrusion")},
+                    {QStringLiteral("severity"), QStringLiteral("high")},
+                    {QStringLiteral("dedupKey"), QStringLiteral("assist-selftest-dedup")},
+                    {QStringLiteral("payload"), QJsonObject{{QStringLiteral("zone"), QStringLiteral("east-gate")}}}});
+    const QString eventId = ingested.value(QStringLiteral("eventId")).toString();
+    if (!require(!eventId.isEmpty(), QStringLiteral("event.ingest failed for incident assist"))) {
+        return false;
+    }
+    const QJsonObject created = dispatchOk(store, QStringLiteral("incident.create"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("eventId"), eventId},
+                    {QStringLiteral("channelId"), QStringLiteral("ch-1")},
+                    {QStringLiteral("title"), QStringLiteral("东门区域入侵告警")},
+                    {QStringLiteral("description"), QStringLiteral("模拟东门区域检测到人员入侵")},
+                    {QStringLiteral("severity"), QStringLiteral("high")},
+                    {QStringLiteral("idempotencyKey"), QStringLiteral("assist-selftest-incident")}});
+    const QString incidentId = created.value(QStringLiteral("id")).toString();
+    if (!require(!incidentId.isEmpty(), QStringLiteral("incident.create failed for assist"))) {
+        return false;
+    }
+
+    const QJsonObject assist = dispatchOk(store, QStringLiteral("incident.assist"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("incidentId"), incidentId}});
+    const QJsonObject summary = assist.value(QStringLiteral("summary")).toObject();
+    if (!require(!summary.value(QStringLiteral("text")).toString().trimmed().isEmpty()
+                     && !summary.value(QStringLiteral("source")).toString().isEmpty(),
+                 QStringLiteral("incident assist summary is empty"))) {
+        return false;
+    }
+    if (!require(assist.value(QStringLiteral("suggestions")).toArray().size() >= 2
+                     && !assist.value(QStringLiteral("disclosure")).toString().isEmpty(),
+                 QStringLiteral("incident assist suggestions or disclosure missing"))) {
+        return false;
+    }
+    bool foundSelfNode = false;
+    for (const QJsonValue& value : assist.value(QStringLiteral("relatedNodes")).toArray()) {
+        const QJsonObject node = value.toObject();
+        if (node.value(QStringLiteral("id")).toString() == QStringLiteral("node-device-dev-ch1")
+            && node.value(QStringLiteral("relation")).toString() == QStringLiteral("SELF")) {
+            foundSelfNode = true;
+        }
+    }
+    if (!require(foundSelfNode, QStringLiteral("incident assist missing related topology node"))) {
+        return false;
+    }
+    bool foundEvent = false;
+    for (const QJsonValue& value : assist.value(QStringLiteral("relatedEvents")).toArray()) {
+        if (value.toObject().value(QStringLiteral("eventType")).toString()
+            == QStringLiteral("INCIDENT_CREATED")) {
+            foundEvent = true;
+        }
+    }
+    if (!require(foundEvent, QStringLiteral("incident assist missing related situation event"))) {
+        return false;
+    }
+
+    // Assist must be read-only.
+    const QJsonObject detail = dispatchOk(store, QStringLiteral("incident.detail"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("incidentId"), incidentId}});
+    if (!require(detail.value(QStringLiteral("status")).toString() == QStringLiteral("OPEN"),
+                 QStringLiteral("incident.assist unexpectedly changed incident status"))) {
+        return false;
+    }
+
+    // Non-root without incident.view must be denied.
+    const QJsonObject outsider = dispatchOk(store, QStringLiteral("user.create"),
+        QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
+                    {QStringLiteral("username"), QStringLiteral("assist-outsider")},
+                    {QStringLiteral("displayName"), QStringLiteral("Assist Outsider")},
+                    {QStringLiteral("password"), QStringLiteral("OutsiderPassword123!")}});
+    const QString outsiderId = outsider.value(QStringLiteral("user")).toObject()
+                                   .value(QStringLiteral("id")).toString();
+    return expectError(store, QStringLiteral("incident.assist"),
+        QJsonObject{{QStringLiteral("requesterUserId"), outsiderId},
+                    {QStringLiteral("incidentId"), incidentId}},
+        QStringLiteral("FORBIDDEN"), QStringLiteral("incident assist permission"));
+}
+
 bool testExportImport(DataStore& store, const QString& rootDir, TopologyIds& ids) {
     const QJsonObject exported = dispatchOk(store, QStringLiteral("topology.export"),
         QJsonObject{{QStringLiteral("requesterUserId"), QStringLiteral("user-root")},
@@ -739,6 +961,8 @@ int main(int argc, char** argv) {
         || !run("topology", [&] { return testTopology(store, ids); })
         || !run("connector", [&] { return testConnector(store, ids); })
         || !run("situation-events", [&] { return testSituationEvents(store, ids); })
+        || !run("user-management", [&] { return testUserManagement(store); })
+        || !run("incident-assist", [&] { return testIncidentAssist(store); })
         || !run("export-import", [&] { return testExportImport(store, temp.path(), ids); })) {
         return 1;
     }

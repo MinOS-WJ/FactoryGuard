@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { ArrowDown, Close, Connection, DataAnalysis, House, Lock, Menu, Monitor, Operation, Setting, User, Warning } from '@element-plus/icons-vue'
+import { api, errorMessage } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import PixelLogo from './PixelLogo.vue'
 import UserGlyph from './UserGlyph.vue'
@@ -16,6 +18,11 @@ let stopped = false
 const connectionState = ref<'connecting' | 'online' | 'offline'>('connecting')
 const navOpen = ref(false)
 const clock = ref(new Date())
+const passwordDialog = ref(false)
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const changingPassword = ref(false)
 const connectionText = computed(() => ({
   connecting: '实时连接中',
   online: '实时连接正常',
@@ -115,6 +122,51 @@ async function logout() {
   router.push('/login')
 }
 
+function openPasswordDialog() {
+  currentPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+  passwordDialog.value = true
+}
+
+async function submitPasswordChange() {
+  if (!currentPassword.value) {
+    ElMessage.warning('请输入当前密码')
+    return
+  }
+  if (newPassword.value.length < 12) {
+    ElMessage.warning('新密码至少需要 12 位')
+    return
+  }
+  if (newPassword.value !== confirmPassword.value) {
+    ElMessage.warning('两次输入的新密码不一致')
+    return
+  }
+  if (newPassword.value === currentPassword.value) {
+    ElMessage.warning('新密码不能与当前密码相同')
+    return
+  }
+  changingPassword.value = true
+  try {
+    await api('/api/auth/change-password', {
+      method: 'post',
+      data: { currentPassword: currentPassword.value, newPassword: newPassword.value },
+    })
+    passwordDialog.value = false
+    ElMessage.success('密码已修改，请使用新密码重新登录')
+    auth.context = null
+    await router.push('/login')
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    changingPassword.value = false
+  }
+}
+
+watch(() => auth.user?.mustChangePassword, (required) => {
+  if (required) openPasswordDialog()
+}, { immediate: true })
+
 watch(() => route.fullPath, closeNavigation)
 watch(navOpen, (open) => {
   document.body.classList.toggle('nav-open', open)
@@ -205,6 +257,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="top-actions">
+          <button v-if="auth.user?.mustChangePassword" type="button" class="must-change-chip" @click="openPasswordDialog">
+            首次登录需修改密码
+          </button>
           <div class="topbar-status" :class="connectionState">
             <i class="pulse-dot" :class="connectionState" />
             <span>{{ connectionText }}</span>
@@ -224,7 +279,8 @@ onBeforeUnmount(() => {
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="logout">退出登录</el-dropdown-item>
+                <el-dropdown-item @click="openPasswordDialog">修改密码</el-dropdown-item>
+                <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -232,5 +288,25 @@ onBeforeUnmount(() => {
       </header>
       <main class="content"><router-view /></main>
     </section>
+
+    <el-dialog v-model="passwordDialog" title="修改密码" width="440px" :show-close="!auth.user?.mustChangePassword" :close-on-click-modal="!auth.user?.mustChangePassword" :close-on-press-escape="!auth.user?.mustChangePassword" destroy-on-close>
+      <el-alert v-if="auth.user?.mustChangePassword" type="warning" :closable="false" show-icon title="请先修改初始或临时密码"
+        description="管理员创建账号或重置密码后，首次登录必须改为个人密码；修改成功后全部会话失效，需要使用新密码重新登录。" />
+      <el-form label-position="top" class="password-form">
+        <el-form-item label="当前密码">
+          <el-input v-model="currentPassword" type="password" show-password maxlength="128" autocomplete="current-password" />
+        </el-form-item>
+        <el-form-item label="新密码（至少 12 位）">
+          <el-input v-model="newPassword" type="password" show-password maxlength="128" autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item label="再次输入新密码">
+          <el-input v-model="confirmPassword" type="password" show-password maxlength="128" autocomplete="new-password" @keyup.enter="submitPasswordChange" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button v-if="!auth.user?.mustChangePassword" @click="passwordDialog = false">取消</el-button>
+        <el-button type="primary" :loading="changingPassword" @click="submitPasswordChange">确认修改</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>

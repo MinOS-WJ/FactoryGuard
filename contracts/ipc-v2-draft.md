@@ -308,10 +308,14 @@ supervisor CTest 至少覆盖：
 - `auth.login`
 - `auth.validate`
 - `auth.logout`
+- `auth.change_password`
 - `authz.catalog`
 - `authz.check`
 - `user.list`
 - `user.create`
+- `user.update`
+- `user.status.set`
+- `user.password.reset`
 - `user.permission.set`
 - `user.scope.set`
 
@@ -326,6 +330,7 @@ supervisor CTest 至少覆盖：
 - `event.ingest`
 - `incident.list`
 - `incident.detail`
+- `incident.assist`
 - `incident.create`
 - `incident.transition`
 - `incident.timeline`
@@ -334,6 +339,13 @@ supervisor CTest 至少覆盖：
 - `evidence.update`
 - `recording.segment.complete`
 - `media.timeline`
+
+用户管理与险情只读辅助摘要约束：
+
+- `user.list` 返回 `mustChangePassword`、`createdAt`、`updatedAt`，不得返回密码哈希。
+- `user.update`、`user.status.set`、`user.password.reset`、`user.permission.set`、`user.scope.set` 仅 root 可调用；root 账号不可通过管理员状态或重置密码接口停用/重置。
+- `user.password.reset` 只接受非 root 目标，默认 `requireChange=true`，撤销目标用户全部会话；`auth.change_password` 校验当前密码，新密码 12–128 位且不同于旧密码，成功后撤销全部会话。
+- `incident.assist` 只读聚合已有固定快照报告、`agent_event_brief`、规则建议、关联拓扑/场景与业务事件；不创建 AI 运行、不改变险情状态、不写通知或设备控制；返回事实引用与只读声明。
 
 Agent 固定快照持久化：
 

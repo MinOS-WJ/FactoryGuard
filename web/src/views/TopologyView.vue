@@ -47,6 +47,10 @@ const relationLabels: Record<string, string> = {
   DEPENDENCY: '依赖关系', EVIDENCE: '证据关联', CUSTOM: '自定义关联',
 }
 const directionLabels: Record<string, string> = { DIRECTED: '有向', UNDIRECTED: '无向' }
+const relationColors: Record<string, string> = {
+  PHYSICAL: '#2f7d6d', PROCESS: '#c98a2b', CONTROL: '#4d7c9a',
+  CO_LOCATED: '#7a6aa8', DEPENDENCY: '#b5563f', EVIDENCE: '#6b7f3a', CUSTOM: '#6d756a',
+}
 const statusLabels: Record<string, string> = {
   ONLINE: '在线', OFFLINE: '离线', DEGRADED: '异常', UNKNOWN: '未知',
   DISABLED: '已停用', PENDING: '待连接', FAILED: '失败',
@@ -77,42 +81,152 @@ const scenarioHighlight = computed(() => {
   return result
 })
 
-const nodeLayout = computed(() => nodes.value.map((node, index) => {
-  const pos = positions[node.id] || autoPosition(index)
+const NODE_W = 164
+const NODE_H = 64
+const CANVAS_MIN_W = 880
+
+function computeAutoPositions() {
+  const result: Record<string, { x: number; y: number }> = {}
+  const allIds = nodes.value.map((node) => node.id)
+  if (!allIds.length) return result
+  const known = new Set(allIds)
+  const assigned = new Set<string>()
+  const groups: string[][] = []
+
+  const scenariosBySize = [...scenarios.value].sort((a, b) => b.nodeIds.length - a.nodeIds.length)
+  for (const scenario of scenariosBySize) {
+    const ids = scenario.nodeIds.filter((id) => known.has(id) && !assigned.has(id))
+    if (!ids.length) continue
+    ids.forEach((id) => assigned.add(id))
+    groups.push(ids)
+  }
+  const rest = allIds.filter((id) => !assigned.has(id))
+  if (rest.length) groups.push(rest)
+
+  // 场景闭包作为地铁线路/PCB 干线；单条线路过长时拆成平行支路。
+  const lanes: string[][] = []
+  for (const group of groups) {
+    for (let index = 0; index < group.length; index += 5) lanes.push(group.slice(index, index + 5))
+  }
+
+  const anchors = [
+    { x: 24, y: 58, slope: 22, reverse: false },
+    { x: 520, y: 286, slope: -18, reverse: true },
+    { x: 40, y: 414, slope: 22, reverse: false },
+    { x: 540, y: 500, slope: -16, reverse: true },
+  ]
+  const maxX = CANVAS_MIN_W - 24 - NODE_W
+  lanes.forEach((ids, laneIndex) => {
+    const anchor = anchors[laneIndex] || {
+      x: 24, y: 58 + laneIndex * 120, slope: 18, reverse: laneIndex % 2 === 1,
+    }
+    const ordered = anchor.reverse ? [...ids].reverse() : ids
+    const count = ordered.length
+    let startX = anchor.x
+    let spacing = count > 1 ? Math.min(176, (maxX - startX) / (count - 1)) : 0
+    if (count > 1 && spacing < 96) {
+      startX = 24
+      spacing = Math.min(176, (maxX - startX) / (count - 1))
+    }
+    ordered.forEach((id, index) => {
+      const centerOffset = index - (count - 1) / 2
+      result[id] = {
+        x: Math.round(startX + index * spacing),
+        y: Math.round(anchor.y + centerOffset * anchor.slope),
+      }
+    })
+  })
+  return result
+}
+
+const autoLayout = computed(() => computeAutoPositions())
+const nodeLayout = computed(() => nodes.value.map((node) => {
+  const pos = positions[node.id] || autoLayout.value[node.id] || { x: 24, y: 58 }
   return { node, x: pos.x, y: pos.y }
 }))
 
 const canvasSize = computed(() => {
-  let maxX = 880
-  let maxY = 500
+  let maxX = CANVAS_MIN_W
+  let maxY = 540
   for (const item of nodeLayout.value) {
-    maxX = Math.max(maxX, item.x + 300)
-    maxY = Math.max(maxY, item.y + 180)
+    maxX = Math.max(maxX, item.x + NODE_W + 28)
+    maxY = Math.max(maxY, item.y + NODE_H + 32)
   }
   return { width: maxX, height: maxY }
 })
 
 const nodeCenters = computed(() => {
   const map = new Map<string, { x: number; y: number }>()
-  for (const item of nodeLayout.value) map.set(item.node.id, { x: item.x + 110, y: item.y + 42 })
+  for (const item of nodeLayout.value) map.set(item.node.id, { x: item.x + NODE_W / 2, y: item.y + NODE_H / 2 })
   return map
 })
+
+function octilinearRoute(from: { x: number; y: number }, to: { x: number; y: number }) {
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const adx = Math.abs(dx)
+  const ady = Math.abs(dy)
+  const sx = dx >= 0 ? 1 : -1
+  const sy = dy >= 0 ? 1 : -1
+  if (adx < 10 || ady < 10) {
+    return {
+      path: `M ${from.x} ${from.y} L ${to.x} ${to.y}`,
+      labelX: (from.x + to.x) / 2,
+      labelY: (from.y + to.y) / 2 - 8,
+      bends: [] as { x: number; y: number }[],
+    }
+  }
+  if (adx >= ady) {
+    const lead = (adx - ady) / 2
+    const x1 = from.x + sx * lead
+    const x2 = x1 + sx * ady
+    return {
+      path: `M ${from.x} ${from.y} L ${x1} ${from.y} L ${x2} ${to.y} L ${to.x} ${to.y}`,
+      labelX: (x1 + x2) / 2,
+      labelY: (from.y + to.y) / 2 - 9,
+      bends: [{ x: x1, y: from.y }, { x: x2, y: to.y }],
+    }
+  }
+  const lead = (ady - adx) / 2
+  const y1 = from.y + sy * lead
+  const y2 = y1 + sy * adx
+  return {
+    path: `M ${from.x} ${from.y} L ${from.x} ${y1} L ${to.x} ${y2} L ${to.x} ${to.y}`,
+    labelX: (from.x + to.x) / 2 + 10,
+    labelY: (y1 + y2) / 2,
+    bends: [{ x: from.x, y: y1 }, { x: to.x, y: y2 }],
+  }
+}
 
 const edgeLines = computed(() => edges.value.map((edge) => {
   const source = nodeCenters.value.get(edge.sourceNodeId)
   const target = nodeCenters.value.get(edge.targetNodeId)
   if (!source || !target) return null
+  const route = octilinearRoute(source, target)
   return {
     edge,
-    x1: source.x, y1: source.y, x2: target.x, y2: target.y,
-    mx: (source.x + target.x) / 2, my: (source.y + target.y) / 2 - 6,
+    path: route.path,
+    bends: route.bends,
+    mx: route.labelX,
+    my: route.labelY,
+    color: relationColors[edge.relationType] || relationColors.CUSTOM,
+    dashed: edge.relationType === 'DEPENDENCY' || edge.relationType === 'EVIDENCE',
   }
 }).filter((item): item is NonNullable<typeof item> => Boolean(item)))
 
-function autoPosition(index: number) {
-  const column = index % 4
-  const row = Math.floor(index / 4)
-  return { x: 36 + column * 268, y: 36 + row * 176 }
+function nodeAccent(nodeId: string) {
+  const edge = edges.value.find((item) => item.sourceNodeId === nodeId || item.targetNodeId === nodeId)
+  return edge ? (relationColors[edge.relationType] || relationColors.CUSTOM) : '#9aa49a'
+}
+
+async function autoArrange() {
+  if (!canManage.value || !nodes.value.length) return
+  const layout = computeAutoPositions()
+  for (const node of nodes.value) {
+    if (layout[node.id]) positions[node.id] = layout[node.id]
+  }
+  await saveLayout()
+  ElMessage.success('已按地铁线路图 / PCB 走线风格自动排布')
 }
 
 function syncPositions() {
@@ -123,7 +237,7 @@ function syncPositions() {
     if (typeof node.layoutX === 'number' && typeof node.layoutY === 'number') {
       positions[node.id] = { x: node.layoutX, y: node.layoutY }
     } else {
-      positions[node.id] = autoPosition(current.indexOf(node))
+      positions[node.id] = autoLayout.value[node.id] || { x: 24, y: 58 }
     }
   }
   for (const key of Object.keys(positions)) {
@@ -920,6 +1034,7 @@ onBeforeUnmount(() => {
         <el-button v-if="canConnectorView" :icon="Cpu" @click="openConnectorDialog">连接器</el-button>
         <el-button v-if="canManage" :icon="Download" @click="exportNetwork">导出配置</el-button>
         <el-button v-if="canManage" :icon="Upload" @click="triggerImport">导入配置</el-button>
+        <el-button v-if="canManage" :icon="Aim" @click="autoArrange">自动排布</el-button>
         <el-button :icon="Refresh" @click="loadGraph()">刷新</el-button>
         <input ref="importInput" class="topology-import-input" type="file" accept="application/json,.json" @change="onImportFile" />
       </div>
@@ -932,11 +1047,10 @@ onBeforeUnmount(() => {
             <span>网络视图</span>
             <small>拖动节点调整布局 · 点击节点查看视频/遥测预览 · 场景闭包以高亮表示</small>
           </div>
-          <div class="topology-legend">
-            <span><i class="topology-dot ONLINE" />在线</span>
-            <span><i class="topology-dot DEGRADED" />异常</span>
-            <span><i class="topology-dot OFFLINE" />离线</span>
-            <span><i class="topology-dot UNKNOWN" />未知</span>
+          <div class="topology-legend topology-relation-legend">
+            <span v-for="(color, key) in relationColors" :key="key">
+              <i class="topology-legend-line" :style="{ background: color }" />{{ relationLabels[key] || key }}
+            </span>
           </div>
         </div>
 
@@ -960,9 +1074,11 @@ onBeforeUnmount(() => {
                 :class="{ selected: line.edge.id === selectedEdgeId }"
                 @click.stop="selectEdge(line.edge.id)"
               >
-                <line :x1="line.x1" :y1="line.y1" :x2="line.x2" :y2="line.y2" class="topology-edge-hit" />
-                <line :x1="line.x1" :y1="line.y1" :x2="line.x2" :y2="line.y2" class="topology-edge-line" />
-                <text :x="line.mx" :y="line.my" class="topology-edge-label" text-anchor="middle">
+                <path :d="line.path" class="topology-edge-hit" />
+                <path :d="line.path" class="topology-trace-shadow" />
+                <path :d="line.path" class="topology-edge-line" :class="{ dashed: line.dashed }" :style="{ stroke: line.color }" />
+                <circle v-for="(point, index) in line.bends" :key="`${line.edge.id}-via-${index}`" :cx="point.x" :cy="point.y" r="3.4" class="topology-edge-via" :style="{ fill: line.color }" />
+                <text :x="line.mx" :y="line.my" class="topology-edge-label" :style="{ fill: line.color }" text-anchor="middle">
                   {{ relationLabels[line.edge.relationType] || line.edge.relationType }}
                 </text>
               </g>
@@ -977,7 +1093,7 @@ onBeforeUnmount(() => {
                 'scenario-member': scenarioHighlight.has(item.node.id),
                 'scenario-dim': scenarioHighlight.size > 0 && !scenarioHighlight.has(item.node.id),
               }"
-              :style="{ left: `${item.x}px`, top: `${item.y}px` }"
+              :style="{ left: `${item.x}px`, top: `${item.y}px`, '--node-accent': nodeAccent(item.node.id) }"
               role="button"
               tabindex="0"
               :aria-label="`${nodeKindLabels[item.node.nodeKind] || item.node.nodeKind} ${item.node.displayName}`"
@@ -985,7 +1101,7 @@ onBeforeUnmount(() => {
               @keydown.enter="selectNode(item.node.id)"
             >
               <div class="topology-node-head">
-                <span class="topology-node-kind">{{ nodeKindLabels[item.node.nodeKind] || item.node.nodeKind }}</span>
+                <span class="topology-node-kind"><i class="topology-node-station" />{{ nodeKindLabels[item.node.nodeKind] || item.node.nodeKind }}</span>
                 <i class="topology-dot" :class="item.node.status" />
               </div>
               <b class="topology-node-name">{{ item.node.displayName }}</b>

@@ -1,6 +1,6 @@
 # FactoryGuard HTTP/WebSocket API v2 Draft
 
-- 状态：`PARTIAL IMPLEMENTATION / DRAFT`；3.1 Phase 1 Source/Ingress 与 Phase 2 遥测/规则路由为 `IMPLEMENTED / PHASE 1–2`，Phase 3+ 统一险情、人工上报和 AI 辅助路由为 `TARGET / NOT IMPLEMENTED`
+- 状态：`PARTIAL IMPLEMENTATION / DRAFT`；3.1 Phase 1 Source/Ingress 与 Phase 2 遥测/规则路由为 `IMPLEMENTED / PHASE 1–2`；控制台用户管理、自助改密、拓扑展示与险情只读辅助摘要增量已实现；Phase 3+ 统一险情、人工上报和 Phase 5 无状态 AI 辅助路由仍为 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`http/v2`
 - 冻结日期：2026-11-30
 - 提供者：`fg-core`
@@ -28,6 +28,7 @@
 | POST | `/api/bootstrap/root` | one-time setup header + runtime bootstrap key |
 | POST | `/api/auth/login` | public |
 | POST | `/api/auth/logout` | authenticated |
+| POST | `/api/auth/change-password` | authenticated (self-service) |
 | GET | `/api/me` | authenticated |
 | GET | `/api/sites` | authenticated; scoped |
 | GET | `/api/system/integrity` | root |
@@ -63,6 +64,7 @@ HLS 响应：
 | POST | `/api/events/ingest` | root 或 simulator HMAC |
 | GET | `/api/incidents` | `incident.view` + scope |
 | GET | `/api/incidents/{id}` | `incident.view` + scope |
+| GET | `/api/incidents/{id}/assist` | `incident.view` + scope; read-only summary/suggestions |
 | POST | `/api/incidents/{id}/actions` | action-specific permission |
 | GET | `/api/incidents/{id}/evidence/{clipId}` | `evidence.view` + `evidence.export` + scope |
 | GET | `/api/incidents/{id}/evidence/{clipId}/download` | `evidence.view` + `evidence.export` + scope |
@@ -81,6 +83,9 @@ HLS 响应：
 | --- | --- | --- |
 | GET | `/api/users` | root |
 | POST | `/api/users` | root |
+| PUT | `/api/users/{id}` | root; display name only |
+| POST | `/api/users/{id}/status` | root; ACTIVE/DISABLED, root protected |
+| POST | `/api/users/{id}/reset-password` | root; non-root only, revokes sessions |
 | GET | `/api/permissions` | root |
 | GET | `/api/users/{id}/permissions` | root |
 | PUT | `/api/users/{id}/permissions` | root |
@@ -92,9 +97,13 @@ HLS 响应：
 - 不存在角色表、角色模板或由角色隐式派生的权限。
 - `ops.server.view` 不参与预览授权；预览使用 `media.preview.view` + 场所范围。
 - 证据查看与证据导出分离，下载必须同时具备 `evidence.view` 和 `evidence.export`。
-- `POST /api/users`、两个 `PUT` 路由必须校验会话、CSRF、root 身份，并由
-  `fg-core` 注入真实 `requesterUserId`；浏览器不得提供或覆盖该字段。
+- `POST /api/users`、用户更新/状态/密码重置/权限/场所范围路由必须校验会话、CSRF、root 身份，并由 `fg-core` 注入真实 `requesterUserId`；浏览器不得提供或覆盖该字段。
 - 非 root 用户写请求一律返回 `403`，不得把权限判断只留给下游模块。
+- root 账号不可通过管理员状态或重置密码路由停用/重置；root 只能通过 `/api/auth/change-password` 自助改密。
+- `POST /api/auth/change-password` 校验当前密码，新密码 12–128 位且不得与当前密码相同；成功后撤销该用户全部会话并清除 `fg_session`/`fg_csrf` Cookie。
+- `POST /api/users/{id}/reset-password` 用于用户忘记密码场景：由 root 设置临时密码，默认 `requireChange=true`，撤销该用户全部会话；用户下次登录必须改密。
+- `GET /api/users` 返回 `mustChangePassword`、`createdAt`、`updatedAt` 供管理界面展示；不得返回密码哈希或任何秘密。
+- `GET /api/incidents/{id}/assist` 只读聚合已有固定快照报告、事件摘要、规则建议、关联拓扑/场景/业务事件；不创建 AI 运行、不自动改变险情状态、不发送通知或控制设备，不是 Phase 5 `ai.incident.assess` 已实现声明。
 
 ## 6. 运维
 
@@ -353,7 +362,7 @@ Phase 2 约束：
 
 ### 11.4 人工上报与 AI 辅助（TARGET / NOT IMPLEMENTED）
 
-以下路由属于 Phase 4–5 目标，当前产品不提供这些接口。
+以下路由属于 Phase 4–5 目标，当前产品不提供这些接口。`GET /api/incidents/{id}/assist` 是既有报告的只读汇总，不属于本节目标 AI 运行接口。
 
 | Method | Path | 权限 | 说明 |
 | --- | --- | --- | --- |

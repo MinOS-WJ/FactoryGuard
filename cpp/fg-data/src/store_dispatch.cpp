@@ -124,7 +124,7 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
         if(method=="auth.login") return methodAuthLogin(params,e);
         if(method=="auth.validate") return methodAuthValidate(params,e);
         if(method=="auth.logout") return methodAuthLogout(params,e);
-        if(method=="auth.context" || method.startsWith("authz.")) return methodAuthz(method,params,e);
+        if(method=="auth.context" || method=="auth.change_password" || method.startsWith("authz.")) return methodAuthz(method,params,e);
         if(method.startsWith("user.")) return methodUsers(method,params,e);
         if(method == "topology.graph.query" || method == "topology.node.upsert"
            || method == "topology.node.update" || method == "topology.layout.save"

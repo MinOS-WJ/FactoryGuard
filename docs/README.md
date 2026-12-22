@@ -63,7 +63,7 @@
 - `../contracts/README.md`：3.0 当前契约、历史 v1 契约与 3.1 阶段契约索引。
 - `../contracts/ingress-v1.md`、`../contracts/source-type-v1.md`：Phase 1 已实现契约（Ingress 的 Phase 2 规范化扩展已同步）。
 - `../contracts/telemetry-v1.md`、`../contracts/risk-rule-v1.md`：Phase 2 后端已实现契约；Phase 3 Incident 关联和 Phase 5 AI validator 仍为 `TARGET / NOT IMPLEMENTED`。
-- `../contracts/incident-assist-v1.md`：Phase 3+ 统一险情、多源证据、人工上报和无状态 AI 辅助目标契约，仍为 `DRAFT / TARGET / NOT IMPLEMENTED`。
+- `../contracts/incident-assist-v1.md`：Phase 3+ 统一险情、多源证据、人工上报和无状态 AI 辅助目标契约，仍为 `DRAFT / TARGET / NOT IMPLEMENTED`；控制台已提供只读 `incident.assist` 汇总，不代表 Phase 5 已实现。
 - `../contracts/ipc-v2-draft.md`：v2 星型 IPC 及第 12 节 3.1 阶段方法。
 - `../contracts/http-api-v2-draft.md`：v2 fg-core HTTP/WebSocket 及第 11 节 3.1 阶段路由。
 - `../contracts/agent-snapshot-v1.md`：3.0 固定快照 Agent 契约。

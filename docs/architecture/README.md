@@ -4,7 +4,7 @@
 > 修订日期：2026-12-18
 > 当前分支：`develop`（FactoryGuard 3.1 活跃开发）
 > 3.0 归档：`master:3.0/`（源提交 `735c90a6daa3a598f409e15e2176f448cb6e7001`）
-> 当前状态：3.1 Phase 1（8 进程、Source/Ingress、fg-data V2 迁移和 fg-agent 独立）与 Phase 2（V3 迁移、遥测、标准事件暂存、确定性规则、状态恢复和触发去重）已完成并通过门禁；Phase 3 尚未开始。3.0 的短时视频主链和已有验证记录保留为历史基线；两小时稳定性、真实摄像头、mTLS 客户端证书、Source 管理 UI、统一险情和 AI 辅助仍未通过
+> 当前状态：3.1 Phase 1（8 进程、Source/Ingress、fg-data V2 迁移和 fg-agent 独立）与 Phase 2（V3 迁移、遥测、标准事件暂存、确定性规则、状态恢复和触发去重）已完成并通过门禁；控制台拓扑/安全态势/用户管理/险情工作台增量已完成并通过本轮验证；Phase 3 尚未开始。3.0 的短时视频主链和已有验证记录保留为历史基线；两小时稳定性、真实摄像头、mTLS 客户端证书、Source 管理 UI、统一险情和 Phase 5 AI 辅助仍未通过
 
 `docs/architecture/` 不是一组互相复述的长文档，而是按决策、业务、状态、安全、部署和实施计划分工。发生冲突时，按本文第 2 节的职责边界选择唯一事实来源。
 
@@ -17,12 +17,13 @@
 3. [`FactoryGuard_智守3.1_SQLite迁移设计.md`](FactoryGuard_智守3.1_SQLite迁移设计.md)：Phase 1/2 前向迁移、迁移前备份、事务化迁移、旧表调整、校验、回滚测试和保留策略。
 4. [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)：Phase 1 实际实现、CTest/黑盒/回归验证结果和未实现项。
 5. [`FactoryGuard_智守3.1_Phase2实现与验证.md`](FactoryGuard_智守3.1_Phase2实现与验证.md)：Phase 2 遥测、标准事件、规则、恢复、去重、HTTP 编排和门禁证据。
-6. [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)：Phase 0 历史产出、基线验证结果和 Phase 1 入口。
-7. [`FactoryGuard_智守3.1_Ubuntu部署设计.md`](FactoryGuard_智守3.1_Ubuntu部署设计.md)：Ubuntu 26.04 八进程预编译 tar.gz、systemd、备份卸载和阶段边界。
-8. [`FactoryGuard_智守3.1_Linux平台支持基线.md`](FactoryGuard_智守3.1_Linux平台支持基线.md)：3.1 发布目标、八模块源码兼容基线和二进制 ABI 边界。
-9. [`contracts/README.md`](../../contracts/README.md)：3.0 历史/当前契约、Phase 1/2 已实现条目和 Phase 3+ `DRAFT / TARGET / NOT IMPLEMENTED` 契约索引。
-10. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
-11. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
+6. [`FactoryGuard_智守3.1_控制台增量验证.md`](FactoryGuard_智守3.1_控制台增量验证.md)：2026-12-22 拓扑、安全态势、用户管理和险情工作台增量及验证记录。
+7. [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)：Phase 0 历史产出、基线验证结果和 Phase 1 入口。
+8. [`FactoryGuard_智守3.1_Ubuntu部署设计.md`](FactoryGuard_智守3.1_Ubuntu部署设计.md)：Ubuntu 26.04 八进程预编译 tar.gz、systemd、备份卸载和阶段边界。
+9. [`FactoryGuard_智守3.1_Linux平台支持基线.md`](FactoryGuard_智守3.1_Linux平台支持基线.md)：3.1 发布目标、八模块源码兼容基线和二进制 ABI 边界。
+10. [`contracts/README.md`](../../contracts/README.md)：3.0 历史/当前契约、Phase 1/2 已实现条目和 Phase 3+ `DRAFT / TARGET / NOT IMPLEMENTED` 契约索引。
+11. [`ADR-001-pure-cpp-backend.md`](ADR-001-pure-cpp-backend.md)：纯 C++ 总分结构决策、替代方案和后果。
+12. [`../decisions/README.md`](../decisions/README.md)：结构决议、理由、证据边界和替代方案。
 
 ### 3.0 历史实现与归档参考
 

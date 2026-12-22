@@ -111,6 +111,9 @@ export interface PermissionDefinition {
 export interface ManagedUser extends User {
   status: string
   authzVersion: number
+  mustChangePassword?: boolean
+  createdAt?: string
+  updatedAt?: string
   permissions: string[]
   siteIds: string[]
 }
@@ -423,4 +426,60 @@ export interface SituationEvent {
   reason: string
   payload: Record<string, unknown>
   createdAt: string
+}
+
+export interface IncidentAssistSuggestion {
+  text: string
+  source: 'agent' | 'rules' | string
+  factIds?: string[]
+}
+
+export interface IncidentAssistHypothesis {
+  text: string
+  source: 'agent' | 'rules' | string
+}
+
+export interface IncidentAssistEvent {
+  seq: number
+  eventType: string
+  entityId: string
+  severity: string
+  reason: string
+  createdAt: string
+}
+
+export interface IncidentAssistNode {
+  id: string
+  displayName: string
+  nodeKind: string
+  status: string
+  relation: string
+}
+
+export interface IncidentAssistScenario {
+  id: string
+  name: string
+  remark: string
+  color: string
+}
+
+export interface IncidentAssist {
+  incidentId: string
+  siteId: string
+  generatedAt: string
+  summary: {
+    text: string
+    source: 'agent_event_brief' | 'agent_report' | 'rules' | string
+    generatedBy: 'llm' | 'rules' | string
+    reportId: string
+    publishedAt: string
+    riskLevel: string
+  }
+  suggestions: IncidentAssistSuggestion[]
+  hypotheses: IncidentAssistHypothesis[]
+  citations: AgentCitation[]
+  relatedEvents: IncidentAssistEvent[]
+  relatedNodes: IncidentAssistNode[]
+  relatedScenarios: IncidentAssistScenario[]
+  disclosure: string
 }

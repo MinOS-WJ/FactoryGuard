@@ -122,6 +122,195 @@ QJsonObject DataStore::methodIncidents(const QString& method,const QJsonObject& 
         return QJsonObject{{"incidents",out}};
     }
     if(method=="incident.detail"){if(!authorize(requester,"incident.view","",e))return {};return loadIncident(requester,p.value("incidentId").toString(),e,true);}
+    if(method=="incident.assist"){
+        if(!authorize(requester,"incident.view","",e))return {};
+        const QString incidentId=p.value("incidentId").toString();
+        if(incidentId.isEmpty()){berr(e,"BAD_REQUEST","incidentId is required");return {};}
+        QJsonObject incident=loadIncident(requester,incidentId,e,true);
+        if(e.isError())return {};
+        const QString siteId=incident.value("siteId").toString();
+        const QString channelId=incident.value("channelId").toString();
+        const QString severity=incident.value("severity").toString();
+        const QString status=incident.value("status").toString();
+        const QJsonArray evidence=incident.value("evidence").toArray();
+
+        QJsonObject report;
+        sqlite3_stmt* rs=nullptr;
+        if(agentDb_&&prepare(agentDb_,"SELECT id,summary,risk_level,generated_by,published_at,report_json FROM agent_report_v2 WHERE site_id=? ORDER BY published_at DESC LIMIT 1",&rs,nullptr)){
+            sqlite3_bind_text(rs,1,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(rs)==SQLITE_ROW){
+                const QJsonObject stored=QJsonDocument::fromJson(text(rs,5).toUtf8()).object();
+                report=QJsonObject{{"id",text(rs,0)},{"summary",text(rs,1)},{"riskLevel",text(rs,2)},{"generatedBy",text(rs,3)},{"publishedAt",text(rs,4)},
+                                   {"findings",stored.value("findings").toArray()},{"recommendations",stored.value("recommendations").toArray()},{"citations",stored.value("citations").toArray()}};
+            }
+            sqlite3_finalize(rs);
+        }
+
+        QJsonArray relatedEvents;QSet<QString> relatedSeqs;
+        sqlite3_stmt* es=nullptr;
+        if(prepare(db_,"SELECT seq,event_type,entity_id,severity,reason,payload_json,created_at FROM situation_event WHERE site_id=? ORDER BY seq DESC LIMIT 300",&es,nullptr)){
+            sqlite3_bind_text(es,1,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            while(sqlite3_step(es)==SQLITE_ROW){
+                const QString eventType=text(es,1),entityId=text(es,2),payload=text(es,5);
+                const bool relevant=entityId==incidentId||payload.contains(incidentId);
+                if(!relevant)continue;
+                const qint64 seq=sqlite3_column_int64(es,0);
+                relatedEvents.append(QJsonObject{{"seq",seq},{"eventType",eventType},{"entityId",entityId},{"severity",text(es,3)},{"reason",text(es,4)},{"createdAt",text(es,6)}});
+                relatedSeqs.insert(QString::number(seq));
+                if(relatedEvents.size()>=8)break;
+            }
+            sqlite3_finalize(es);
+        }
+
+        QJsonArray briefs;QJsonArray suggestionItems;QJsonArray hypotheses;QJsonArray citations;
+        QSet<QString> seenSuggestions,seenHypotheses,seenCitations;
+        const auto addSuggestion=[&](const QString& text,const QString& source,const QJsonArray& factIds=QJsonArray{}){
+            const QString clean=text.trimmed().left(500);
+            if(clean.isEmpty()||seenSuggestions.contains(clean))return;
+            seenSuggestions.insert(clean);
+            suggestionItems.append(QJsonObject{{"text",clean},{"source",source},{"factIds",factIds}});
+        };
+        const auto addHypothesis=[&](const QString& text,const QString& source){
+            const QString clean=text.trimmed().left(500);
+            if(clean.isEmpty()||seenHypotheses.contains(clean))return;
+            seenHypotheses.insert(clean);
+            hypotheses.append(QJsonObject{{"text",clean},{"source",source}});
+        };
+        const auto addCitation=[&](const QJsonValue& value){
+            const QJsonObject c=value.toObject();
+            const QString factId=c.value("factId").toString().trimmed().left(128);
+            if(factId.isEmpty()||seenCitations.contains(factId))return;
+            seenCitations.insert(factId);
+            citations.append(QJsonObject{{"factId",factId},{"label",c.value("label").toString().left(160)}});
+        };
+
+        if(!relatedSeqs.isEmpty()){
+            sqlite3_stmt* bs=nullptr;
+            if(prepare(db_,"SELECT id,report_id,event_key,event_type,severity,title,summary,suggestions_json,citations_json,hypotheses_json,created_at FROM agent_event_brief WHERE site_id=? ORDER BY created_at DESC LIMIT 60",&bs,nullptr)){
+                sqlite3_bind_text(bs,1,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                while(sqlite3_step(bs)==SQLITE_ROW){
+                    const QString eventKey=text(bs,2);
+                    if(!eventKey.startsWith("event:"))continue;
+                    if(!relatedSeqs.contains(eventKey.mid(6)))continue;
+                    briefs.append(QJsonObject{{"id",text(bs,0)},{"reportId",text(bs,1)},{"eventKey",eventKey},{"eventType",text(bs,3)},{"severity",text(bs,4)},{"title",text(bs,5)},{"summary",text(bs,6)},{"createdAt",text(bs,10)}});
+                    for(const QJsonValue& v:QJsonDocument::fromJson(text(bs,7).toUtf8()).array())addSuggestion(v.toString(),"agent");
+                    for(const QJsonValue& v:QJsonDocument::fromJson(text(bs,8).toUtf8()).array())addCitation(v);
+                    for(const QJsonValue& v:QJsonDocument::fromJson(text(bs,9).toUtf8()).array())addHypothesis(v.toString(),"agent");
+                }
+                sqlite3_finalize(bs);
+            }
+        }
+
+        for(const QJsonValue& v:report.value("recommendations").toArray()){
+            const QJsonObject r=v.toObject();
+            addSuggestion(r.value("text").toString(),"agent",r.value("factIds").toArray());
+        }
+        for(const QJsonValue& v:report.value("citations").toArray())addCitation(v);
+        for(const QJsonValue& v:report.value("findings").toArray()){
+            const QJsonObject f=v.toObject();
+            const QString type=f.value("type").toString();
+            if(type=="SENSOR_FAULT_HYPOTHESIS"||type=="RELATED_NODE_ANOMALY"||type=="CONNECTOR_UNHEALTHY"){
+                addHypothesis(f.value("title").toString()+QStringLiteral("：")+f.value("detail").toString(),"agent");
+            }
+        }
+
+        if(status=="OPEN"||status=="REOPENED")addSuggestion("先受理险情并明确现场负责人，确认是否需要立即到现场核查。","rules");
+        else if(status=="ACKNOWLEDGED"||status=="ASSIGNED")addSuggestion("开始处置并记录现场核查结果，优先核对报警点位与视频/遥测证据是否一致。","rules");
+        else if(status=="PROCESSING")addSuggestion("汇总现场核查与处置结果，判断是真实险情还是误报后提交处置结果。","rules");
+        else if(status=="RESOLVED")addSuggestion("复核证据片段、处置记录与关联传感器数据后关闭险情。","rules");
+        else if(status=="CLOSED")addSuggestion("如再次出现同类触发，复核规则阈值、测点校准与关联节点状态。","rules");
+        if(severity=="critical"||severity=="high")addSuggestion("按高危/紧急等级启动现场确认，保持视频与传感器交叉验证，避免仅凭单点数据定性。","rules");
+        else addSuggestion("持续关注关联测点趋势，确认是否存在传感器漂移或通信链路异常。","rules");
+        bool evidenceReady=false;
+        for(const QJsonValue& v:evidence){if(v.toObject().value("status").toString()=="READY"){evidenceReady=true;break;}}
+        if(!evidenceReady)addSuggestion("证据片段尚未就绪时，可先通过实时预览与遥测数据核实，不要仅凭单点数据定性。","rules");
+
+        QJsonArray relatedNodes;QJsonArray relatedScenarios;QSet<QString> scenarioSeen;
+        QString deviceId;sqlite3_stmt* ds=nullptr;
+        if(prepare(db_,"SELECT device_id FROM channel WHERE id=?",&ds,nullptr)){
+            sqlite3_bind_text(ds,1,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(ds)==SQLITE_ROW)deviceId=text(ds,0);
+            sqlite3_finalize(ds);
+        }
+        if(!deviceId.isEmpty()){
+            QString nodeId;sqlite3_stmt* ns=nullptr;
+            if(prepare(db_,"SELECT id FROM topology_node WHERE ref_type='DEVICE' AND ref_id=?",&ns,nullptr)){
+                sqlite3_bind_text(ns,1,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                if(sqlite3_step(ns)==SQLITE_ROW)nodeId=text(ns,0);
+                sqlite3_finalize(ns);
+            }
+            if(!nodeId.isEmpty()){
+                const auto addNode=[&](const QString& id,const QString& relation){
+                    sqlite3_stmt* n2=nullptr;
+                    if(prepare(db_,"SELECT id,display_name,node_kind,status FROM topology_node WHERE id=?",&n2,nullptr)){
+                        sqlite3_bind_text(n2,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                        if(sqlite3_step(n2)==SQLITE_ROW)relatedNodes.append(QJsonObject{{"id",text(n2,0)},{"displayName",text(n2,1)},{"nodeKind",text(n2,2)},{"status",text(n2,3)},{"relation",relation}});
+                        sqlite3_finalize(n2);
+                    }
+                };
+                addNode(nodeId,"SELF");
+                sqlite3_stmt* ed=nullptr;
+                if(prepare(db_,"SELECT CASE WHEN source_node_id=? THEN target_node_id ELSE source_node_id END,relation_type FROM topology_edge WHERE source_node_id=? OR target_node_id=? ORDER BY id LIMIT 12",&ed,nullptr)){
+                    sqlite3_bind_text(ed,1,nodeId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                    sqlite3_bind_text(ed,2,nodeId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                    sqlite3_bind_text(ed,3,nodeId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                    while(sqlite3_step(ed)==SQLITE_ROW)addNode(text(ed,0),text(ed,1));
+                    sqlite3_finalize(ed);
+                }
+                sqlite3_stmt* sc=nullptr;
+                if(prepare(db_,"SELECT s.id,s.name,s.remark,s.color FROM scenario_node sn JOIN scenario s ON s.id=sn.scenario_id WHERE sn.node_id=? AND s.status='ACTIVE' ORDER BY s.name LIMIT 8",&sc,nullptr)){
+                    sqlite3_bind_text(sc,1,nodeId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                    while(sqlite3_step(sc)==SQLITE_ROW){
+                        const QString sid=text(sc,0);
+                        if(scenarioSeen.contains(sid))continue;
+                        scenarioSeen.insert(sid);
+                        relatedScenarios.append(QJsonObject{{"id",sid},{"name",text(sc,1)},{"remark",text(sc,2)},{"color",text(sc,3)}});
+                    }
+                    sqlite3_finalize(sc);
+                }
+            }
+        }
+        if(!relatedNodes.isEmpty())addSuggestion("结合设备网络中的关联节点与场景闭包交叉核对，排除传感器或通信链路故障。","rules");
+
+        QString summaryText;QString summarySource;QString summaryGeneratedBy="rules";QString summaryReportId;QString summaryPublishedAt;
+        if(!briefs.isEmpty()){
+            const QJsonObject first=briefs.first().toObject();
+            summaryText=first.value("summary").toString().left(1000);
+            summarySource="agent_event_brief";
+            summaryReportId=first.value("reportId").toString();
+            summaryPublishedAt=first.value("createdAt").toString();
+            sqlite3_stmt* gs=nullptr;
+            if(agentDb_&&prepare(agentDb_,"SELECT generated_by FROM agent_report_v2 WHERE id=?",&gs,nullptr)){
+                sqlite3_bind_text(gs,1,summaryReportId.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+                if(sqlite3_step(gs)==SQLITE_ROW)summaryGeneratedBy=text(gs,0);
+                sqlite3_finalize(gs);
+            }
+        } else if(!report.isEmpty()){
+            summaryText=report.value("summary").toString().left(1000);
+            summarySource="agent_report";
+            summaryGeneratedBy=report.value("generatedBy").toString("rules");
+            summaryReportId=report.value("id").toString();
+            summaryPublishedAt=report.value("publishedAt").toString();
+        }
+        if(summaryText.trimmed().isEmpty()){
+            summarySource="rules";summaryGeneratedBy="rules";
+            summaryText=QStringLiteral("险情“%1”（%2）当前状态为 %3，等级为 %4，发生于 %5 · %6。")
+                .arg(incident.value("title").toString(),incident.value("incidentNo").toString(),status,severity,
+                     incident.value("siteName").toString(),incident.value("channelName").toString());
+            if(!incident.value("description").toString().trimmed().isEmpty())summaryText+=QStringLiteral(" 描述：")+incident.value("description").toString().left(400);
+            if(!evidence.isEmpty())summaryText+=QStringLiteral(" 证据状态：%1。").arg(evidence.first().toObject().value("status").toString("UNKNOWN"));
+            if(!relatedNodes.isEmpty())summaryText+=QStringLiteral(" 关联拓扑节点 %1 个、场景闭包 %2 个。").arg(relatedNodes.size()).arg(relatedScenarios.size());
+        }
+
+        const QJsonObject summary{{"text",summaryText},{"source",summarySource},{"generatedBy",summaryGeneratedBy},
+                                  {"reportId",summaryReportId},{"publishedAt",summaryPublishedAt},
+                                  {"riskLevel",report.value("riskLevel").toString(severity)}};
+        return QJsonObject{{"incidentId",incidentId},{"siteId",siteId},{"generatedAt",now()},
+                           {"summary",summary},{"suggestions",suggestionItems},{"hypotheses",hypotheses},
+                           {"citations",citations},{"relatedEvents",relatedEvents},
+                           {"relatedNodes",relatedNodes},{"relatedScenarios",relatedScenarios},
+                           {"disclosure",QStringLiteral("摘要来自固定快照报告与业务事件摘要；处置建议由规则与已有 AI 摘要汇总，不会自动改变险情状态、通知或控制设备。")}};
+    }
     if(method=="incident.transition"){
         const QString incidentId=p.value("incidentId").toString(),action=p.value("action").toString();
         sqlite3_stmt* s=nullptr;if(!prepare(db_,"SELECT i.status,i.version,i.site_id,i.description FROM incident i WHERE i.id=?",&s,nullptr)){berr(e,"INTERNAL","incident query failed");return {};}

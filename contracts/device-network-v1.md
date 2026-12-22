@@ -46,6 +46,7 @@ HTTP 路由（仅 `fg-core` 暴露）：
 - `remark` 用于说明设备关联、共址、供电/工艺关系；服务端拒绝 HTML、URL、凭据模式等不安全文本并限制 500 字符。
 - 关联边 `relationType`：`PHYSICAL`、`PROCESS`、`CONTROL`、`CO_LOCATED`、`DEPENDENCY`、`EVIDENCE`、`CUSTOM`；`direction`：`DIRECTED`/`UNDIRECTED`；同一 Site 内节点才可关联。
 - 节点预览按调用者权限返回：视频设备/频道（需 `media.preview.view`）、Source 最新遥测点位（需 `telemetry.view`）、相邻节点、所属场景。
+- 前端拓扑采用地铁线路图 / PCB 走线视觉：关联边使用水平、垂直和 45° 八方向折线，拐点显示过孔标记，关系类型用颜色和线型区分；自动排布按场景闭包组织干线并保存布局。拓扑画布在桌面端自适应，在平板/手机端允许画布内部滚动，页面本身不得产生横向溢出。
 
 ## 3. 场景闭包与场景关联
 
@@ -89,6 +90,7 @@ HTTP 路由（仅 `fg-core` 暴露）：
 
 ## 7. 自动验证
 
-- `fg-data-phase3prep-selftest`：V4 迁移与 `user_version=4`、9 个连接器类型种子、旧表 `NOT NULL` 保持不变、拓扑节点/边/场景闭包/场景关联、节点预览、跨 Site 关联拒绝、连接器 CRUD/健康/凭据一次性 Secret/轮换/停用/非 root 拒绝/敏感配置拒绝/pointMapping 数组保持、业务事件类型与敏感字段脱敏、事件游标 ack、事件摘要保存与查询、设备网络导出→导入 round-trip。
+- `fg-data-phase3prep-selftest`：V4 迁移与 `user_version=4`、9 个连接器类型种子、旧表 `NOT NULL` 保持不变、拓扑节点/边/场景闭包/场景关联、节点预览、跨 Site 关联拒绝、连接器 CRUD/健康/凭据一次性 Secret/轮换/停用/非 root 拒绝/敏感配置拒绝/pointMapping 数组保持、业务事件类型与敏感字段脱敏、事件游标 ack、事件摘要保存与查询、设备网络导出→导入 round-trip、用户改名/启停/管理员重置密码/自助改密与险情只读辅助摘要。
+- `test_web_e2e.sh`：Playwright 覆盖地铁/PCB 拓扑自动排布入口、Agent 报告/事件摘要/自然问询页签、用户新建与密码重置入口、险情 AI 摘要与处置建议、桌面/平板/手机响应式布局和无横向溢出。
 - `fg-agent-selftest`：拓扑/连接器/场景/业务事件进入快照，规则报告输出 `SENSOR_FAULT_HYPOTHESIS`、`CONNECTOR_UNHEALTHY`、`SCENARIO_IMPACT`，不安全备注清洗后通过 validator。
 - `fg-discovery-selftest`：适配器列表、契约探测与敏感字段拒绝。

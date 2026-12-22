@@ -125,6 +125,7 @@ private:
     QHttpServerResponse riskTriggers(const QHttpServerRequest& request);
     QHttpServerResponse incidents(const QHttpServerRequest& request);
     QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
+    QHttpServerResponse incidentAssist(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse incidentAction(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse createHlsSession(const QHttpServerRequest& request, const QString& channelId);
     QHttpServerResponse hlsPlaylist(const QHttpServerRequest& request, const QString& sessionId);
@@ -134,6 +135,10 @@ private:
                                          const QString& incidentId, const QString& evidenceId);
     QHttpServerResponse users(const QHttpServerRequest& request);
     QHttpServerResponse createUser(const QHttpServerRequest& request);
+    QHttpServerResponse updateUser(const QHttpServerRequest& request, const QString& userId);
+    QHttpServerResponse resetUserPassword(const QHttpServerRequest& request, const QString& userId);
+    QHttpServerResponse setUserStatus(const QHttpServerRequest& request, const QString& userId);
+    QHttpServerResponse changePassword(const QHttpServerRequest& request);
     QHttpServerResponse setUserPermissions(const QHttpServerRequest& request,
                                            const QString& userId);
     QHttpServerResponse setUserScopes(const QHttpServerRequest& request, const QString& userId);

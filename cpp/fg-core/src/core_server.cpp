@@ -694,6 +694,8 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QHttpServerRequest& request) { return login(request); });
     server_.route(QStringLiteral("/api/auth/logout"), QHttpServerRequest::Method::Post,
                   [this](const QHttpServerRequest& request) { return logout(request); });
+    server_.route(QStringLiteral("/api/auth/change-password"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return changePassword(request); });
     server_.route(QStringLiteral("/api/me"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return me(request); });
     server_.route(QStringLiteral("/api/sites"), QHttpServerRequest::Method::Get,
@@ -885,6 +887,10 @@ void CoreServer::registerCommonRoutes() {
                   [this](const QString& incidentId, const QHttpServerRequest& request) {
                       return incidentAction(request, incidentId);
                   });
+    server_.route(QStringLiteral("/api/incidents/<arg>/assist"), QHttpServerRequest::Method::Get,
+                  [this](const QString& incidentId, const QHttpServerRequest& request) {
+                      return incidentAssist(request, incidentId);
+                  });
     server_.route(QStringLiteral("/api/incidents/<arg>"), QHttpServerRequest::Method::Get,
                   [this](const QString& incidentId, const QHttpServerRequest& request) {
                       return incidentDetail(request, incidentId);
@@ -943,6 +949,18 @@ void CoreServer::registerCommonRoutes() {
     server_.route(QStringLiteral("/api/users/<arg>/scopes"), QHttpServerRequest::Method::Put,
                   [this](const QString& userId, const QHttpServerRequest& request) {
                       return setUserScopes(request, userId);
+                  });
+    server_.route(QStringLiteral("/api/users/<arg>/reset-password"), QHttpServerRequest::Method::Post,
+                  [this](const QString& userId, const QHttpServerRequest& request) {
+                      return resetUserPassword(request, userId);
+                  });
+    server_.route(QStringLiteral("/api/users/<arg>/status"), QHttpServerRequest::Method::Post,
+                  [this](const QString& userId, const QHttpServerRequest& request) {
+                      return setUserStatus(request, userId);
+                  });
+    server_.route(QStringLiteral("/api/users/<arg>"), QHttpServerRequest::Method::Put,
+                  [this](const QString& userId, const QHttpServerRequest& request) {
+                      return updateUser(request, userId);
                   });
     server_.route(QStringLiteral("/api/audit"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return audit(request); });
@@ -1403,6 +1421,34 @@ QHttpServerResponse CoreServer::logout(const QHttpServerRequest& request) {
                 ++it;
             }
         }
+        QHttpServerResponse response = jsonResponse(result);
+        const QString attributes = cookieAttributes(cookieSecure_);
+        addResponseHeader(response, "Set-Cookie",
+                          QStringLiteral("fg_session=; HttpOnly; Max-Age=0%1").arg(attributes).toUtf8());
+        addResponseHeader(response, "Set-Cookie",
+                          QStringLiteral("fg_csrf=; Max-Age=0%1").arg(attributes).toUtf8());
+        addSecurityHeaders(response);
+        return response;
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::changePassword(const QHttpServerRequest& request) {
+    try {
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        const QJsonObject body = parseJsonObject(request);
+        const QString requesterId = context.value(QStringLiteral("user")).toObject()
+                                        .value(QStringLiteral("id")).toString();
+        const QJsonObject params{{QStringLiteral("requesterUserId"), requesterId},
+                                 {QStringLiteral("currentPassword"),
+                                  body.value(QStringLiteral("currentPassword")).toString()},
+                                 {QStringLiteral("newPassword"),
+                                  body.value(QStringLiteral("newPassword")).toString()}};
+        const QJsonObject result = callData(QStringLiteral("auth.change_password"), params).result;
         QHttpServerResponse response = jsonResponse(result);
         const QString attributes = cookieAttributes(cookieSecure_);
         addResponseHeader(response, "Set-Cookie",
@@ -2514,6 +2560,16 @@ QHttpServerResponse CoreServer::incidents(const QHttpServerRequest& request) {
                     QStringLiteral("incident.view"));
 }
 
+QHttpServerResponse CoreServer::incidentAssist(const QHttpServerRequest& request,
+                                               const QString& incidentId) {
+    if (incidentId.isEmpty()) {
+        return errorResponse(QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                             "incident not found");
+    }
+    return dataRead(request, QStringLiteral("incident.assist"),
+                    QJsonObject{{"incidentId", incidentId}}, QStringLiteral("incident.view"));
+}
+
 QHttpServerResponse CoreServer::incidentDetail(const QHttpServerRequest& request,
                                                const QString& incidentId) {
     if (incidentId.isEmpty()) {
@@ -2567,6 +2623,75 @@ QHttpServerResponse CoreServer::createUser(const QHttpServerRequest& request) {
                     context.value(QStringLiteral("user")).toObject()
                         .value(QStringLiteral("id")).toString());
         return jsonResponse(callData(QStringLiteral("user.create"), body).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::updateUser(const QHttpServerRequest& request,
+                                           const QString& userId) {
+    try {
+        if (userId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "user not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requireRoot(context);
+        QJsonObject params = parseJsonObject(request);
+        params.insert(QStringLiteral("userId"), userId);
+        params.insert(QStringLiteral("requesterUserId"),
+                      context.value(QStringLiteral("user")).toObject()
+                          .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(QStringLiteral("user.update"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::resetUserPassword(const QHttpServerRequest& request,
+                                                  const QString& userId) {
+    try {
+        if (userId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "user not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requireRoot(context);
+        QJsonObject params = parseJsonObject(request);
+        params.insert(QStringLiteral("userId"), userId);
+        params.insert(QStringLiteral("requesterUserId"),
+                      context.value(QStringLiteral("user")).toObject()
+                          .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(QStringLiteral("user.password.reset"), params).result);
+    } catch (const HttpFailure& failure) {
+        return httpFailureResponse(failure);
+    } catch (const IpcClientError& error) {
+        return ipcErrorResponse(error);
+    }
+}
+
+QHttpServerResponse CoreServer::setUserStatus(const QHttpServerRequest& request,
+                                              const QString& userId) {
+    try {
+        if (userId.isEmpty()) {
+            throw HttpFailure{QHttpServerResponse::StatusCode::NotFound, "NOT_FOUND",
+                              "user not found"};
+        }
+        const QJsonObject context = requireSession(request);
+        requireCsrf(request);
+        requireRoot(context);
+        QJsonObject params = parseJsonObject(request);
+        params.insert(QStringLiteral("userId"), userId);
+        params.insert(QStringLiteral("requesterUserId"),
+                      context.value(QStringLiteral("user")).toObject()
+                          .value(QStringLiteral("id")).toString());
+        return jsonResponse(callData(QStringLiteral("user.status.set"), params).result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
