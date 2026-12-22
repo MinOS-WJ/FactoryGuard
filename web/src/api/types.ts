@@ -241,3 +241,186 @@ export interface OpsStatus {
   modules: RuntimeModule[]
   summary: { onlineModules: number; activeAlerts: number }
 }
+
+export interface TopologyNode {
+  id: string
+  siteId: string
+  areaId: string
+  nodeKind: string
+  refType: string
+  refId: string
+  displayName: string
+  protocol: string
+  previewMode: string
+  status: string
+  remark: string
+  metadata: Record<string, unknown>
+  layoutX: number | null
+  layoutY: number | null
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface TopologyEdge {
+  id: string
+  siteId: string
+  sourceNodeId: string
+  targetNodeId: string
+  relationType: string
+  direction: string
+  remark: string
+  createdBy?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface TopologyScenario {
+  id: string
+  siteId: string
+  areaId: string
+  name: string
+  remark: string
+  color: string
+  status: string
+  nodeIds: string[]
+  internalEdgeIds?: string[]
+  boundaryEdgeIds?: string[]
+  linkedScenarioIds?: string[]
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface ScenarioLink {
+  id: string
+  siteId: string
+  sourceScenarioId: string
+  targetScenarioId: string
+  relationType: string
+  direction: string
+  remark: string
+}
+
+export interface TopologyGraph {
+  nodes: TopologyNode[]
+  edges: TopologyEdge[]
+  scenarios: TopologyScenario[]
+  scenarioLinks: ScenarioLink[]
+  generatedAt: string
+  stats: { nodes: number; edges: number; scenarios: number }
+}
+
+export interface TopologyPreviewEdge {
+  edgeId: string
+  peerNodeId: string
+  peerName: string
+  relationType: string
+  direction: string
+  remark: string
+}
+
+export interface TopologyPreviewScenario {
+  scenarioId: string
+  name: string
+  remark: string
+  color: string
+}
+
+export interface TopologyTelemetryPoint {
+  id: string
+  code: string
+  displayName: string
+  dataType: string
+  unit: string
+  latest?: { value: unknown; observedAt: string; quality: string }
+}
+
+export interface TopologyPreview {
+  node: TopologyNode
+  permissions: { video: boolean; telemetry: boolean }
+  video: {
+    deviceId: string
+    name: string
+    protocol: string
+    status: string
+    channelId?: string
+    channelCode?: string
+    channelName?: string
+    channelStatus?: string
+  } | null
+  telemetry: {
+    sourceId: string
+    sourceType: string
+    sourceTypeVersion: number
+    displayName: string
+    enabled: boolean
+    points: TopologyTelemetryPoint[]
+  } | null
+  edges: TopologyPreviewEdge[]
+  scenarios: TopologyPreviewScenario[]
+}
+
+export interface ConnectorType {
+  connectorId: string
+  protocol: string
+  version: string
+  displayName: string
+  capabilities: string[]
+  configSchema: Record<string, unknown>
+  pointMappingSchema?: unknown
+  runtimeKind: string
+  enabled: boolean
+}
+
+export interface ConnectorInstance {
+  id: string
+  connectorId: string
+  connectorName: string
+  siteId: string
+  areaId: string
+  sourceId: string
+  deviceId: string
+  displayName: string
+  config: Record<string, unknown>
+  pointMapping?: unknown
+  status: string
+  lastErrorCode: string
+  lastSeenAt?: string | null
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface ConnectorCredential {
+  credentialId: string
+  credentialType: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AgentEventBrief {
+  id: string
+  reportId: string
+  eventKey: string
+  eventType: string
+  siteId: string
+  areaId: string
+  severity: 'low' | 'medium' | 'high' | 'critical'
+  status: string
+  title: string
+  summary: string
+  suggestions: string[]
+  citations: AgentCitation[]
+  hypotheses: string[]
+  createdAt: string
+}
+
+export interface SituationEvent {
+  seq: number
+  siteId: string
+  eventType: string
+  entityId: string
+  severity: string
+  reason: string
+  payload: Record<string, unknown>
+  createdAt: string
+}

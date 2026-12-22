@@ -12,7 +12,7 @@ const router = createRouter({
       children: [
         { path: '', name: 'dashboard', component: () => import('./views/DashboardView.vue') },
         { path: 'preview', name: 'preview', component: () => import('./views/PreviewView.vue'), meta: { permission: 'media.preview.view' } },
-        { path: 'devices', name: 'devices', component: () => import('./views/DeviceView.vue'), meta: { permission: 'device.view' } },
+        { path: 'devices', name: 'devices', component: () => import('./views/TopologyView.vue'), meta: { permissions: ['topology.view', 'device.view'] } },
         { path: 'incidents', name: 'incidents', component: () => import('./views/IncidentsView.vue'), meta: { permission: 'incident.view' } },
         { path: 'incidents/:id', name: 'incident-detail', component: () => import('./views/IncidentDetailView.vue'), meta: { permission: 'incident.view' } },
         { path: 'agent', name: 'agent', component: () => import('./views/AgentView.vue'), meta: { permission: 'agent.view' } },
@@ -40,6 +40,10 @@ router.beforeEach(async (to) => {
   if (!auth.context) return { name: 'login', query: { redirect: to.fullPath } }
   if (to.meta.rootOnly && !auth.isRoot) return { name: 'forbidden' }
   if (to.meta.permission && !auth.can(String(to.meta.permission))) return { name: 'forbidden' }
+  const permissions = to.meta.permissions as string[] | undefined
+  if (permissions?.length && !permissions.some((permission) => auth.can(permission))) {
+    return { name: 'forbidden' }
+  }
   return true
 })
 

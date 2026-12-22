@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Connection, DataAnalysis, DocumentChecked, Lock, Refresh, Setting, Timer } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
-import type { AgentDialogue, AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
+import type { AgentDialogue, AgentEventBrief, AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
 interface RunResponse {
@@ -40,6 +40,8 @@ interface ChatEntry {
 const auth = useAuthStore()
 const report = ref<AgentReport | null>(null)
 const reports = ref<AgentReportListItem[]>([])
+const agentEvents = ref<AgentEventBrief[]>([])
+const eventsUnavailable = ref(false)
 const provider = ref<AgentProviderConfig | null>(null)
 const siteId = ref(auth.siteIds[0] || '')
 const loading = ref(true)
@@ -152,6 +154,17 @@ async function loadReports() {
   }
 }
 
+async function loadAgentEvents() {
+  try {
+    const data = await api<{ events: AgentEventBrief[] }>(`/api/agent/events${queryForSite('20')}`)
+    agentEvents.value = data.events || []
+    eventsUnavailable.value = false
+  } catch {
+    agentEvents.value = []
+    eventsUnavailable.value = true
+  }
+}
+
 async function loadProvider() {
   if (!auth.isRoot) {
     provider.value = null
@@ -167,7 +180,7 @@ async function loadProvider() {
 async function loadWorkspace() {
   loading.value = true
   try {
-    await Promise.allSettled([loadReport(), loadReports(), loadProvider()])
+    await Promise.allSettled([loadReport(), loadReports(), loadAgentEvents(), loadProvider()])
   } finally {
     loading.value = false
   }
@@ -260,7 +273,32 @@ function severityLabel(value: string) {
 }
 
 function onAgentEvent() {
-  void loadWorkspace()
+  void loadReport()
+  void loadReports()
+  void loadAgentEvents()
+}
+
+function eventTypeLabel(value: string) {
+  const labels: Record<string, string> = {
+    SOURCE_CREATED: '数据源创建', SOURCE_UPDATED: '数据源更新', SOURCE_DISABLED: '数据源停用',
+    SOURCE_HEALTH_CHANGED: '数据源健康变化', SOURCE_CREDENTIAL_CHANGED: '数据源凭据变化',
+    INGRESS_MESSAGE_ACCEPTED: 'Ingress 消息接入', INGRESS_BATCH_ACCEPTED: 'Ingress 批量接入',
+    RISK_TRIGGER_CREATED: '规则触发', RISK_TRIGGER_CLEARED: '规则触发恢复',
+    RISK_RULE_CHANGED: '规则变更', INCIDENT_CREATED: '险情创建',
+    INCIDENT_UPDATED: '险情更新', INCIDENT_CLOSED: '险情关闭',
+    DEVICE_IMPORTED: '设备导入', DEVICE_UPDATED: '设备更新',
+    CONNECTOR_CHANGED: '连接器变更', CONNECTOR_HEALTH_CHANGED: '连接器健康变化',
+    CONNECTOR_CREDENTIAL_CHANGED: '连接器凭据变化', TELEMETRY_COVERAGE_CHANGED: '遥测覆盖变化',
+    TOPOLOGY_CHANGED: '拓扑变更', SCENARIO_CHANGED: '场景变更',
+    DEVICE_NETWORK_IMPORTED: '设备网络导入', AGENT_REPORT_READY: '态势报告就绪',
+  }
+  return labels[value] || value
+}
+
+function eventSeverityType(value: string) {
+  if (value === 'critical' || value === 'high') return 'danger'
+  if (value === 'medium') return 'warning'
+  return 'success'
 }
 
 watch(siteId, () => {
@@ -451,6 +489,46 @@ onBeforeUnmount(() => {
                 生成首份报告
               </el-button>
             </div>
+          </div>
+        </section>
+
+        <section class="panel agent-event-panel" data-testid="agent-event-panel" aria-label="业务事件态势摘要">
+          <div class="panel-head">
+            <div>
+              <span>业务事件态势摘要</span>
+              <small>由业务动作实时触发，而非定时轮询 · 摘要、建议与假设均绑定快照事实</small>
+            </div>
+            <el-tag effect="plain">{{ agentEvents.length }} 条</el-tag>
+          </div>
+          <div v-if="eventsUnavailable" class="empty-state">当前账号无法读取业务事件摘要。</div>
+          <div v-else-if="!agentEvents.length" class="empty-state">
+            暂无事件摘要。当数据源、Ingress、规则、设备、连接器、拓扑或场景发生变化时，Agent 会自动刷新态势并生成事件摘要。
+          </div>
+          <div v-else class="agent-event-list">
+            <article
+              v-for="item in agentEvents"
+              :key="item.id"
+              class="agent-event-item"
+              :class="item.severity"
+            >
+              <div class="agent-event-head">
+                <el-tag size="small" :type="eventSeverityType(item.severity)" effect="plain">{{ severityLabel(item.severity) }}</el-tag>
+                <b>{{ item.title }}</b>
+                <el-tag size="small" effect="plain">{{ eventTypeLabel(item.eventType) }}</el-tag>
+                <small>{{ formatDateTime(item.createdAt) }}</small>
+              </div>
+              <p class="agent-event-summary">{{ item.summary }}</p>
+              <div v-if="item.hypotheses?.length" class="agent-event-hypotheses">
+                <b>故障假设（需人工核实）</b>
+                <div v-for="(hypothesis, index) in item.hypotheses" :key="`${item.id}-h-${index}`">{{ hypothesis }}</div>
+              </div>
+              <ol v-if="item.suggestions?.length" class="agent-event-suggestions">
+                <li v-for="(suggestion, index) in item.suggestions" :key="`${item.id}-s-${index}`">{{ suggestion }}</li>
+              </ol>
+              <div v-if="item.citations?.length" class="agent-fact-ids">
+                <code v-for="(citation, index) in item.citations" :key="`${item.id}-c-${index}`">{{ citation.factId || citation.label }}</code>
+              </div>
+            </article>
           </div>
         </section>
 
