@@ -57,6 +57,9 @@ data/*.db
 data/*.db-*
 data/backups/
 data/bootstrap-*.txt
+data/.bootstrap-key
+data/.simulator-token
+data/.factoryguard*.key
 logs/*
 !logs/README.md
 !logs/.gitkeep

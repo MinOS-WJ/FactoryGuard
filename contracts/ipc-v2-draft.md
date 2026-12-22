@@ -476,7 +476,7 @@ Agent 固定快照持久化：
 
 `fg-agent` 是独立固定快照 Agent 进程，由 `fg-core` 转发业务请求，并仅可按下述白名单调用其他模块：
 
-- `fg-data`：`auth.context`、`authz.check`、`incident.list`、`incident.detail`、`provider.config.get`、`provider.config.set` 与 `agent.*` 持久化方法；
+- `fg-data`：`auth.context`、`authz.check`、`incident.list`、`incident.detail`、`source.list`、`telemetry.summary.query`、`risk.trigger.list`、`provider.config.get`、`provider.config.set` 与 `agent.*` 持久化方法；
 - `fg-discovery`：`source.discover`、`source.discovery.candidates`、`device.discover`、`device.health`、`source.health`；
 - `fg-media`：`media.status`；
 - `fg-ops`：`ops.status`、`ops.snapshot.pull`；
@@ -493,7 +493,7 @@ Agent 固定快照持久化：
 - `agent.context.install`
 - `agent.context.revoke`
 
-v2 Agent 由独立 `fg-agent` 一次性构建固定快照，再通过白名单调用 `fg-egress` 生成报告；`fg-core` 只负责入口校验、路由转发和 WebSocket 通知。LLM 不能选择数据源、追加查询、扩大场所范围、切换用户身份或执行任何业务写操作。
+v2 Agent 由独立 `fg-agent` 一次性构建固定快照，再通过白名单调用 `fg-egress` 生成报告和自然语言回答；`fg-core` 只负责入口校验、路由转发和 WebSocket 通知。自然对话只把经校验的问题文本作为不可信输入，不保存聊天历史，不提供 tool-call loop。LLM 不能选择数据源、追加查询、扩大场所范围、切换用户身份或执行任何业务写操作。`fg-agent` 独立线程轮询 `agent.schedule_due`，内部以 `SCHEDULED` 元数据触发报告，外部 `agent.run` 不能伪造调度字段。
 
 ## 9. 媒体票据与流
 

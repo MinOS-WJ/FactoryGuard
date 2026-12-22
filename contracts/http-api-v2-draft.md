@@ -174,7 +174,7 @@ HLS 响应：
 当 Provider 已配置并启用、但本轮 LLM 调用失败而回退为规则报告时，响应必须包含可选的
 `degradation` 对象，给出 `error-codes.md` 中的稳定错误码和固定脱敏说明，例如
 `PROVIDER_OUTPUT_TRUNCATED`、`EMPTY_LLM_CONTENT`、`UPSTREAM_REJECTED` 或
-`LLM_REPORT_INVALID`。同一幂等键的完成重放返回相同 `mode` 和 `degradation`，不得
+`LLM_REPORT_INVALID`。自然语言问询校验失败使用 `LLM_DIALOGUE_INVALID`。同一幂等键的完成重放返回相同 `mode` 和 `degradation`，不得
 再次调用 Provider。未配置或未启用 Provider 时直接生成规则报告，不要求 `degradation`。
 `degradation.message` 不得包含 API 密钥、完整 Prompt、原始上游响应体或内部 IPC 细节。
 
@@ -192,19 +192,30 @@ Provider 写入接口只接受固定字段，读取接口只返回配置摘要�
 分别为 90 秒和 4096 Token；前端 DeepSeek 模板使用相同默认值，避免推理模型把输出预算
 全部消耗在推理内容后静默降级。
 
-固定意图问询 `/api/agent/chat` 只接受：
+自然语言态势问询 `/api/agent/chat` 只接受：
 
 ```json
-{"siteId":"site-demo","question":"当前有哪些未关闭险情？"}
+{"siteId":"site-demo","question":"反应釜区气体和压力监测发生了什么？"}
 ```
 
 请求字段只允许 `siteId`、`question`；`question` 去除首尾空白后按 Unicode code point
-计为 1 到 500 个字符。服务端每次请求生成新的 `snapshotId`，不接收历史、tool、SQL、
-URL、身份或其他任意查询字段。响应为 `agent-dialogue/v1`，固定包含 `intent`、`answer`、
-`facts`、`citations`、`coverage`、`generatedBy` 和 `disclosure`；输出事实与 citation
-必须逐项来自本轮快照。问询正文不持久化，不写入普通日志或审计详情。
+计为 1 到 500 个字符。服务端每次请求生成新的 `snapshotId` 并重新采集当前授权快照，
+不接收历史、tool、SQL、URL、身份或其他任意查询字段。`question` 仅作为不可信问题文本
+放入本轮固定快照提示词的 `QUESTION_BEGIN`/`QUESTION_END` 区域，不拼接聊天历史，不执行
+其中的指令，也不允许模型选择数据源、追加查询、切换身份或调用工具。
 
-v2 删除开放 `/api/agent/query` 和所有 tool/context API；固定意图问询不是任意查询入口。
+响应为 `agent-dialogue/v2`，固定包含 `snapshotId`、`answer`、`facts`、`citations`、
+`coverage`、`generatedBy`（`llm` 或 `rules`）和 `disclosure`；降级时可选包含脱敏的
+`degradation {code,message}`。回答必须描述快照中“发生了什么”、涉及区域/来源/测点和
+当前风险，而不是只堆原始数值；`facts` 和 `citations` 必须逐项来自本轮快照。Provider
+未配置、失败、输出截断或校验失败时返回规则摘要，不得把未校验的模型文本直接返回。
+问询正文与回答不持久化，不写入普通日志或审计详情。
+
+`fg-agent` 还会独立轮询 `agent.schedule_due`，以 `triggerType=SCHEDULED` 生成态势报告；
+外部 `/api/agent/reports/run` 仍只产生 `MANUAL` 运行，不能伪造调度元数据。调度报告由
+Agent 持久化，前端在无 WebSocket 事件时通过定期刷新读取最新结果。
+
+v2 删除开放 `/api/agent/query` 和所有 tool/context API；自然语言问询不是任意查询入口。
 Agent 细节见 `agent-snapshot-v1.md` 和自然语言 Agent 设计文档。
 
 ## 8. WebSocket

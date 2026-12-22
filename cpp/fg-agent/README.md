@@ -1,13 +1,15 @@
 # fg-agent
 
-独立固定快照 Agent 进程。3.1 将固定快照、报告、固定意图问句和 Agent 服务端从 `fg-core` 拆出，`fg-core` 只负责 HTTP/WS 入口、会话校验、路由转发和事件通知。
+独立固定快照 Agent 进程。3.1 将固定快照、报告、基于当前快照的自然语言问询、调度和 Agent 服务端从 `fg-core` 拆出，`fg-core` 只负责 HTTP/WS 入口、会话校验、路由转发和事件通知。
 
 - IPC 目录按顺序解析：`$FG_IPC_DIR`；未设置时 `$XDG_RUNTIME_DIR/factoryguard`；若 `XDG_RUNTIME_DIR` 也未设置则为 `/tmp/factoryguard-$UID`。
 - 独立 Unix Domain Socket：`<IPC_DIR>/factoryguard-agent.sock`。
 - socket 只接受 `fg-core` 业务请求和 supervisor 生命周期请求。
 - 负责 `agent.run`、`agent.chat`、`agent.situation`、报告查询和 Provider 配置/测试；每次运行只生成一个 `snapshotId`，并确保异常路径尝试 `agent.run.finish`。
+- 自然语言问询输出 `agent-dialogue/v2`：Provider 可用时生成带 citation 的自然回答，失败/截断/校验失败时降级为规则摘要；没有固定 intent 或关键词分类。
+- 独立调度线程轮询 `agent.schedule_due`，以 `SCHEDULED` 元数据触发态势报告；外部 HTTP 运行入口不能伪造调度字段。
 - 仅可按 IPC 白名单直连：
-  - `fg-data`：`auth.context`、`authz.check`、`incident.list`、`incident.detail`、`provider.config.get/set` 和 `agent.*` 持久化方法；
+  - `fg-data`：`auth.context`、`authz.check`、`incident.list`、`incident.detail`、`source.list`、`telemetry.summary.query`、`risk.trigger.list`、`provider.config.get/set` 和 `agent.*` 持久化方法；
   - `fg-discovery`：`source.discover`、`source.discovery.candidates`、`device.discover`、`device.health`、`source.health`；
   - `fg-media`：`media.status`；
   - `fg-ops`：`ops.status`、`ops.snapshot.pull`；

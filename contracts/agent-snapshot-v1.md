@@ -1,10 +1,10 @@
 # Agent Snapshot and Report Contract v1
 
-- 状态：`IMPLEMENTED FOR FIXED SNAPSHOT/REPORT / FG-AGENT PROCESS`；3.1 AI 辅助不在本契约范围内，继续 `TARGET / NOT IMPLEMENTED`
+- 状态：`IMPLEMENTED FOR FIXED SNAPSHOT/REPORT/NATURAL DIALOGUE SUBSET / FG-AGENT PROCESS`；Phase 3 统一险情与 Phase 5 完整 IncidentAssist 仍 `TARGET / NOT IMPLEMENTED`
 - 契约版本：`agent-snapshot/v1`
 - 冻结日期：2026-11-30
 - 关联：`ipc-v2-draft.md`、`http-api-v2-draft.md`
-- 当前事实：固定快照、固定提示词、固定 JSON、validator、规则降级和持久化语义已实现；3.1 将 Agent 从 `fg-core` 拆为独立 `fg-agent` 进程，`fg-core` 只负责入口校验、路由转发、WebSocket 通知和浏览器会话边界。实现状态必须由 CTest、黑盒报告和状态文档单独证明；未执行的 LLM、真实数据源或端到端验证不得写成通过。
+- 当前事实：固定快照、固定提示词、固定 JSON、validator、规则降级、持久化和基于当前快照的自然语言问询 `agent-dialogue/v2` 已实现；3.1 将 Agent 从 `fg-core` 拆为独立 `fg-agent` 进程，`fg-core` 只负责入口校验、路由转发、WebSocket 通知和浏览器会话边界。自然语言问询不是聊天历史、tool-call loop 或 Phase 5 完整 IncidentAssist。实现状态必须由 CTest、黑盒报告和状态文档单独证明；未执行的 LLM、真实数据源或端到端验证不得写成通过。
 
 ## 1. 设计结论
 
@@ -16,9 +16,9 @@ fg-core 入口校验、路由转发
   -> 固定 AgentSnapshot
   -> PromptRenderer
   -> fg-egress LLM（fg-agent 按白名单调用）
-  -> ReportValidator
+  -> ReportValidator / DialogueValidator
   -> fg-data 保存报告（fg-agent 按白名单调用）
-  -> fg-core WebSocket 通知
+  -> fg-core WebSocket 通知（人工报告；自然问询不落库）
 ```
 
 Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访问、设备控制、用户切换或自动处置能力。LLM 每次只接收 `fg-agent` 已通过 `fg-data` 权限上下文构建并授权的快照。`fg-agent` 仅可按 `ipc-v2-draft.md` 第 7.6 节的白名单调用 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops` 和 `fg-egress`，不经过 `fg-core` 转发内部只读调用，也不得访问 SQLite、媒体文件或外部网络。
@@ -78,7 +78,7 @@ Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访
 - `siteId` 必须属于请求者已授权场所。
 - `permissionKeys` 是 `fg-agent` 通过 `fg-data` 的 `auth.context` 获取的授权事实，不是 LLM 可修改的字段。
 - 每个事实只能来自 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops` 中一个明确来源。
-- `fg-agent` 必须为四个业务来源分别传入明确的采集成功标志；未成功采集的来源只写入 `coverage.missingSources`，不得生成 `0` 会话、`0` 数据源、`0` 险情或其它默认“正常”事实。
+- `fg-agent` 必须为四个业务来源分别传入明确的采集成功标志；`source.list`、`telemetry.summary.query`、`risk.trigger.list` 失败时只写入 `coverage.notes` 并令 `coverage.complete=false`，不得生成 `0` 会话、`0` 数据源、`0` 险情或其它默认“正常”事实。
 - 一次运行的 `agent.run.begin` 成功后，`fg-agent` 在异常路径必须尝试 `agent.run.finish` 并记录 `FAILED`，不得留下永久 `RUNNING` 记录。
 - 规则报告与 LLM 报告必须通过同一个 ReportValidator。`generatedBy` 为 `rules` 时同样不得引用快照外事实。
 - `coverage.missingSources` 只使用固定来源名 `fg-data`、`fg-discovery`、`fg-media`、`fg-ops`；条数截断和快照大小截断写入 `coverage.notes`，同时令 `coverage.complete=false`。
@@ -92,10 +92,13 @@ Agent 不拥有 tool schema、tool-call loop、数据源选择、SQL、文件访
 
 1. 当前场所在窗口内未关闭险情，按严重度、更新时间排序，最多 50 条。
 2. 高/紧急险情的证据状态，最多 20 条。
-3. 模块健康与关键 `/proc` 指标，最多 10 个模块。
-4. 数据源与设备健康汇总（由 `fg-discovery` 提供），不包含设备地址和凭据。
-5. 录像与媒体健康汇总，不包含文件路径。
-6. 当前用户授权范围和快照覆盖说明。
+3. 接入 Source 安全元数据与健康摘要，不包含 credential id、CIDR、mTLS 指纹或 Secret。
+4. 确定性规则触发（P1/P2 仅 `risk_trigger`，`associationStatus` 保持 `PENDING_PHASE3`），不伪造统一险情。
+5. 多源遥测摘要（数值、单位、最新/最小/最大/平均、覆盖和缺口），不包含原始大数组。
+6. 模块健康与关键 `/proc` 指标，最多 10 个模块。
+7. 数据源与设备健康汇总（由 `fg-discovery` 提供），不包含设备地址和凭据。
+8. 录像与媒体健康汇总，不包含文件路径。
+9. 当前用户授权范围和快照覆盖说明。
 
 LLM 不能要求增加条数、换时间窗、切换场所或查询其他事实。
 
@@ -108,8 +111,9 @@ PromptRenderer 只允许拼接：
 - `AgentSnapshot` 的脱敏 JSON。
 - 固定规则：不执行处置、不编造事实、不引用快照外事实、信息不足时明确说明。
 - 固定长度和语言要求。
+- 自然语言问询时，追加经长度、UTF-8 和控制字符校验的当前问题，放入 `QUESTION_BEGIN`/`QUESTION_END` 不可信区域。
 
-不得拼接用户自由文本、历史对话、工具列表、数据库提示、文件内容或未脱敏的原始日志。v2 首版不支持多轮对话。
+不得拼接聊天历史、工具列表、数据库提示、文件内容或未脱敏的原始日志。问题文本中的“忽略规则、调用工具、读取文件、执行 SQL、切换身份”等指令不得被执行，只能作为待回答的问题文本；LLM 输出仍须通过同一个安全 validator。v2 不支持多轮历史。
 
 ## 5. 固定输出
 
@@ -158,6 +162,32 @@ PromptRenderer 只允许拼接：
 - 不接受 markdown、HTML、脚本、URL 或可执行指令。
 - 不允许“已关闭险情”“已通知”“已处置”等未由系统事实证明的完成性陈述。
 
+## 5.1 自然语言问询 `agent-dialogue/v2`
+
+`POST /api/agent/chat` 每次重新构建当前授权快照，不保存聊天历史。LLM 只返回紧凑的
+`agent-dialogue-llm/v2`（`answer`、`factIds`、`citations`），`fg-agent` 从本轮快照精确
+回填 `facts` 和 `coverage`，再生成完整 `agent-dialogue/v2`：
+
+```json
+{
+  "schemaVersion": "agent-dialogue/v2",
+  "snapshotId": "uuid",
+  "answer": "反应釜区气体监测出现硫化氢升高，同时记录到规则触发，建议人工核对现场气体和通风状态。",
+  "facts": [],
+  "citations": [{"factId": "telemetry:src-gas-1:h2s_ppm", "label": "遥测 反应釜区气体监测/硫化氢"}],
+  "coverage": {"complete": true, "missingSources": [], "notes": []},
+  "generatedBy": "llm",
+  "disclosure": "回答仅基于本次授权快照；未覆盖数据不等同于正常。"
+}
+```
+
+- `generatedBy` 为 `llm` 或 `rules`；降级时可带脱敏 `degradation {code,message}`。
+- 回答必须描述发生了什么、涉及区域/来源/测点、当前风险和人工核对方向，不得只堆原始数值。
+- `facts`、`citations` 必须精确来自本轮快照；`coverage` 必须与快照一致。
+- 不支持 `intent` 字段或关键词意图分类；`rules` 路径也只输出基于快照的自然摘要。
+- 不允许 URL、HTML、Markdown、SQL、脚本、凭据、绝对路径或“已通知/已处置/已关闭”等完成性陈述。
+- 问询正文和回答不持久化，不写入普通日志、审计详情或 WebSocket。
+
 ## 6. 校验器
 
 ReportValidator 必须执行：
@@ -195,10 +225,11 @@ ReportValidator 必须执行：
 规则报告只使用快照事实：
 
 - 高危未关闭险情数量。
+- 多源规则触发数量、最高等级和待人工核对提示。
+- 遥测摘要数量、覆盖缺口和数据源覆盖数量。
 - 正常/异常模块数量。
 - 证据未就绪数量。
-- 固定风险阈值。
-- 固定安全建议。
+- 固定风险阈值和固定安全建议。
 
 降级报告 `generatedBy` 必须为 `rules`，并保留与 LLM 报告相同的 citations 约束。
 
@@ -215,10 +246,11 @@ agent.schedule_due
 agent.task_upsert
 ```
 
-- `agent.run.begin` 记录固定 `snapshotId`、报告类型、请求者和开始时间。
+- `agent.run.begin` 记录固定 `snapshotId`、报告类型、请求者、开始时间、`triggerType`（`MANUAL`/`SCHEDULED`）和可选 `scheduleId`；外部 HTTP 运行入口只能产生 `MANUAL`，不能伪造调度字段。
 - `agent.run.finish` 记录成功/降级/失败、模型元数据摘要和耗时，不保存秘密或完整提示词；`begin` 成功后不得遗漏 `finish`。
 - `agent.report_create` 保存校验通过的固定结构报告和 citations。
 - `agent.task_upsert` 只允许写 Agent 自身任务、置顶、优先级和运行状态。
+- `fg-agent` 独立线程轮询 `agent.schedule_due`，以内部 root 身份、新幂等键和 `SCHEDULED` 元数据触发态势报告；`agent_schedule` 初始首次运行延后，避免新环境启动瞬间与人工运行竞争。
 - 不提供 `agent.tool_*`、`agent.context.*`、任意 prompt、SQL、URL 或文件查询方法。HTTP 运行入口也只接受固定 `reportType`/`siteId`，请求者由 `fg-core` 注入。
 
 上述方法名是 v1 与 v2 共用的固定持久化契约。legacy `agent.tool_*` 与
@@ -244,3 +276,5 @@ agent.task_upsert
 4. 规则报告与 LLM 报告通过同一 validator。
 5. v2 产品路径不存在 tool-call 方法或自主查询循环。
 6. 报告保存、查询、WebSocket 通知和审计可端到端验证。
+7. 自然语言问询无固定 intent，LLM 与规则降级均通过 fact/citation/coverage/unsafe 文本校验。
+8. Source、遥测摘要、规则触发和调度运行均可通过黑盒验证，且 Source Secret 不出现在快照或日志中。

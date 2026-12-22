@@ -3,7 +3,7 @@
 > 状态：`IMPLEMENTED / PHASE 2 GATE PASSED`（2026-12-17）
 > 分支：`develop`
 > 前置文档：[`Phase 1 实现与验证`](FactoryGuard_智守3.1_Phase1实现与验证.md)、[`SQLite 迁移设计`](FactoryGuard_智守3.1_SQLite迁移设计.md)、[`多源安全接入与 AI 辅助设计基线`](FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md)
-> 结论边界：本阶段完成 TelemetrySample、StandardEvent 暂存规范化、确定性风险规则、状态恢复、触发去重、遥测查询/摘要、保留清理和 `fg-core` HTTP 编排。Phase 3 的统一 Incident 迁移、`incident_source`、多源证据、统一时间线，以及 Phase 4/5 的人工上报和无状态 AI 辅助仍未实现，保持 `TARGET / NOT IMPLEMENTED`。
+> 结论边界：本阶段完成 TelemetrySample、StandardEvent 暂存规范化、确定性风险规则、状态恢复、触发去重、遥测查询/摘要、保留清理和 `fg-core` HTTP 编排。2026-12-22 增量在既有固定快照上实现了自然语言问询 `agent-dialogue/v2`、多源遥测/Source/规则触发快照和 `fg-agent` 调度触发；这不是 Phase 3 统一 Incident，也不是 Phase 5 完整 IncidentAssist，后者继续保持 `TARGET / NOT IMPLEMENTED`。
 
 ## 1. 架构与边界
 
@@ -107,7 +107,7 @@ V3 新增表：
 - 所有浏览器写路由必须通过 `fg_session` 和 CSRF；客户端注入 `requesterUserId` 返回 `400 BAD_REQUEST`。
 - 查询参数使用显式白名单，重复标量、未知查询字段和非法列表均拒绝；`fg-core` 只做基础结构解析，不执行 SQL 或读取规则/遥测数据。
 - `fg-core` 不向浏览器暴露 `telemetry.sample.ingest`，规范化写入只能来自 `fg-data` 的 Ingress/内部流程。
-- `fg-agent` 不在 `fg-data` 的遥测/规则白名单内，不能直接读取或触发规则；LLM/Agent 不能覆盖确定性规则结论。
+- Phase 2 原始门禁时 `fg-agent` 不在 `fg-data` 的遥测/规则白名单内；2026-12-22 增量只开放 `source.list`、`telemetry.summary.query`、`risk.trigger.list` 三个只读方法用于快照构建，不开放样本写入、规则写入或任意查询；LLM/Agent 仍不能覆盖确定性规则结论。
 
 ## 7. 自动验证与门禁证据
 
@@ -132,3 +132,18 @@ V3 新增表：
 - Phase 5：无状态 IncidentAssistContext、AI 多源研判、validator、人工决定和规则降级。
 - 真实摄像头/厂商协议矩阵、mTLS 客户端证书验证、两小时稳定性、Source 管理前端 UI、完整 Playwright 产品和正式 3.1 安装包。
 - 规则触发尚未创建或关联任何统一 Incident；`risk_trigger.association_status` 必须保持 `PENDING_PHASE3`，直到 Phase 3 事务实现并通过迁移/黑盒门禁。
+
+
+## 9. 2026-12-22 增量：自然对话与多源态势
+
+本次增量不改变八进程拓扑、SQLite 唯一归属、媒体唯一归属和出站边界：
+
+- `fg-data` 的 `fg-agent` 只读白名单新增 `source.list`、`telemetry.summary.query`、`risk.trigger.list`；Source Secret 解密、HMAC、Nonce、幂等和原始消息落库仍只在 `fg-data`。
+- `fg-agent` 快照新增 `source_health`、`telemetry_summary`、`risk_trigger` 事实；不把 credential id、CIDR、mTLS 指纹或 Secret 写入快照。
+- `fg-agent` 实现 `agent-dialogue/v2` 自然问询：LLM 只返回 `answer/factIds/citations`，由 `fg-agent` 从本轮快照回填 `facts/coverage`；失败、截断、非法 JSON 或 validator 拒绝时降级为规则摘要。不存在固定 intent、关键词分类、聊天历史或 tool-call loop。
+- `fg-agent` 独立线程轮询 `agent.schedule_due`，内部以 `triggerType=SCHEDULED` 和独立幂等键触发报告；外部 HTTP 运行入口仍只能产生 `MANUAL`。新环境 `agent_schedule` 首次运行延后 300 秒，之后按 60 秒间隔轮询。
+- 前端 `AgentView` 改为自然语言问询界面，显示 AI/规则来源、citation、coverage 和降级原因；无 WebSocket 事件时每 20 秒刷新最新调度报告。
+- 新增 `test/simulators/chemical_plant_sim.py`：仅通过 root HTTP API 创建 5 个自定义 SourceType、8 个化工 Source 和 7 条确定性规则，再通过标准签名 Ingress 发送气体、工艺、设备、环境和网关状态；不直接访问 SQLite，不打印 Secret。
+- 规则触发继续以 `association_status='PENDING_PHASE3'` 保存，不创建或关联统一 Incident。
+
+本次验证记录见 [`2026-12-22_Agent自然对话与化工厂多源数据验证.md`](../testing/2026-12-22_Agent自然对话与化工厂多源数据验证.md)。

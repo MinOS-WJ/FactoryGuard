@@ -2,7 +2,7 @@
 
 本文件是 Codex 在仓库中的最高优先级开发约束。所有开发任务先读取本文件，再读取 `docs/architecture/` 和下发的任务提示词。
 
-> 当前版本基线（2026-12-17）：FactoryGuard 3.0 已结束开发并归档到 `master:3.0/`，归档源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`。`develop` 为 FactoryGuard 3.1 活跃开发分支；3.1 已确认采用 `factoryguard-supervisor + 7 个直接子模块` 的八进程架构（`fg-discovery` 取代 `fg-device`，`fg-agent` 独立），Phase 1（Source 注册与 Ingress 接收）和 Phase 2（遥测样本、标准事件、确定性规则、状态恢复与触发去重）均已实现并通过门禁；Phase 3 尚未开始，统一险情、多源证据、人工上报和无状态 AI 辅助仍未实现。3.1 必须按 `docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`、`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`、`docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`、`docs/architecture/FactoryGuard_智守3.1_Phase2实现与验证.md` 和 `contracts/` 中当前状态契约的阶段门禁推进。
+> 当前版本基线（2026-12-22）：FactoryGuard 3.0 已结束开发并归档到 `master:3.0/`，归档源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`。`develop` 为 FactoryGuard 3.1 活跃开发分支；3.1 已确认采用 `factoryguard-supervisor + 7 个直接子模块` 的八进程架构（`fg-discovery` 取代 `fg-device`，`fg-agent` 独立），Phase 1（Source 注册与 Ingress 接收）和 Phase 2（遥测样本、标准事件、确定性规则、状态恢复与触发去重）均已实现并通过门禁；2026-12-22 在既有固定快照上增量实现了无状态自然语言问询 `agent-dialogue/v2`、多源遥测/Source/规则触发快照和 `fg-agent` 调度触发；Phase 3 尚未开始，统一险情、多源证据、人工上报和 Phase 5 完整无状态 AI 辅助仍未实现。3.1 必须按 `docs/architecture/FactoryGuard_智守3.1_多源安全接入与AI辅助设计基线.md`、`docs/architecture/FactoryGuard_智守3.1_SQLite迁移设计.md`、`docs/architecture/FactoryGuard_智守3.1_Phase1实现与验证.md`、`docs/architecture/FactoryGuard_智守3.1_Phase2实现与验证.md` 和 `contracts/` 中当前状态契约的阶段门禁推进。
 
 ## 1. 开发模式
 
@@ -52,7 +52,7 @@
 | `cpp/fg-data/` | 唯一 SQLite、权限、险情、审计、Agent 持久化、Source/Ingress/遥测/规则/密钥密文 | v2 IPC、Phase 1 V2 与 Phase 2 V3 前向迁移、SourceType/Source/Point/Credential/Health、Ingress、Nonce、幂等、限流、TelemetrySample、StandardEvent 暂存、确定性风险规则、状态恢复、触发去重、保留清理和 Provider Secret 单次租约已实现并有 CTest/黑盒；Phase 3+ 统一险情与多源证据表仍为 TARGET |
 | `cpp/fg-ops/` | `/proc` 主机指标、模块健康、阈值判断 | v2 IPC 已实现；长期稳定性未验证 |
 | `cpp/fg-egress/` | LLM、Webhook、SMTP、短信、URL allow-list | Webhook allow-list、Provider LLM、SMTP、短信固定传输和通过 `fg-data` 单次租约获取 Provider Secret 已实现并有本地 CTest；真实企业网关联调等仍未验收 |
-| `cpp/fg-agent/` | 独立固定快照 Agent、报告、问句和受控 LOOKUP/validator | 已从 `fg-core` 独立，`agent-selftest` 2/2、真实 8 进程报告和 Phase 1 黑盒通过；直接白名单调用限制已实现；LLM 真实 Provider 联调未验收 |
+| `cpp/fg-agent/` | 独立固定快照 Agent、报告、自然语言问句、调度和 validator | 已从 `fg-core` 独立，`agent-selftest` 2/2、真实 8 进程报告/自然对话、`agent-dialogue/v2`、多源快照、调度触发和 DeepSeek `deepseek-flash` 联调通过；直接白名单调用限制已实现；Phase 5 完整 IncidentAssist 仍为 TARGET |
 | `web/` | Vue 3 控制台，只访问 `fg-core` | 3.0 设备/频道控制台已存在并可运行；3.1 Source/Ingress 管理界面 `TARGET / NOT IMPLEMENTED` |
 | `test/simulators/` | 外部 Python 协议、事件、媒体和黑盒测试工具 | 保留；不属于产品运行时 |
 | `contracts/` | 3.0 当前 v2 契约 + 3.1 阶段契约 + 明确标注的历史兼容契约 | `source-type-v1`/`ingress-v1` 的 Phase 1 条目与 `telemetry-v1`/`risk-rule-v1` 的 Phase 2 条目已实现；`incident-assist-v1`、统一险情关联和 AI 辅助等 Phase 3+ 契约仍为 `DRAFT / TARGET / NOT IMPLEMENTED` |
@@ -85,10 +85,11 @@
 
 ## 6. 当前版本状态与实施顺序
 
-当前基线（2026-12-17）：
+当前基线（2026-12-22）：
 
 - FactoryGuard 3.0 已结束开发，完整源码归档到 `master:3.0/`，源提交为 `735c90a6daa3a598f409e15e2176f448cb6e7001`。归档不是生产放行声明；3.0 的未验证项继续保留在 3.0 文档中。
-- `develop` 已完成 FactoryGuard 3.1 Phase 1 与 Phase 2：8 进程 clean 构建（8/8）、CTest（16/16）、Phase 1/Phase 2 真实 8 进程黑盒、3.0 full-flow smoke、Ruff/mypy/pytest（46 passed）和 Vue 生产构建均通过。Phase 2 的 TelemetrySample、StandardEvent 暂存、确定性规则、状态恢复、触发去重和保留清理已验证；规则触发当前只写 `risk_trigger` 且 `association_status='PENDING_PHASE3'`，尚未创建/关联统一 Incident。详见 `docs/architecture/FactoryGuard_智守3.1_Phase2实现与验证.md`。
+- `develop` 已完成 FactoryGuard 3.1 Phase 1 与 Phase 2：8 进程 clean 构建（8/8）、CTest（16/16）、Phase 1/Phase 2 真实 8 进程黑盒、full-flow smoke、Ruff/mypy/pytest（50 passed）和 Vue 生产构建均通过。Phase 2 的 TelemetrySample、StandardEvent 暂存、确定性规则、状态恢复、触发去重和保留清理已验证；规则触发当前只写 `risk_trigger` 且 `association_status='PENDING_PHASE3'`，尚未创建/关联统一 Incident。详见 `docs/architecture/FactoryGuard_智守3.1_Phase2实现与验证.md`。
+- 2026-12-22 Agent 增量已完成：`agent-dialogue/v2` 自然语言问询、LLM/规则双路径 citation/coverage/unsafe 校验、多源 Source/遥测摘要/规则触发快照、`fg-agent` 独立调度线程、化工厂多源模拟器、Provider 两种模式矩阵、真实 DeepSeek 多源自然问答和 Playwright E2E 均通过；验证记录见 `docs/testing/2026-12-22_Agent自然对话与化工厂多源数据验证.md`。
 - Phase 3 尚未开始；统一 Incident、多源来源/证据、人工上报、无状态 AI 辅助和旧表 `NOT NULL` 重建未实现。Phase 1 与 Phase 2 均未修改 Phase 3 才处理的旧表 `NOT NULL` 约束。3.0 基线在 `735c90a6daa3a598f409e15e2176f448cb6e7001` 上完成七工程构建/CTest（14/14）、Ruff、mypy、pytest（46 passed）和 Vue 生产构建；该结果只证明 3.0 基线门禁通过，不代表 3.1 后续阶段已实现。详见 `docs/architecture/FactoryGuard_智守3.1_Phase0基线.md`。
 
 3.1 按以下顺序推进，前一阶段门禁通过后再进入下一阶段：
