@@ -9,6 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network HttpServer WebSockets Test)
 
 add_library(fg_core_runtime STATIC
   src/core_server.cpp
+  src/topology_routes.cpp
   src/http_headers_compat.cpp
   src/ipc_client.cpp
   src/lifecycle_server.cpp

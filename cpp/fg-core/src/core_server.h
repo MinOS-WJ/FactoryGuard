@@ -64,6 +64,34 @@ private:
     QHttpServerResponse importDevices(const QHttpServerRequest& request);
     QHttpServerResponse updateDevice(const QHttpServerRequest& request, const QString& deviceId);
     QHttpServerResponse ingestEvent(const QHttpServerRequest& request);
+    QHttpServerResponse topologyGraph(const QHttpServerRequest& request);
+    QHttpServerResponse createTopologyNode(const QHttpServerRequest& request);
+    QHttpServerResponse updateTopologyNode(const QHttpServerRequest& request, const QString& nodeId);
+    QHttpServerResponse saveTopologyLayout(const QHttpServerRequest& request);
+    QHttpServerResponse upsertTopologyEdge(const QHttpServerRequest& request);
+    QHttpServerResponse deleteTopologyEdge(const QHttpServerRequest& request, const QString& edgeId);
+    QHttpServerResponse previewTopologyNode(const QHttpServerRequest& request, const QString& nodeId);
+    QHttpServerResponse upsertScenario(const QHttpServerRequest& request, const QString& scenarioId);
+    QHttpServerResponse disableScenario(const QHttpServerRequest& request, const QString& scenarioId);
+    QHttpServerResponse upsertScenarioLink(const QHttpServerRequest& request);
+    QHttpServerResponse deleteScenarioLink(const QHttpServerRequest& request, const QString& linkId);
+    QHttpServerResponse exportDeviceNetwork(const QHttpServerRequest& request);
+    QHttpServerResponse importDeviceNetwork(const QHttpServerRequest& request);
+    QHttpServerResponse connectorTypes(const QHttpServerRequest& request);
+    QHttpServerResponse connectors(const QHttpServerRequest& request);
+    QHttpServerResponse connectorDetail(const QHttpServerRequest& request, const QString& connectorInstanceId);
+    QHttpServerResponse createConnector(const QHttpServerRequest& request);
+    QHttpServerResponse updateConnector(const QHttpServerRequest& request, const QString& connectorInstanceId);
+    QHttpServerResponse deleteConnector(const QHttpServerRequest& request, const QString& connectorInstanceId);
+    QHttpServerResponse updateConnectorHealth(const QHttpServerRequest& request, const QString& connectorInstanceId);
+    QHttpServerResponse createConnectorCredential(const QHttpServerRequest& request, const QString& connectorInstanceId);
+    QHttpServerResponse rotateConnectorCredential(const QHttpServerRequest& request, const QString& connectorInstanceId);
+    QHttpServerResponse disableConnectorCredential(const QHttpServerRequest& request,
+                                                   const QString& connectorInstanceId,
+                                                   const QString& credentialId);
+    QHttpServerResponse probeConnector(const QHttpServerRequest& request);
+    QHttpServerResponse situationEvents(const QHttpServerRequest& request);
+    QHttpServerResponse agentEvents(const QHttpServerRequest& request);
     QHttpServerResponse sourceTypes(const QHttpServerRequest& request);
     QHttpServerResponse createSourceType(const QHttpServerRequest& request);
     QHttpServerResponse sources(const QHttpServerRequest& request);
@@ -156,6 +184,9 @@ private:
     QString authenticateEventRequest(const QHttpServerRequest& request) const;
     bool refreshWebSocketAuthorization(QWebSocket* socket, WebSocketAdmission& admission);
     void broadcastEvent(const QJsonObject& event);
+    void notifySituationEvent(const QString& type, const QString& siteId,
+                              const QString& entityId, const QString& severity,
+                              const QJsonObject& payload = {});
     static QString eventPermission(const QString& eventType);
     static QString eventSiteId(const QJsonObject& event);
     static bool contextCanReceiveEvent(const QJsonObject& context, const QJsonObject& event);
@@ -170,6 +201,7 @@ private:
     std::unique_ptr<IpcClient> dataClient_;
     std::unique_ptr<IpcClient> discoveryClient_;
     std::unique_ptr<IpcClient> agentClient_;
+    std::unique_ptr<IpcClient> agentEventClient_;
     std::unique_ptr<IpcClient> mediaClient_;
     std::unique_ptr<IpcClient> opsClient_;
     std::unique_ptr<IpcClient> egressClient_;

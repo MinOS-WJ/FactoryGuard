@@ -601,6 +601,7 @@ void CoreServer::setIpcDirectory(const QString& path) {
     dataClient_ = std::make_unique<IpcClient>(QStringLiteral("data"), socketPath(QStringLiteral("data")), 15'000);
     discoveryClient_ = std::make_unique<IpcClient>(QStringLiteral("discovery"), socketPath(QStringLiteral("discovery")), 10'000);
     agentClient_ = std::make_unique<IpcClient>(QStringLiteral("agent"), socketPath(QStringLiteral("agent")), 310'000);
+    agentEventClient_ = std::make_unique<IpcClient>(QStringLiteral("agent"), socketPath(QStringLiteral("agent")), 1'200);
     mediaClient_ = std::make_unique<IpcClient>(QStringLiteral("media"), socketPath(QStringLiteral("media")), 90'000);
     opsClient_ = std::make_unique<IpcClient>(QStringLiteral("ops"), socketPath(QStringLiteral("ops")), 10'000);
     egressClient_ = std::make_unique<IpcClient>(QStringLiteral("egress"),
@@ -715,6 +716,86 @@ void CoreServer::registerCommonRoutes() {
                   });
     server_.route(QStringLiteral("/api/events/ingest"), QHttpServerRequest::Method::Post,
                   [this](const QHttpServerRequest& request) { return ingestEvent(request); });
+    server_.route(QStringLiteral("/api/topology/graph"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return topologyGraph(request); });
+    server_.route(QStringLiteral("/api/topology/nodes"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return createTopologyNode(request); });
+    server_.route(QStringLiteral("/api/topology/nodes/<arg>/preview"), QHttpServerRequest::Method::Get,
+                  [this](const QString& nodeId, const QHttpServerRequest& request) {
+                      return previewTopologyNode(request, nodeId);
+                  });
+    server_.route(QStringLiteral("/api/topology/nodes/<arg>"), QHttpServerRequest::Method::Put,
+                  [this](const QString& nodeId, const QHttpServerRequest& request) {
+                      return updateTopologyNode(request, nodeId);
+                  });
+    server_.route(QStringLiteral("/api/topology/layout"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return saveTopologyLayout(request); });
+    server_.route(QStringLiteral("/api/topology/edges"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return upsertTopologyEdge(request); });
+    server_.route(QStringLiteral("/api/topology/edges/<arg>"), QHttpServerRequest::Method::Delete,
+                  [this](const QString& edgeId, const QHttpServerRequest& request) {
+                      return deleteTopologyEdge(request, edgeId);
+                  });
+    server_.route(QStringLiteral("/api/scenarios"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return upsertScenario(request, {}); });
+    server_.route(QStringLiteral("/api/scenarios/<arg>/disable"), QHttpServerRequest::Method::Post,
+                  [this](const QString& scenarioId, const QHttpServerRequest& request) {
+                      return disableScenario(request, scenarioId);
+                  });
+    server_.route(QStringLiteral("/api/scenarios/<arg>"), QHttpServerRequest::Method::Put,
+                  [this](const QString& scenarioId, const QHttpServerRequest& request) {
+                      return upsertScenario(request, scenarioId);
+                  });
+    server_.route(QStringLiteral("/api/scenario-links"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return upsertScenarioLink(request); });
+    server_.route(QStringLiteral("/api/scenario-links/<arg>"), QHttpServerRequest::Method::Delete,
+                  [this](const QString& linkId, const QHttpServerRequest& request) {
+                      return deleteScenarioLink(request, linkId);
+                  });
+    server_.route(QStringLiteral("/api/device-network/export"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return exportDeviceNetwork(request); });
+    server_.route(QStringLiteral("/api/device-network/import"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return importDeviceNetwork(request); });
+    server_.route(QStringLiteral("/api/connector-types"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return connectorTypes(request); });
+    server_.route(QStringLiteral("/api/connectors/probe"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return probeConnector(request); });
+    server_.route(QStringLiteral("/api/connectors"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return connectors(request); });
+    server_.route(QStringLiteral("/api/connectors"), QHttpServerRequest::Method::Post,
+                  [this](const QHttpServerRequest& request) { return createConnector(request); });
+    server_.route(QStringLiteral("/api/connectors/<arg>/health"), QHttpServerRequest::Method::Post,
+                  [this](const QString& connectorId, const QHttpServerRequest& request) {
+                      return updateConnectorHealth(request, connectorId);
+                  });
+    server_.route(QStringLiteral("/api/connectors/<arg>/credentials"), QHttpServerRequest::Method::Post,
+                  [this](const QString& connectorId, const QHttpServerRequest& request) {
+                      return createConnectorCredential(request, connectorId);
+                  });
+    server_.route(QStringLiteral("/api/connectors/<arg>/rotate-credential"), QHttpServerRequest::Method::Post,
+                  [this](const QString& connectorId, const QHttpServerRequest& request) {
+                      return rotateConnectorCredential(request, connectorId);
+                  });
+    server_.route(QStringLiteral("/api/connectors/<arg>/credentials/<arg>/disable"),
+                  QHttpServerRequest::Method::Post,
+                  [this](const QString& connectorId, const QString& credentialId,
+                         const QHttpServerRequest& request) {
+                      return disableConnectorCredential(request, connectorId, credentialId);
+                  });
+    server_.route(QStringLiteral("/api/connectors/<arg>"), QHttpServerRequest::Method::Get,
+                  [this](const QString& connectorId, const QHttpServerRequest& request) {
+                      return connectorDetail(request, connectorId);
+                  });
+    server_.route(QStringLiteral("/api/connectors/<arg>"), QHttpServerRequest::Method::Put,
+                  [this](const QString& connectorId, const QHttpServerRequest& request) {
+                      return updateConnector(request, connectorId);
+                  });
+    server_.route(QStringLiteral("/api/connectors/<arg>"), QHttpServerRequest::Method::Delete,
+                  [this](const QString& connectorId, const QHttpServerRequest& request) {
+                      return deleteConnector(request, connectorId);
+                  });
+    server_.route(QStringLiteral("/api/situation/events"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return situationEvents(request); });
     server_.route(QStringLiteral("/api/source-types"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return sourceTypes(request); });
     server_.route(QStringLiteral("/api/source-types"), QHttpServerRequest::Method::Post,
@@ -822,6 +903,8 @@ void CoreServer::registerCommonRoutes() {
                   });
     server_.route(QStringLiteral("/api/agent/findings"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return agentFindings(request); });
+    server_.route(QStringLiteral("/api/agent/events"), QHttpServerRequest::Method::Get,
+                  [this](const QHttpServerRequest& request) { return agentEvents(request); });
     server_.route(QStringLiteral("/api/agent/provider"), QHttpServerRequest::Method::Get,
                   [this](const QHttpServerRequest& request) { return agentProvider(request); });
     server_.route(QStringLiteral("/api/agent/provider"), QHttpServerRequest::Method::Put,
@@ -1504,7 +1587,8 @@ QString CoreServer::authenticateEventRequest(const QHttpServerRequest& request) 
 
 QString CoreServer::eventPermission(const QString& eventType) {
     if (eventType == QStringLiteral("incident.created")
-        || eventType == QStringLiteral("incident.updated")) {
+        || eventType == QStringLiteral("incident.updated")
+        || eventType == QStringLiteral("incident.closed")) {
         return QStringLiteral("incident.view");
     }
     if (eventType == QStringLiteral("evidence.ready")
@@ -1517,6 +1601,51 @@ QString CoreServer::eventPermission(const QString& eventType) {
     }
     if (eventType == QStringLiteral("ops.health.changed")) {
         return QStringLiteral("ops.server.view");
+    }
+    if (eventType == QStringLiteral("topology.changed")
+        || eventType == QStringLiteral("scenario.changed")
+        || eventType.startsWith(QStringLiteral("topology."))
+        || eventType.startsWith(QStringLiteral("scenario."))) {
+        return QStringLiteral("topology.view");
+    }
+    if (eventType.startsWith(QStringLiteral("connector."))) {
+        return QStringLiteral("connector.view");
+    }
+    if (eventType.startsWith(QStringLiteral("source."))) {
+        return QStringLiteral("source.view");
+    }
+    if (eventType.startsWith(QStringLiteral("device."))) {
+        return QStringLiteral("device.view");
+    }
+    if (eventType.startsWith(QStringLiteral("risk.")) || eventType.startsWith(QStringLiteral("telemetry."))) {
+        return QStringLiteral("telemetry.view");
+    }
+    if (eventType.startsWith(QStringLiteral("situation."))) {
+        return QStringLiteral("topology.view");
+    }
+    if (eventType.startsWith(QStringLiteral("ingress."))) {
+        return QStringLiteral("source.view");
+    }
+    if (eventType.startsWith(QStringLiteral("agent."))) {
+        return QStringLiteral("agent.view");
+    }
+    if (eventType.startsWith(QStringLiteral("source_"))
+        || eventType.startsWith(QStringLiteral("ingress_"))) {
+        return QStringLiteral("source.view");
+    }
+    if (eventType.startsWith(QStringLiteral("risk_"))
+        || eventType.startsWith(QStringLiteral("telemetry_"))) {
+        return QStringLiteral("telemetry.view");
+    }
+    if (eventType.startsWith(QStringLiteral("device_"))) {
+        return QStringLiteral("device.view");
+    }
+    if (eventType.startsWith(QStringLiteral("connector_"))) {
+        return QStringLiteral("connector.view");
+    }
+    if (eventType.startsWith(QStringLiteral("topology_"))
+        || eventType.startsWith(QStringLiteral("scenario_"))) {
+        return QStringLiteral("topology.view");
     }
     return {};
 }
@@ -1960,8 +2089,12 @@ QHttpServerResponse CoreServer::createSource(const QHttpServerRequest& request) 
         }
         QJsonObject params = body;
         params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
-        return oneTimeSecretResponse(
-            callData(QStringLiteral("source.create"), params).result);
+        const QJsonObject result = callData(QStringLiteral("source.create"), params).result;
+        notifySituationEvent(QStringLiteral("source.created"),
+                             body.value(QStringLiteral("siteId")).toString(),
+                             result.value(QStringLiteral("sourceId")).toString(),
+                             QStringLiteral("low"));
+        return oneTimeSecretResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -1981,7 +2114,13 @@ QHttpServerResponse CoreServer::updateSource(const QHttpServerRequest& request,
         QJsonObject params = body;
         params.insert(QStringLiteral("sourceId"), sourceId);
         params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
-        return jsonResponse(callData(QStringLiteral("source.update"), params).result);
+        const QJsonObject result = callData(QStringLiteral("source.update"), params).result;
+        notifySituationEvent(QStringLiteral("source.updated"),
+                             result.value(QStringLiteral("source")).toObject()
+                                 .value(QStringLiteral("siteId")).toString(
+                                     body.value(QStringLiteral("siteId")).toString()),
+                             sourceId, QStringLiteral("low"));
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -1998,6 +2137,10 @@ QHttpServerResponse CoreServer::disableSource(const QHttpServerRequest& request,
             QStringLiteral("source.disable"),
             QJsonObject{{QStringLiteral("sourceId"), sourceId},
                         {QStringLiteral("requesterUserId"), contextUserId(context)}}).result;
+        notifySituationEvent(QStringLiteral("source.disabled"),
+                             result.value(QStringLiteral("source")).toObject()
+                                 .value(QStringLiteral("siteId")).toString(),
+                             sourceId, QStringLiteral("medium"));
         return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
@@ -2016,8 +2159,12 @@ QHttpServerResponse CoreServer::createSourceCredential(const QHttpServerRequest&
         QJsonObject params = body;
         params.insert(QStringLiteral("sourceId"), sourceId);
         params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
-        return oneTimeSecretResponse(
-            callData(QStringLiteral("source.credential.create"), params).result);
+        const QJsonObject result = callData(QStringLiteral("source.credential.create"), params).result;
+        notifySituationEvent(QStringLiteral("source.credential.changed"),
+                             result.value(QStringLiteral("source")).toObject()
+                                 .value(QStringLiteral("siteId")).toString(),
+                             sourceId, QStringLiteral("low"));
+        return oneTimeSecretResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2035,8 +2182,12 @@ QHttpServerResponse CoreServer::rotateSourceCredential(const QHttpServerRequest&
         QJsonObject params = body;
         params.insert(QStringLiteral("sourceId"), sourceId);
         params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
-        return oneTimeSecretResponse(
-            callData(QStringLiteral("source.credential.rotate"), params).result);
+        const QJsonObject result = callData(QStringLiteral("source.credential.rotate"), params).result;
+        notifySituationEvent(QStringLiteral("source.credential.changed"),
+                             result.value(QStringLiteral("source")).toObject()
+                                 .value(QStringLiteral("siteId")).toString(),
+                             sourceId, QStringLiteral("low"));
+        return oneTimeSecretResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2059,6 +2210,8 @@ QHttpServerResponse CoreServer::disableSourceCredential(const QHttpServerRequest
             QJsonObject{{QStringLiteral("sourceId"), sourceId},
                         {QStringLiteral("credentialId"), credentialId},
                         {QStringLiteral("requesterUserId"), contextUserId(context)}}).result;
+        notifySituationEvent(QStringLiteral("source.credential.changed"), QString(),
+                             credentialId, QStringLiteral("low"));
         return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
@@ -2069,11 +2222,20 @@ QHttpServerResponse CoreServer::disableSourceCredential(const QHttpServerRequest
 
 QHttpServerResponse CoreServer::ingressMessage(const QHttpServerRequest& request) {
     try {
-        parseIngressObject(request);
+        const QJsonObject body = parseIngressObject(request);
         const QJsonObject params = ingressParams(request, request.body());
         const QJsonObject result = callData(
             QStringLiteral("ingress.message.accept"), params).result;
         const bool duplicate = result.value(QStringLiteral("duplicate")).toBool();
+        if (!duplicate) {
+            notifySituationEvent(QStringLiteral("ingress.message.accepted"),
+                                 body.value(QStringLiteral("siteId")).toString(),
+                                 result.value(QStringLiteral("receiptId")).toString(),
+                                 QStringLiteral("low"),
+                                 QJsonObject{{QStringLiteral("sourceId"), body.value(QStringLiteral("sourceId")).toString()},
+                                             {QStringLiteral("messageId"), body.value(QStringLiteral("messageId")).toString()},
+                                             {QStringLiteral("areaId"), body.value(QStringLiteral("areaId")).toString()}});
+        }
         return jsonResponse(result, duplicate
                                          ? QHttpServerResponse::StatusCode::Ok
                                          : QHttpServerResponse::StatusCode::Accepted);
@@ -2089,7 +2251,18 @@ QHttpServerResponse CoreServer::ingressBatch(const QHttpServerRequest& request) 
         const QJsonObject body = parseIngressObject(request);
         requireBatchShape(body);
         const QJsonObject params = ingressParams(request, request.body());
-        return jsonResponse(callData(QStringLiteral("ingress.batch.accept"), params).result);
+        const QJsonObject result = callData(QStringLiteral("ingress.batch.accept"), params).result;
+        QString siteId;
+        for (const QJsonValue& value : body.value(QStringLiteral("messages")).toArray()) {
+            const QString candidate = value.toObject().value(QStringLiteral("siteId")).toString();
+            if (candidate.isEmpty()) continue;
+            if (siteId.isEmpty()) siteId = candidate;
+            else if (siteId != candidate) { siteId.clear(); break; }
+        }
+        notifySituationEvent(QStringLiteral("ingress.batch.accepted"), siteId,
+                             QStringLiteral("batch"), QStringLiteral("low"),
+                             QJsonObject{{QStringLiteral("count"), result.value(QStringLiteral("results")).toArray().size()}});
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2192,7 +2365,12 @@ QHttpServerResponse CoreServer::createRiskRule(const QHttpServerRequest& request
                           body.value(QStringLiteral("siteId")).toString());
         QJsonObject params = body;
         params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
-        return jsonResponse(callData(QStringLiteral("risk.rule.create"), params).result);
+        const QJsonObject result = callData(QStringLiteral("risk.rule.create"), params).result;
+        notifySituationEvent(QStringLiteral("risk.rule.changed"),
+                             body.value(QStringLiteral("siteId")).toString(),
+                             result.value(QStringLiteral("ruleId")).toString(),
+                             QStringLiteral("low"));
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2211,7 +2389,11 @@ QHttpServerResponse CoreServer::updateRiskRule(const QHttpServerRequest& request
         QJsonObject params = body;
         params.insert(QStringLiteral("ruleId"), ruleId);
         params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
-        return jsonResponse(callData(QStringLiteral("risk.rule.update"), params).result);
+        const QJsonObject result = callData(QStringLiteral("risk.rule.update"), params).result;
+        notifySituationEvent(QStringLiteral("risk.rule.changed"),
+                             body.value(QStringLiteral("siteId")).toString(),
+                             ruleId, QStringLiteral("low"));
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2229,10 +2411,14 @@ QHttpServerResponse CoreServer::enableRiskRule(const QHttpServerRequest& request
             rejectClientIdentityFields(body);
             requireAllowedFields(body, {});
         }
-        return jsonResponse(callData(
+        const QJsonObject result = callData(
             QStringLiteral("risk.rule.enable"),
             QJsonObject{{QStringLiteral("ruleId"), ruleId},
-                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result);
+                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result;
+        notifySituationEvent(QStringLiteral("risk.rule.changed"),
+                             result.value(QStringLiteral("siteId")).toString(),
+                             ruleId, QStringLiteral("low"));
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2250,10 +2436,14 @@ QHttpServerResponse CoreServer::disableRiskRule(const QHttpServerRequest& reques
             rejectClientIdentityFields(body);
             requireAllowedFields(body, {});
         }
-        return jsonResponse(callData(
+        const QJsonObject result = callData(
             QStringLiteral("risk.rule.disable"),
             QJsonObject{{QStringLiteral("ruleId"), ruleId},
-                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result);
+                        {QStringLiteral("requesterUserId"), contextUserId(context)}}).result;
+        notifySituationEvent(QStringLiteral("risk.rule.changed"),
+                             result.value(QStringLiteral("siteId")).toString(),
+                             ruleId, QStringLiteral("low"));
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
@@ -2281,7 +2471,14 @@ QHttpServerResponse CoreServer::evaluateRiskRules(const QHttpServerRequest& requ
                           body.value(QStringLiteral("siteId")).toString());
         QJsonObject params = body;
         params.insert(QStringLiteral("requesterUserId"), contextUserId(context));
-        return jsonResponse(callData(QStringLiteral("risk.evaluate"), params).result);
+        const QJsonObject result = callData(QStringLiteral("risk.evaluate"), params).result;
+        notifySituationEvent(QStringLiteral("risk.evaluated"),
+                             body.value(QStringLiteral("siteId")).toString(),
+                             body.value(QStringLiteral("ruleId")).toString(),
+                             QStringLiteral("low"),
+                             QJsonObject{{QStringLiteral("triggerCreated"),
+                                          result.value(QStringLiteral("triggerCreated")).toBool()}});
+        return jsonResponse(result);
     } catch (const HttpFailure& failure) {
         return httpFailureResponse(failure);
     } catch (const IpcClientError& error) {
