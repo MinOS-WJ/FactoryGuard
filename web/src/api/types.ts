@@ -140,24 +140,21 @@ export interface AgentCoverage {
   notes: string[]
 }
 
-export type AgentDialogueIntent =
-  | 'SITUATION_SUMMARY'
-  | 'OPEN_INCIDENTS'
-  | 'DEVICE_HEALTH'
-  | 'MEDIA_HEALTH'
-  | 'EVIDENCE_STATUS'
-  | 'UNKNOWN'
+export interface AgentDegradation {
+  code: string
+  message: string
+}
 
 export interface AgentDialogue {
-  schemaVersion: 'agent-dialogue/v1'
+  schemaVersion: 'agent-dialogue/v2'
   snapshotId: string
-  intent: AgentDialogueIntent
   answer: string
   facts: Array<Record<string, unknown>>
   citations: AgentCitation[]
   coverage: AgentCoverage
-  generatedBy: 'rules'
+  generatedBy: 'llm' | 'rules'
   disclosure: string
+  degradation?: AgentDegradation
 }
 
 export interface AgentReportListItem {

@@ -18,10 +18,16 @@ struct AgentSnapshotInput {
     QJsonArray evidence;
     QJsonArray moduleHealth;
     QJsonArray devices;
+    QJsonArray sources;
+    QJsonArray telemetrySummaries;
+    QJsonArray riskTriggers;
     QJsonObject mediaStatus;
     QJsonObject opsSnapshot;
     bool dataSourceAvailable = false;
     bool deviceSourceAvailable = false;
+    bool sourceSourceAvailable = true;
+    bool telemetrySourceAvailable = true;
+    bool riskSourceAvailable = true;
     bool mediaSourceAvailable = false;
     bool opsSourceAvailable = false;
     QStringList notes;

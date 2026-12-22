@@ -16,9 +16,11 @@ struct AgentDialogueValidation {
     QString message;
 };
 
-QString classifyAgentQuestion(const QString& question);
+QString buildAgentDialoguePrompt(const QJsonObject& snapshot, const QString& question);
 AgentDialogueBuildResult buildAgentDialogue(const QJsonObject& snapshot,
-                                            const QString& question);
+                                            const QString& question,
+                                            const QJsonObject& degradation = {});
+AgentDialogueBuildResult parseLlmDialogue(const QString& content, const QJsonObject& snapshot);
 AgentDialogueValidation validateAgentDialogue(const QJsonObject& dialogue,
                                               const QJsonObject& snapshot);
 

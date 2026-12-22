@@ -371,8 +371,10 @@ bool DataStore::seed(QString* error) {
     sqlite3_bind_text(s,2,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT); sqlite3_bind_text(s,3,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
     bool ok=sqlite3_step(s)==SQLITE_DONE; sqlite3_finalize(s); if(!ok){if(error)*error=QString::fromUtf8(sqlite3_errmsg(db_));return false;}
 
+    const QString firstScheduleAt = QDateTime::currentDateTimeUtc().addSecs(300)
+                                        .toString(Qt::ISODateWithMs);
     q = QString("INSERT OR IGNORE INTO agent_schedule(id,site_id,schedule_type,interval_seconds,enabled,last_run_at,next_run_at)"
-                " VALUES('schedule-demo','site-demo','LIVE_SITUATION',60,1,NULL,'%1')").arg(ts);
+                " VALUES('schedule-demo','site-demo','LIVE_SITUATION',60,1,NULL,'%1')").arg(firstScheduleAt);
     sqlite3_stmt* as=nullptr; if(!prepare(agentDb_,q,&as,error)) return false; ok=sqlite3_step(as)==SQLITE_DONE; sqlite3_finalize(as);
     return ok;
 }

@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Connection, DataAnalysis, DocumentChecked, Lock, Refresh, Setting, Timer } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
-import type { AgentDialogue, AgentDialogueIntent, AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
+import type { AgentDialogue, AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
 interface RunResponse {
@@ -50,6 +50,7 @@ const chatQuestion = ref('')
 const chatEntries = ref<ChatEntry[]>([])
 const chatting = ref(false)
 const chatPendingQuestion = ref('')
+let refreshTimer: number | undefined
 
 function newIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -61,21 +62,13 @@ function newIdempotencyKey() {
 const canListReports = computed(() => auth.can('agent.report.view'))
 const canChat = computed(() => auth.can('agent.view') && auth.can('agent.chat.use'))
 const providerReady = computed(() => Boolean(provider.value?.configured && provider.value.enabled && provider.value.hasApiKey))
-const quickQuestions = [
-  '当前总体态势如何？',
-  '当前有哪些未关闭险情？',
-  '设备健康状态如何？',
-  '媒体和录像状态如何？',
-  '证据状态如何？',
+const exampleQuestions = [
+  '请概述当前安全态势，并说明发生了什么。',
+  '化工厂各区域的气体、温度和压力监测有什么异常？',
+  '有哪些规则触发或险情需要人工核对？',
+  '设备、媒体和证据链路是否正常？',
+  '最近 24 小时遥测数据覆盖情况如何？',
 ]
-const chatIntentLabels: Record<AgentDialogueIntent, string> = {
-  SITUATION_SUMMARY: '总体态势',
-  OPEN_INCIDENTS: '未关闭险情',
-  DEVICE_HEALTH: '设备健康',
-  MEDIA_HEALTH: '媒体健康',
-  EVIDENCE_STATUS: '证据状态',
-  UNKNOWN: '能力边界',
-}
 const latestReport = computed(() => reports.value[0] || report.value)
 const providerSummary = computed(() => {
   if (!auth.isRoot) {
@@ -85,11 +78,11 @@ const providerSummary = computed(() => {
   if (!provider.value?.configured) return '规则引擎，LLM 未配置'
   if (!provider.value.enabled) return '规则引擎，LLM 未启用'
   if (!provider.value.hasApiKey) return '规则引擎，缺少 API 密钥'
-  return `AI 增强已就绪 · ${provider.value.model || 'Provider'}`
+  return `AI 自然问答已就绪 · ${provider.value.model || 'Provider'}`
 })
 const providerDetail = computed(() => {
   if (!auth.isRoot) return 'Provider 配置由应用 root 管理'
-  if (providerReady.value) return `固定快照发送前已脱敏 · 超时 ${provider.value?.timeoutSeconds || 90}s`
+  if (providerReady.value) return `固定快照发送前已脱敏 · 自然回答与报告共用 · 超时 ${provider.value?.timeoutSeconds || 90}s`
   return '系统仍会生成确定性的规则报告，不会中断分析'
 })
 const coverageText = computed(() => {
@@ -98,7 +91,7 @@ const coverageText = computed(() => {
 })
 const coverageDetail = computed(() => {
   if (!report.value?.coverage) return '生成报告后显示数据来源完整性'
-  return report.value.coverage.complete ? '数据、设备、媒体与运维快照均已采集' : `未覆盖：${missingSources.value.join('、') || '未说明'}`
+  return report.value.coverage.complete ? '险情、接入数据源、遥测、设备、媒体与运维快照均已采集' : `未覆盖：${missingSources.value.join('、') || '未说明'}`
 })
 const latestPublishedAt = computed(() => latestReport.value?.publishedAt || '')
 const latestReportMode = computed(() => latestReport.value?.generatedBy === 'llm' ? 'AI 增强报告' : latestReport.value ? '规则降级报告' : '暂无报告')
@@ -178,10 +171,6 @@ async function loadWorkspace() {
   } finally {
     loading.value = false
   }
-}
-
-function chatIntentLabel(intent: AgentDialogueIntent) {
-  return chatIntentLabels[intent]
 }
 
 async function askAgent(questionOverride?: string) {
@@ -287,8 +276,17 @@ watch(siteId, () => {
 onMounted(() => {
   void loadWorkspace()
   window.addEventListener('fg:event', onAgentEvent)
+  refreshTimer = window.setInterval(() => {
+    if (!loading.value && !chatting.value) {
+      void loadReport()
+      void loadReports()
+    }
+  }, 20_000)
 })
-onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
+onBeforeUnmount(() => {
+  window.removeEventListener('fg:event', onAgentEvent)
+  if (refreshTimer !== undefined) window.clearInterval(refreshTimer)
+})
 </script>
 
 <template>
@@ -300,7 +298,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
           <span class="agent-run-state" :class="{ running }"><i />{{ running ? '正在生成固定快照' : '等待生成' }}</span>
         </div>
         <h2>安全态势报告</h2>
-        <p>系统对当前授权范围执行一次固定快照采集，模型只分析已脱敏事实，并输出带 citation 的固定 JSON 报告。仅支持固定意图问询；每次读取新的授权快照，不保存对话历史，不支持任意查询或自动处置。</p>
+        <p>系统对当前授权范围执行固定快照采集，模型只分析已脱敏事实，并输出带 citation 的报告和自然语言回答。支持基于当前授权快照的自然语言态势问询；每次读取新快照，不保存对话历史，不支持工具调用、任意查询或自动处置。</p>
       </div>
       <div class="agent-report-actions">
         <el-select v-model="siteId" class="agent-site-select" placeholder="选择授权场所" :disabled="running || !auth.siteIds.length">
@@ -436,7 +434,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
           </div>
 
           <div class="agent-source-grid">
-            <div><b>业务数据</b><span>险情、证据索引与场所拓扑</span></div>
+            <div><b>业务与遥测</b><span>险情、证据、接入数据源与多源遥测摘要</span></div>
             <div><b>设备状态</b><span>设备清单、通道与在线情况</span></div>
             <div><b>媒体状态</b><span>录制、HLS 与媒体模块健康</span></div>
             <div><b>运维状态</b><span>主机指标与八模块运行状态</span></div>
@@ -456,28 +454,39 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
           </div>
         </section>
 
-        <section v-if="canChat" class="panel agent-chat-panel" data-testid="agent-chat-panel" aria-label="固定意图问询">
+        <section v-if="canChat" class="panel agent-chat-panel" data-testid="agent-chat-panel" aria-label="自然语言态势问询">
           <div class="panel-head agent-chat-head">
             <div>
-              <span>固定意图问询</span>
+              <span>自然语言态势问询</span>
               <small>每次提交重新采集当前授权快照</small>
             </div>
-            <el-tag effect="plain">规则引擎 · 无对话历史</el-tag>
+            <el-tag effect="plain">AI 语义回答 · 无对话历史</el-tag>
           </div>
           <div class="agent-chat-boundary">
             <el-icon><Lock /></el-icon>
-            <p>仅回答总体态势、未关闭险情、设备健康、媒体健康与证据状态。问题、回答和快照均不落库；刷新页面即清除本地显示。</p>
+            <p>基于当前授权快照回答态势、险情、设备、媒体、证据和多源遥测问题，描述发生了什么以及需要人工核对的方向。问题、回答和快照均不落库；刷新页面即清除本地显示。</p>
           </div>
           <div v-if="chatEntries.length" class="agent-chat-history" data-testid="agent-chat-history">
             <article v-for="entry in chatEntries" :key="entry.id" class="agent-chat-turn" data-testid="agent-chat-turn">
               <div class="agent-chat-question" data-testid="agent-chat-question">{{ entry.question }}</div>
               <div v-if="entry.answer" class="agent-chat-response">
                 <div class="agent-chat-meta">
-                  <el-tag size="small" type="success" effect="plain" data-testid="agent-chat-intent">{{ chatIntentLabel(entry.answer.intent) }}</el-tag>
-                  <span>规则引擎生成本次回答</span>
+                  <el-tag size="small" :type="entry.answer.generatedBy === 'llm' ? 'success' : 'warning'" effect="plain" data-testid="agent-chat-mode">
+                    {{ entry.answer.generatedBy === 'llm' ? 'AI 自然回答' : '规则降级摘要' }}
+                  </el-tag>
+                  <span>{{ entry.answer.generatedBy === 'llm' ? 'AI 基于本次快照生成' : '规则引擎生成本次摘要' }}</span>
                   <code data-testid="agent-chat-snapshot" :data-snapshot-id="entry.answer.snapshotId">{{ entry.answer.snapshotId }}</code>
                 </div>
                 <p class="agent-chat-answer" data-testid="agent-chat-answer">{{ entry.answer.answer }}</p>
+                <el-alert
+                  v-if="entry.answer.degradation"
+                  type="warning"
+                  show-icon
+                  :closable="false"
+                  data-testid="agent-chat-degradation"
+                  title="AI 自然回答已降级为规则摘要"
+                  :description="`${entry.answer.degradation.message}（错误码：${entry.answer.degradation.code}）`"
+                />
                 <el-alert
                   v-if="!entry.answer.coverage.complete"
                   type="warning"
@@ -500,12 +509,12 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
           </div>
           <div v-if="chatting" class="agent-chat-pending" data-testid="agent-chat-pending">
             <span class="agent-chat-question">{{ chatPendingQuestion }}</span>
-            <span>正在采集新的固定快照并校验回答…</span>
+            <span>正在采集新的授权快照并生成自然回答…</span>
           </div>
           <div class="agent-chat-compose">
             <div class="agent-chat-quick">
-              <span>快捷问题</span>
-              <button v-for="question in quickQuestions" :key="question" type="button" :disabled="chatting || !siteId" @click="askAgent(question)">
+              <span>示例问题</span>
+              <button v-for="question in exampleQuestions" :key="question" type="button" :disabled="chatting || !siteId" @click="askAgent(question)">
                 {{ question }}
               </button>
             </div>
@@ -516,7 +525,7 @@ onBeforeUnmount(() => window.removeEventListener('fg:event', onAgentEvent))
                 maxlength="500"
                 show-word-limit
                 :disabled="chatting || !siteId"
-                placeholder="例如：当前有哪些未关闭险情？"
+                placeholder="例如：反应釜区气体和压力监测发生了什么？"
                 @keyup.enter.exact="askAgent()"
               />
               <el-button type="primary" :loading="chatting" :disabled="!siteId || !chatQuestion.trim()" data-testid="agent-chat-submit" @click="askAgent()">

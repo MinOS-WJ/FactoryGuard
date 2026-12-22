@@ -14,11 +14,14 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
+#include <QThread>
 #include <QUrl>
 #include <QUuid>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 
 namespace factoryguard::agent {
 namespace {
@@ -48,6 +51,7 @@ QString normalizedDegradationCode(const QString& code) {
         QStringLiteral("PROVIDER_PROMPT_INVALID"),
         QStringLiteral("PROVIDER_UNAVAILABLE"),
         QStringLiteral("LLM_REPORT_INVALID"),
+        QStringLiteral("LLM_DIALOGUE_INVALID"),
         QStringLiteral("LLM_REQUEST_INVALID"),
         QStringLiteral("LLM_UNAVAILABLE"),
         QStringLiteral("TIMEOUT"),
@@ -76,7 +80,10 @@ QString degradationMessageFor(const QString& code) {
         return QStringLiteral("固定快照提示词无法构建。");
     }
     if (code == QStringLiteral("LLM_REPORT_INVALID")) {
-        return QStringLiteral("模型输出未通过固定报告校验，已使用规则报告。");
+        return QStringLiteral("模型输出未通过固定报告校验，已使用规则结果。");
+    }
+    if (code == QStringLiteral("LLM_DIALOGUE_INVALID")) {
+        return QStringLiteral("模型输出未通过自然对话校验，已使用规则摘要。");
     }
     if (code == QStringLiteral("LLM_REQUEST_INVALID")) {
         return QStringLiteral("AI 服务请求参数无效。");
@@ -93,7 +100,7 @@ QString degradationMessageFor(const QString& code) {
     if (code == QStringLiteral("UPSTREAM_INVALID_RESPONSE")) {
         return QStringLiteral("AI 服务返回了无效响应，无法解析最终文本。");
     }
-    return QStringLiteral("AI 服务暂时不可用，已使用规则报告。");
+    return QStringLiteral("AI 服务暂时不可用，已使用规则降级结果。");
 }
 
 QJsonObject degradationObject(const QString& code) {
@@ -269,6 +276,34 @@ AgentService::AgentService(QString ipcDirectory, QObject* parent)
     opsClient_ = std::make_unique<IpcClient>(QStringLiteral("ops"), socket(QStringLiteral("ops")), 10'000);
 }
 
+AgentService::~AgentService() {
+    stopScheduler();
+}
+
+void AgentService::startScheduler() {
+    if (schedulerThread_) return;
+    const QByteArray schedulerEnv = qgetenv("FG_AGENT_SCHEDULER").trimmed();
+    if (schedulerEnv == "0" || schedulerEnv.compare("false", Qt::CaseInsensitive) == 0) return;
+    schedulerStop_.store(false);
+    schedulerThread_ = QThread::create([this] {
+        while (!schedulerStop_.load()) {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            if (schedulerStop_.load()) break;
+            runScheduledOnce();
+        }
+    });
+    schedulerThread_->setObjectName(QStringLiteral("fg-agent-scheduler"));
+    schedulerThread_->start();
+}
+
+void AgentService::stopScheduler() {
+    if (!schedulerThread_) return;
+    schedulerStop_.store(true);
+    schedulerThread_->wait();
+    delete schedulerThread_;
+    schedulerThread_ = nullptr;
+}
+
 QString AgentService::socketPath() const {
     return QDir(ipcDirectory_).filePath(QStringLiteral("factoryguard-agent.sock"));
 }
@@ -311,6 +346,54 @@ IpcReply AgentService::callOps(const QString& method, const QJsonObject& params)
                              QStringLiteral("fg-ops IPC is not configured"), true);
     }
     return opsClient_->call(method, params);
+}
+
+bool AgentService::requestProviderCompletion(const QString& requesterId, const QString& prompt,
+                                             QJsonObject& providerResult,
+                                             QString& degradationCode) const {
+    degradationCode.clear();
+    providerResult = {};
+    try {
+        const QJsonObject providerConfig = callData(
+            QStringLiteral("provider.config.get"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId}}).result;
+        if (!providerConfig.value(QStringLiteral("configured")).toBool()
+            || !providerConfig.value(QStringLiteral("enabled")).toBool()) {
+            return false;
+        }
+        if (!QFileInfo::exists(QDir(ipcDirectory_).filePath(
+                QStringLiteral("factoryguard-egress.sock")))) {
+            degradationCode = QStringLiteral("PROVIDER_UNAVAILABLE");
+            return false;
+        }
+        if (!providerConfig.value(QStringLiteral("hasApiKey")).toBool()) {
+            degradationCode = QStringLiteral("PROVIDER_KEY_MISSING");
+            return false;
+        }
+        const QString baseUrl = providerConfig.value(QStringLiteral("baseUrl")).toString();
+        const QJsonObject allowlist = callEgress(
+            QStringLiteral("egress.allowlist.check"),
+            QJsonObject{{QStringLiteral("url"), baseUrl}}).result;
+        if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
+            degradationCode = QStringLiteral("PROVIDER_ORIGIN_NOT_ALLOWED");
+            return false;
+        }
+        providerResult = callEgress(
+            QStringLiteral("egress.llm.complete"),
+            QJsonObject{
+                {QStringLiteral("baseUrl"), baseUrl},
+                {QStringLiteral("providerMode"), providerConfig.value(QStringLiteral("providerMode")).toString()},
+                {QStringLiteral("model"), providerConfig.value(QStringLiteral("model")).toString()},
+                {QStringLiteral("secretMode"), QStringLiteral("provider_lease")},
+                {QStringLiteral("prompt"), prompt},
+                {QStringLiteral("timeoutSeconds"), providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
+                {QStringLiteral("maxOutputTokens"), providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
+            }).result;
+        return true;
+    } catch (const IpcClientError& ipc) {
+        degradationCode = degradationCodeFromIpc(ipc.code);
+        return false;
+    }
 }
 
 void AgentService::requirePermission(const QString& requesterUserId, const QString& permission,
@@ -358,7 +441,11 @@ QJsonObject AgentService::collectSnapshot(const QJsonObject& context, const QStr
     input.context = context;
     input.snapshotId = snapshotId;
     input.siteId = siteId;
-    input.generatedAt = QDateTime::currentDateTimeUtc();
+    const QDateTime to = QDateTime::currentDateTimeUtc();
+    const QDateTime from = to.addSecs(-24 * 60 * 60);
+    input.generatedAt = to;
+    const QString fromIso = from.toString(Qt::ISODateWithMs);
+    const QString toIso = to.toString(Qt::ISODateWithMs);
 
     try {
         const QJsonObject incidentsResult = callData(
@@ -394,6 +481,80 @@ QJsonObject AgentService::collectSnapshot(const QJsonObject& context, const QStr
         input.incidents = {};
         input.evidence = {};
         input.notes.append(QStringLiteral("fg-data source unavailable (%1)").arg(ipc.code.left(64)));
+    }
+
+    try {
+        const QJsonObject sourceResult = callData(
+            QStringLiteral("source.list"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("siteId"), siteId}}).result;
+        input.sources = sourceResult.value(QStringLiteral("sources")).toArray();
+        input.sourceSourceAvailable = true;
+    } catch (const IpcClientError& ipc) {
+        input.sources = {};
+        input.sourceSourceAvailable = false;
+        input.notes.append(QStringLiteral("source metadata unavailable (%1)").arg(ipc.code.left(64)));
+    }
+
+    try {
+        const QJsonObject triggerResult = callData(
+            QStringLiteral("risk.trigger.list"),
+            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                        {QStringLiteral("siteId"), siteId},
+                        {QStringLiteral("limit"), 50}}).result;
+        input.riskTriggers = triggerResult.value(QStringLiteral("triggers")).toArray();
+        input.riskSourceAvailable = true;
+    } catch (const IpcClientError& ipc) {
+        input.riskTriggers = {};
+        input.riskSourceAvailable = false;
+        input.notes.append(QStringLiteral("risk trigger source unavailable (%1)").arg(ipc.code.left(64)));
+    }
+
+    if (!input.sourceSourceAvailable) {
+        input.telemetrySourceAvailable = false;
+    } else {
+        QJsonArray allSourceIds;
+        for (const QJsonValue& value : std::as_const(input.sources)) {
+            const QString sourceId = value.toObject().value(QStringLiteral("sourceId")).toString();
+            if (!sourceId.isEmpty()) allSourceIds.append(sourceId);
+        }
+        if (allSourceIds.isEmpty()) {
+            input.telemetrySourceAvailable = true;
+        } else {
+            bool anySuccess = false;
+            bool anyFailure = false;
+            for (qsizetype offset = 0; offset < allSourceIds.size(); offset += 5) {
+                QJsonArray chunk;
+                for (qsizetype index = offset;
+                     index < std::min<qsizetype>(offset + 5, allSourceIds.size()); ++index) {
+                    chunk.append(allSourceIds.at(index));
+                }
+                try {
+                    const QJsonObject summaryResult = callData(
+                        QStringLiteral("telemetry.summary.query"),
+                        QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
+                                    {QStringLiteral("siteId"), siteId},
+                                    {QStringLiteral("sourceIds"), chunk},
+                                    {QStringLiteral("from"), fromIso},
+                                    {QStringLiteral("to"), toIso}}).result;
+                    const QJsonArray summaries = summaryResult.value(QStringLiteral("summaries")).toArray();
+                    for (const QJsonValue& value : summaries) {
+                        input.telemetrySummaries.append(value);
+                        if (input.telemetrySummaries.size() >= 80) break;
+                    }
+                    anySuccess = true;
+                    if (input.telemetrySummaries.size() >= 80) break;
+                } catch (const IpcClientError& ipc) {
+                    anyFailure = true;
+                    input.notes.append(QStringLiteral("telemetry summary unavailable (%1)").arg(ipc.code.left(64)));
+                    break;
+                }
+            }
+            input.telemetrySourceAvailable = anySuccess;
+            if (anyFailure && anySuccess) {
+                input.notes.append(QStringLiteral("telemetry summary partially covered"));
+            }
+        }
     }
 
     try {
@@ -454,7 +615,30 @@ QJsonObject AgentService::agentChat(const QJsonObject& params, AgentError& error
     if (error.isError()) return {};
     const QString snapshotId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QJsonObject snapshot = collectSnapshot(context, requesterId, siteId, snapshotId);
-    const AgentDialogueBuildResult dialogue = buildAgentDialogue(snapshot, question);
+
+    AgentDialogueBuildResult dialogue;
+    QString degradationCode;
+    const QString prompt = buildAgentDialoguePrompt(snapshot, question);
+    if (!prompt.isEmpty()) {
+        QJsonObject providerResult;
+        QString providerDegradation;
+        if (requestProviderCompletion(requesterId, prompt, providerResult, providerDegradation)) {
+            const AgentDialogueBuildResult llmDialogue = parseLlmDialogue(
+                providerResult.value(QStringLiteral("content")).toString(), snapshot);
+            if (llmDialogue.error.isEmpty() && !llmDialogue.dialogue.isEmpty()) {
+                dialogue = llmDialogue;
+            } else {
+                degradationCode = QStringLiteral("LLM_DIALOGUE_INVALID");
+            }
+        } else if (!providerDegradation.isEmpty()) {
+            degradationCode = providerDegradation;
+        }
+    }
+    if (dialogue.dialogue.isEmpty()) {
+        QJsonObject degradation;
+        if (!degradationCode.isEmpty()) degradation = degradationObject(degradationCode);
+        dialogue = buildAgentDialogue(snapshot, question, degradation);
+    }
     if (!dialogue.error.isEmpty() || dialogue.dialogue.isEmpty()) {
         fail(error, QStringLiteral("INTERNAL"), QStringLiteral("agent dialogue could not be built"));
     }
@@ -478,6 +662,20 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
     }
     requirePermission(requesterId, QStringLiteral("agent.view"), siteId, error);
     if (error.isError()) return {};
+    return executeAgentRun(requesterId, siteId, reportType, idempotencyKey, requestHash,
+                           QStringLiteral("MANUAL"), {}, error);
+}
+
+QJsonObject AgentService::executeAgentRun(const QString& requesterId, const QString& siteId,
+                                          const QString& reportType, const QString& idempotencyKey,
+                                          const QString& requestHash, const QString& triggerType,
+                                          const QString& scheduleId, AgentError& error) const {
+    if (triggerType != QStringLiteral("MANUAL") && triggerType != QStringLiteral("SCHEDULED")) {
+        fail(error, QStringLiteral("BAD_REQUEST"), QStringLiteral("invalid triggerType"));
+    }
+    if (!scheduleId.isEmpty() && !safeIdentifier(scheduleId)) {
+        fail(error, QStringLiteral("BAD_REQUEST"), QStringLiteral("invalid scheduleId"));
+    }
     const QJsonObject context = authorizedContext(requesterId, error);
     if (error.isError()) return {};
 
@@ -500,15 +698,15 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
 
     try {
         const QString snapshotId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const QJsonObject begin = callData(
-            QStringLiteral("agent.run.begin"),
-            QJsonObject{{QStringLiteral("requesterUserId"), requesterId},
-                        {QStringLiteral("siteId"), siteId},
-                        {QStringLiteral("snapshotId"), snapshotId},
-                        {QStringLiteral("reportType"), reportType},
-                        {QStringLiteral("triggerType"), QStringLiteral("MANUAL")},
-                        {QStringLiteral("idempotencyKey"), idempotencyKey},
-                        {QStringLiteral("requestHash"), requestHash}}).result;
+        QJsonObject beginParams{{QStringLiteral("requesterUserId"), requesterId},
+                                {QStringLiteral("siteId"), siteId},
+                                {QStringLiteral("snapshotId"), snapshotId},
+                                {QStringLiteral("reportType"), reportType},
+                                {QStringLiteral("triggerType"), triggerType},
+                                {QStringLiteral("idempotencyKey"), idempotencyKey},
+                                {QStringLiteral("requestHash"), requestHash}};
+        if (!scheduleId.isEmpty()) beginParams.insert(QStringLiteral("scheduleId"), scheduleId);
+        const QJsonObject begin = callData(QStringLiteral("agent.run.begin"), beginParams).result;
         if (begin.value(QStringLiteral("replayed")).toBool()) {
             const QString reportId = begin.value(QStringLiteral("reportId")).toString();
             const QString mode = begin.value(QStringLiteral("mode")).toString();
@@ -551,58 +749,26 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
         QString reportMode = QStringLiteral("rules");
         QString degradationCode;
         const auto markDegraded = [&](const QString& code) {
-            if (degradationCode.isEmpty()) {
-                degradationCode = normalizedDegradationCode(code);
-            }
+            if (degradationCode.isEmpty()) degradationCode = normalizedDegradationCode(code);
         };
-        try {
-            const QJsonObject providerConfig = callData(
-                QStringLiteral("provider.config.get"),
-                QJsonObject{{QStringLiteral("requesterUserId"), requesterId}}).result;
-            if (providerConfig.value(QStringLiteral("configured")).toBool()
-                && providerConfig.value(QStringLiteral("enabled")).toBool()) {
-                if (!QFileInfo::exists(QDir(ipcDirectory_).filePath(
-                        QStringLiteral("factoryguard-egress.sock")))) {
-                    markDegraded(QStringLiteral("PROVIDER_UNAVAILABLE"));
-                } else if (!providerConfig.value(QStringLiteral("hasApiKey")).toBool()) {
-                    markDegraded(QStringLiteral("PROVIDER_KEY_MISSING"));
+        const QString prompt = buildAgentPrompt(snapshot);
+        if (prompt.isEmpty()) {
+            markDegraded(QStringLiteral("PROVIDER_PROMPT_INVALID"));
+        } else {
+            QJsonObject providerResult;
+            QString providerDegradation;
+            if (requestProviderCompletion(requesterId, prompt, providerResult, providerDegradation)) {
+                const AgentReportBuildResult llmReport = parseLlmReport(
+                    providerResult.value(QStringLiteral("content")).toString(), snapshot);
+                if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
+                    reportResult = llmReport;
+                    reportMode = QStringLiteral("llm");
                 } else {
-                    const QString baseUrl = providerConfig.value(QStringLiteral("baseUrl")).toString();
-                    const QJsonObject allowlist = callEgress(
-                        QStringLiteral("egress.allowlist.check"),
-                        QJsonObject{{QStringLiteral("url"), baseUrl}}).result;
-                    if (!allowlist.value(QStringLiteral("allowed")).toBool()) {
-                        markDegraded(QStringLiteral("PROVIDER_ORIGIN_NOT_ALLOWED"));
-                    } else {
-                        const QString prompt = buildAgentPrompt(snapshot);
-                        if (prompt.isEmpty()) {
-                            markDegraded(QStringLiteral("PROVIDER_PROMPT_INVALID"));
-                        } else {
-                            const QJsonObject providerResult = callEgress(
-                                QStringLiteral("egress.llm.complete"),
-                                QJsonObject{
-                                    {QStringLiteral("baseUrl"), baseUrl},
-                                    {QStringLiteral("providerMode"), providerConfig.value(QStringLiteral("providerMode")).toString()},
-                                    {QStringLiteral("model"), providerConfig.value(QStringLiteral("model")).toString()},
-                                    {QStringLiteral("secretMode"), QStringLiteral("provider_lease")},
-                                    {QStringLiteral("prompt"), prompt},
-                                    {QStringLiteral("timeoutSeconds"), providerConfig.value(QStringLiteral("timeoutSeconds")).toInt()},
-                                    {QStringLiteral("maxOutputTokens"), providerConfig.value(QStringLiteral("maxOutputTokens")).toInt()}
-                                }).result;
-                            const AgentReportBuildResult llmReport = parseLlmReport(
-                                providerResult.value(QStringLiteral("content")).toString(), snapshot);
-                            if (llmReport.error.isEmpty() && !llmReport.report.isEmpty()) {
-                                reportResult = llmReport;
-                                reportMode = QStringLiteral("llm");
-                            } else {
-                                markDegraded(QStringLiteral("LLM_REPORT_INVALID"));
-                            }
-                        }
-                    }
+                    markDegraded(QStringLiteral("LLM_REPORT_INVALID"));
                 }
+            } else if (!providerDegradation.isEmpty()) {
+                markDegraded(providerDegradation);
             }
-        } catch (const IpcClientError& ipc) {
-            markDegraded(degradationCodeFromIpc(ipc.code));
         }
         const AgentReportValidation validation = validateAgentReport(reportResult.report, snapshot);
         if (!validation.valid) {
@@ -662,6 +828,47 @@ QJsonObject AgentService::agentRun(const QJsonObject& params, AgentError& error)
         error.details = ipc.details;
         return {};
     }
+}
+
+void AgentService::runScheduledOnce() {
+    if (schedulerRunning_.exchange(true)) return;
+    const auto release = [this] { schedulerRunning_.store(false); };
+    try {
+        const QJsonObject due = callData(QStringLiteral("agent.schedule_due"), {}).result;
+        if (!due.value(QStringLiteral("due")).toBool()) {
+            release();
+            return;
+        }
+        const QString scheduleId = due.value(QStringLiteral("scheduleId")).toString();
+        const QString siteId = due.value(QStringLiteral("siteId")).toString();
+        const QString reportType = due.value(QStringLiteral("reportType")).toString(
+            QStringLiteral("situation"));
+        const QString triggerType = due.value(QStringLiteral("triggerType")).toString(
+            QStringLiteral("SCHEDULED"));
+        if (!safeIdentifier(scheduleId) || !safeIdentifier(siteId)
+            || reportType != QStringLiteral("situation")
+            || triggerType != QStringLiteral("SCHEDULED")) {
+            release();
+            return;
+        }
+        const qint64 stamp = QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
+        const QByteArray keyMaterial = (scheduleId + QStringLiteral(":") + QString::number(stamp)).toUtf8();
+        const QString idempotencyKey = QStringLiteral("schedule:")
+            + QString::fromLatin1(QCryptographicHash::hash(keyMaterial, QCryptographicHash::Sha256)
+                                      .toHex().left(32));
+        const QJsonObject canonical{{QStringLiteral("scheduleId"), scheduleId},
+                                    {QStringLiteral("siteId"), siteId},
+                                    {QStringLiteral("reportType"), reportType}};
+        const QString requestHash = QString::fromLatin1(QCryptographicHash::hash(
+            QJsonDocument(canonical).toJson(QJsonDocument::Compact),
+            QCryptographicHash::Sha256).toHex());
+        AgentError error;
+        executeAgentRun(QStringLiteral("user-root"), siteId, reportType, idempotencyKey,
+                        requestHash, QStringLiteral("SCHEDULED"), scheduleId, error);
+    } catch (...) {
+        // Scheduled work is best effort; a failed run is recorded by executeAgentRun when possible.
+    }
+    release();
 }
 
 QJsonObject AgentService::providerGet(const QJsonObject& params, AgentError& error) const {

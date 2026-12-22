@@ -6,7 +6,10 @@
 #include <QObject>
 #include <QString>
 
+#include <atomic>
 #include <memory>
+
+class QThread;
 
 namespace factoryguard::agent {
 
@@ -23,8 +26,11 @@ class AgentService final : public QObject {
 
 public:
     explicit AgentService(QString ipcDirectory, QObject* parent = nullptr);
+    ~AgentService() override;
 
     QString socketPath() const;
+    void startScheduler();
+    void stopScheduler();
     QJsonObject dispatch(const QString& method, const QJsonObject& params, AgentError& error);
 
 private:
@@ -39,9 +45,16 @@ private:
     QJsonObject authorizedContext(const QString& requesterUserId, AgentError& error) const;
     QJsonObject collectSnapshot(const QJsonObject& context, const QString& requesterId,
                                 const QString& siteId, const QString& snapshotId) const;
+    bool requestProviderCompletion(const QString& requesterId, const QString& prompt,
+                                   QJsonObject& providerResult, QString& degradationCode) const;
 
     QJsonObject agentChat(const QJsonObject& params, AgentError& error) const;
     QJsonObject agentRun(const QJsonObject& params, AgentError& error) const;
+    QJsonObject executeAgentRun(const QString& requesterId, const QString& siteId,
+                                const QString& reportType, const QString& idempotencyKey,
+                                const QString& requestHash, const QString& triggerType,
+                                const QString& scheduleId, AgentError& error) const;
+    void runScheduledOnce();
     QJsonObject providerGet(const QJsonObject& params, AgentError& error) const;
     QJsonObject providerSet(const QJsonObject& params, AgentError& error) const;
     QJsonObject providerTest(const QJsonObject& params, AgentError& error) const;
@@ -52,6 +65,9 @@ private:
     std::unique_ptr<IpcClient> discoveryClient_;
     std::unique_ptr<IpcClient> mediaClient_;
     std::unique_ptr<IpcClient> opsClient_;
+    QThread* schedulerThread_ = nullptr;
+    std::atomic_bool schedulerStop_{false};
+    std::atomic_bool schedulerRunning_{false};
 };
 
 } // namespace factoryguard::agent

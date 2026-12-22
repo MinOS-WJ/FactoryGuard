@@ -18,6 +18,8 @@ bool agentMethodAllowed(const QString& method) {
     return method == "ping" || method == "version.get" || method == "doctor.get"
         || method == "auth.context" || method == "authz.check"
         || method == "incident.list" || method == "incident.detail"
+        || method == "source.list" || method == "telemetry.summary.query"
+        || method == "risk.trigger.list"
         || method == "provider.config.get" || method == "provider.config.set"
         || method.startsWith("agent.");
 }

@@ -83,6 +83,7 @@ int main(int argc, char** argv) {
         }
     }
     QFile::setPermissions(serverName, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    service.startScheduler();
     QTextStream(stdout) << "fg-agent ready " << serverName << '\n';
 
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
@@ -190,6 +191,7 @@ int main(int argc, char** argv) {
         }
     });
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&] {
+        service.stopScheduler();
         server.close();
         QLocalServer::removeServer(serverName);
     });

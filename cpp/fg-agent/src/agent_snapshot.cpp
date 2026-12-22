@@ -15,6 +15,9 @@ constexpr qsizetype kMaxIncidents = 50;
 constexpr qsizetype kMaxEvidence = 20;
 constexpr qsizetype kMaxModules = 10;
 constexpr qsizetype kMaxDeviceChannels = 10;
+constexpr qsizetype kMaxSources = 50;
+constexpr qsizetype kMaxTelemetrySummaries = 40;
+constexpr qsizetype kMaxRiskTriggers = 30;
 
 QString iso(const QDateTime& value) {
     return value.toUTC().toString(Qt::ISODateWithMs);
@@ -84,6 +87,103 @@ QJsonObject moduleHealthFact(const QJsonObject& module, const QString& observedA
                        {"source", QStringLiteral("fg-ops")}};
 }
 
+
+QString pointDisplayName(const QJsonObject& source, const QString& pointCode) {
+    for (const QJsonValue& value : source.value(QStringLiteral("points")).toArray()) {
+        const QJsonObject point = value.toObject();
+        if (point.value(QStringLiteral("code")).toString() == pointCode) {
+            return point.value(QStringLiteral("displayName")).toString().left(100);
+        }
+    }
+    return pointCode.left(100);
+}
+
+QJsonObject sourceHealthFact(const QJsonObject& source, const QString& observedAt) {
+    const QJsonObject health = source.value(QStringLiteral("health")).toObject();
+    const QString sourceId = source.value(QStringLiteral("sourceId")).toString();
+    QJsonObject data{
+        {QStringLiteral("sourceId"), sourceId},
+        {QStringLiteral("displayName"), source.value(QStringLiteral("displayName")).toString().left(100)},
+        {QStringLiteral("sourceType"), source.value(QStringLiteral("sourceType")).toString().left(64)},
+        {QStringLiteral("sourceTypeVersion"), source.value(QStringLiteral("sourceTypeVersion")).toInt()},
+        {QStringLiteral("areaId"), source.value(QStringLiteral("areaId")).toString()},
+        {QStringLiteral("areaName"), source.value(QStringLiteral("areaName")).toString().left(100)},
+        {QStringLiteral("enabled"), source.value(QStringLiteral("enabled")).toBool()},
+        {QStringLiteral("pointCount"), source.value(QStringLiteral("points")).toArray().size()}
+    };
+    for (const QString& key : {QStringLiteral("lastSeenAt"), QStringLiteral("lastSequence"),
+                               QStringLiteral("sequenceGapCount"), QStringLiteral("acceptedMessages"),
+                               QStringLiteral("duplicateMessages"), QStringLiteral("rejectedMessages"),
+                               QStringLiteral("authFailures"), QStringLiteral("processingFailures"),
+                               QStringLiteral("credentialStatus"), QStringLiteral("lastErrorCode")}) {
+        if (health.contains(key)) data.insert(key, health.value(key));
+    }
+    const QString factObservedAt = health.value(QStringLiteral("updatedAt")).toString(observedAt);
+    return QJsonObject{{QStringLiteral("factId"), QStringLiteral("source:") + sourceId},
+                       {QStringLiteral("type"), QStringLiteral("source_health")},
+                       {QStringLiteral("observedAt"), factObservedAt},
+                       {QStringLiteral("source"), QStringLiteral("fg-data")},
+                       {QStringLiteral("data"), data}};
+}
+
+QJsonObject telemetrySummaryFact(const QJsonObject& summary,
+                                 const QHash<QString, QJsonObject>& sourcesById,
+                                 const QString& observedAt) {
+    const QString sourceId = summary.value(QStringLiteral("sourceId")).toString();
+    const QString pointCode = summary.value(QStringLiteral("pointCode")).toString();
+    const QJsonObject source = sourcesById.value(sourceId);
+    QJsonObject data{
+        {QStringLiteral("sourceId"), sourceId},
+        {QStringLiteral("sourceName"), source.value(QStringLiteral("displayName")).toString().left(100)},
+        {QStringLiteral("areaId"), source.value(QStringLiteral("areaId")).toString()},
+        {QStringLiteral("areaName"), source.value(QStringLiteral("areaName")).toString().left(100)},
+        {QStringLiteral("pointCode"), pointCode},
+        {QStringLiteral("pointDisplayName"), pointDisplayName(source, pointCode)},
+        {QStringLiteral("coverage"), summary.value(QStringLiteral("coverage")).toString()}
+    };
+    for (const QString& key : {QStringLiteral("unit"), QStringLiteral("valueType"),
+                               QStringLiteral("latest"), QStringLiteral("min"),
+                               QStringLiteral("max"), QStringLiteral("average"),
+                               QStringLiteral("sampleCount"), QStringLiteral("goodSampleCount"),
+                               QStringLiteral("trendPerMinute"), QStringLiteral("threshold"),
+                               QStringLiteral("breachedDurationSeconds"),
+                               QStringLiteral("missingIntervalCount"), QStringLiteral("quality"),
+                               QStringLiteral("sequenceGap")}) {
+        if (summary.contains(key) && !summary.value(key).isNull()) {
+            data.insert(key, summary.value(key));
+        }
+    }
+    return QJsonObject{
+        {QStringLiteral("factId"), QStringLiteral("telemetry:%1:%2").arg(sourceId, pointCode)},
+        {QStringLiteral("type"), QStringLiteral("telemetry_summary")},
+        {QStringLiteral("observedAt"), summary.value(QStringLiteral("windowEnd")).toString(observedAt)},
+        {QStringLiteral("source"), QStringLiteral("fg-data")},
+        {QStringLiteral("data"), data}};
+}
+
+QJsonObject riskTriggerFact(const QJsonObject& trigger) {
+    const QString triggerId = trigger.value(QStringLiteral("id")).toString();
+    QJsonObject data{
+        {QStringLiteral("ruleId"), trigger.value(QStringLiteral("ruleId")).toString().left(128)},
+        {QStringLiteral("incidentType"), trigger.value(QStringLiteral("incidentType")).toString().left(100)},
+        {QStringLiteral("severity"), trigger.value(QStringLiteral("severity")).toString()},
+        {QStringLiteral("areaId"), trigger.value(QStringLiteral("areaId")).toString()},
+        {QStringLiteral("triggerTime"), trigger.value(QStringLiteral("triggerTime")).toString()},
+        {QStringLiteral("associationStatus"), trigger.value(QStringLiteral("associationStatus")).toString()},
+        {QStringLiteral("sourceIds"), trigger.value(QStringLiteral("sourceIds")).toArray()},
+        {QStringLiteral("sampleCount"), trigger.value(QStringLiteral("sampleIds")).toArray().size()},
+        {QStringLiteral("eventCount"), trigger.value(QStringLiteral("eventIds")).toArray().size()}
+    };
+    const QJsonValue context = trigger.value(QStringLiteral("context"));
+    if (context.isObject()) data.insert(QStringLiteral("context"), context);
+    return QJsonObject{
+        {QStringLiteral("factId"), QStringLiteral("risk-trigger:") + triggerId},
+        {QStringLiteral("type"), QStringLiteral("risk_trigger")},
+        {QStringLiteral("observedAt"), trigger.value(QStringLiteral("triggerTime")).toString()},
+        {QStringLiteral("source"), QStringLiteral("fg-data")},
+        {QStringLiteral("data"), data}};
+}
+
 void appendMissing(QStringList& missing, const QString& source) {
     if (!missing.contains(source)) missing.append(source);
 }
@@ -108,6 +208,9 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     if (!input.mediaSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-media"));
     if (!input.opsSourceAvailable) appendMissing(missingSources, QStringLiteral("fg-ops"));
     if (!missingSources.isEmpty()) coverageIncomplete = true;
+    if (!input.sourceSourceAvailable) markIncomplete(QStringLiteral("数据源元数据未覆盖"));
+    if (!input.telemetrySourceAvailable) markIncomplete(QStringLiteral("遥测摘要未覆盖"));
+    if (!input.riskSourceAvailable) markIncomplete(QStringLiteral("规则触发未覆盖"));
     const QJsonObject user = input.context.value(QStringLiteral("user")).toObject();
     const QString userId = user.value(QStringLiteral("id")).toString();
     const QJsonArray siteIds = input.context.value(QStringLiteral("siteIds")).toArray();
@@ -189,6 +292,73 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
         }
         facts.append(evidenceFact(evidenceByIncident.value(incidentId)));
         ++evidenceCount;
+    }
+
+    QHash<QString, QJsonObject> sourcesById;
+    if (input.sourceSourceAvailable) {
+        QHash<QString, QJsonObject> indexedSources;
+        for (const QJsonValue& value : input.sources) {
+            const QJsonObject source = value.toObject();
+            if (source.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            const QString sourceId = source.value(QStringLiteral("sourceId")).toString();
+            if (sourceId.isEmpty()) continue;
+            indexedSources.insert(sourceId, source);
+        }
+        QStringList sourceIds = indexedSources.keys();
+        std::sort(sourceIds.begin(), sourceIds.end());
+        qsizetype sourceCount = 0;
+        for (const QString& sourceId : sourceIds) {
+            if (sourceCount >= kMaxSources) {
+                markIncomplete(QStringLiteral("数据源健康事实按固定上限截断"));
+                break;
+            }
+            const QJsonObject source = indexedSources.value(sourceId);
+            sourcesById.insert(sourceId, source);
+            facts.append(sourceHealthFact(source, observedAt));
+            ++sourceCount;
+        }
+    }
+
+    if (input.riskSourceAvailable) {
+        QList<QJsonObject> sortedTriggers;
+        for (const QJsonValue& value : input.riskTriggers) {
+            const QJsonObject trigger = value.toObject();
+            if (trigger.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            if (trigger.value(QStringLiteral("id")).toString().isEmpty()) continue;
+            sortedTriggers.append(trigger);
+        }
+        std::stable_sort(sortedTriggers.begin(), sortedTriggers.end(),
+                         [](const QJsonObject& left, const QJsonObject& right) {
+            const int rank = severityRank(left.value(QStringLiteral("severity")).toString())
+                - severityRank(right.value(QStringLiteral("severity")).toString());
+            if (rank != 0) return rank > 0;
+            return left.value(QStringLiteral("triggerTime")).toString()
+                > right.value(QStringLiteral("triggerTime")).toString();
+        });
+        qsizetype triggerCount = 0;
+        for (const QJsonObject& trigger : sortedTriggers) {
+            if (triggerCount >= kMaxRiskTriggers) {
+                markIncomplete(QStringLiteral("规则触发事实按固定上限截断"));
+                break;
+            }
+            facts.append(riskTriggerFact(trigger));
+            ++triggerCount;
+        }
+    }
+
+    if (input.telemetrySourceAvailable) {
+        qsizetype telemetryCount = 0;
+        for (const QJsonValue& value : input.telemetrySummaries) {
+            const QJsonObject summary = value.toObject();
+            if (summary.value(QStringLiteral("sourceId")).toString().isEmpty()
+                || summary.value(QStringLiteral("pointCode")).toString().isEmpty()) continue;
+            if (telemetryCount >= kMaxTelemetrySummaries) {
+                markIncomplete(QStringLiteral("遥测摘要事实按固定上限截断"));
+                break;
+            }
+            facts.append(telemetrySummaryFact(summary, sourcesById, observedAt));
+            ++telemetryCount;
+        }
     }
 
     QJsonArray moduleHealth;

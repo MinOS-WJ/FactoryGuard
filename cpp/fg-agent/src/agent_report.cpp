@@ -59,6 +59,26 @@ QString safeLabel(const QJsonObject& fact) {
     if (type == QStringLiteral("device_health")) return QStringLiteral("设备健康");
     if (type == QStringLiteral("media_health")) return QStringLiteral("媒体健康");
     if (type == QStringLiteral("host_metrics")) return QStringLiteral("主机指标");
+    if (type == QStringLiteral("telemetry_summary")) {
+        const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
+        return QStringLiteral("遥测 %1/%2").arg(
+            data.value(QStringLiteral("sourceName")).toString(
+                data.value(QStringLiteral("sourceId")).toString()).left(40),
+            data.value(QStringLiteral("pointDisplayName")).toString(
+                data.value(QStringLiteral("pointCode")).toString()).left(40));
+    }
+    if (type == QStringLiteral("risk_trigger")) {
+        const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
+        return QStringLiteral("规则触发 %1").arg(
+            data.value(QStringLiteral("incidentType")).toString(
+                data.value(QStringLiteral("ruleId")).toString()).left(100));
+    }
+    if (type == QStringLiteral("source_health")) {
+        const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
+        return QStringLiteral("数据源 %1").arg(
+            data.value(QStringLiteral("displayName")).toString(
+                data.value(QStringLiteral("sourceId")).toString()).left(100));
+    }
     return fact.value(QStringLiteral("source")).toString().left(100);
 }
 
@@ -203,6 +223,53 @@ AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot) {
                           incidentFacts);
     }
 
+    QStringList triggerFacts;
+    int triggerRisk = 1;
+    for (const QJsonValue& value : facts) {
+        const QJsonObject fact = value.toObject();
+        if (fact.value(QStringLiteral("type")).toString() != QStringLiteral("risk_trigger")) continue;
+        const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
+        const QString severity = data.value(QStringLiteral("severity")).toString();
+        triggerRisk = std::max(triggerRisk, riskRank(severity));
+        const QString factId = fact.value(QStringLiteral("factId")).toString();
+        if (!factId.isEmpty()) triggerFacts.append(factId);
+    }
+    if (!triggerFacts.isEmpty()) {
+        highestRisk = std::max(highestRisk, triggerRisk);
+        findings.append(finding(QStringLiteral("finding-risk-triggers"),
+                                riskFromRank(triggerRisk), QStringLiteral("MULTISOURCE_RULE_TRIGGERED"),
+                                QStringLiteral("多源规则触发需要核对"),
+                                QStringLiteral("过去 24 小时记录了 %1 条多源规则触发，当前仅完成规则判定，尚未形成统一险情。")
+                                    .arg(triggerFacts.size()),
+                                triggerFacts));
+        addRecommendation(recommendations,
+                          QStringLiteral("请值班人员核对规则触发对应的气体、工艺、设备或环境数据，并确认是否需要人工升级。"),
+                          triggerFacts);
+    }
+
+    QStringList unhealthyTelemetry;
+    for (const QJsonValue& value : facts) {
+        const QJsonObject fact = value.toObject();
+        if (fact.value(QStringLiteral("type")).toString() != QStringLiteral("telemetry_summary")) continue;
+        const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
+        const QString coverageValue = data.value(QStringLiteral("coverage")).toString();
+        if (coverageValue == QStringLiteral("COMPLETE")) continue;
+        const QString factId = fact.value(QStringLiteral("factId")).toString();
+        if (!factId.isEmpty()) unhealthyTelemetry.append(factId);
+    }
+    if (!unhealthyTelemetry.isEmpty()) {
+        highestRisk = std::max(highestRisk, 2);
+        findings.append(finding(QStringLiteral("finding-telemetry-coverage"),
+                                QStringLiteral("medium"), QStringLiteral("TELEMETRY_COVERAGE_INCOMPLETE"),
+                                QStringLiteral("遥测摘要覆盖不完整"),
+                                QStringLiteral("当前快照中有 %1 个遥测测点摘要不完整，不能据此判断对应区域正常。")
+                                    .arg(unhealthyTelemetry.size()),
+                                unhealthyTelemetry));
+        addRecommendation(recommendations,
+                          QStringLiteral("请值班人员核对遥测缺失时段、采样间隔和传感器在线状态。"),
+                          unhealthyTelemetry);
+    }
+
     QStringList unhealthyModules;
     int unhealthyRisk = 1;
     for (const QJsonValue& value : moduleHealth) {
@@ -306,6 +373,13 @@ AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot) {
     }
 
     const QString risk = riskFromRank(highestRisk);
+    int telemetryCount = 0;
+    int sourceCount = 0;
+    for (const QJsonValue& value : facts) {
+        const QString type = value.toObject().value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("telemetry_summary")) ++telemetryCount;
+        if (type == QStringLiteral("source_health")) ++sourceCount;
+    }
     QString summary;
     if (findings.isEmpty()) {
         summary = QStringLiteral("当前快照未发现需要升级处理的规则风险，风险等级为低。");
@@ -316,6 +390,11 @@ AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot) {
                            : risk == QStringLiteral("high") ? QStringLiteral("高")
                            : risk == QStringLiteral("medium") ? QStringLiteral("中")
                                                              : QStringLiteral("低"));
+    }
+    if (sourceCount > 0 || telemetryCount > 0) {
+        summary += QStringLiteral(" 本轮快照覆盖 %1 个数据源和 %2 个遥测测点摘要。")
+                       .arg(sourceCount)
+                       .arg(telemetryCount);
     }
 
     result.report = QJsonObject{
