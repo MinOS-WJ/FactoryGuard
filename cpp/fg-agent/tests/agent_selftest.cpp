@@ -101,6 +101,7 @@ private slots:
     void snapshotRequiresSingleCallerProvidedId();
     void snapshotIsScopedBoundedAndRedacted();
     void snapshotIncludesMultiSourceTelemetryAndRisk();
+    void snapshotIncludesTopologyHypotheses();
     void snapshotTruncatesOversizedFacts();
     void snapshotNotesAlwaysMakeCoverageIncomplete();
     void sourceFailuresNeverBecomeNormalFacts();
@@ -229,6 +230,147 @@ void AgentSelftest::snapshotIncludesMultiSourceTelemetryAndRisk() {
         }
     }
     QVERIFY(hasTriggerFinding);
+}
+
+void AgentSelftest::snapshotIncludesTopologyHypotheses() {
+    AgentSnapshotInput input = baseInput();
+    input.sources = QJsonArray{QJsonObject{
+        {"sourceId", QStringLiteral("src-gas-1")},
+        {"sourceType", QStringLiteral("chemical_gas_sensor")},
+        {"sourceTypeVersion", 1},
+        {"siteId", QStringLiteral("site-a")},
+        {"areaId", QStringLiteral("area-east")},
+        {"displayName", QStringLiteral("反应釜区气体监测")},
+        {"enabled", true},
+        {"points", QJsonArray{QJsonObject{{"code", QStringLiteral("h2s_ppm")},
+                                          {"displayName", QStringLiteral("硫化氢")}}}}
+    }};
+    input.telemetrySummaries = QJsonArray{QJsonObject{
+        {"sourceId", QStringLiteral("src-gas-1")},
+        {"pointCode", QStringLiteral("h2s_ppm")},
+        {"unit", QStringLiteral("ppm")},
+        {"valueType", QStringLiteral("number")},
+        {"latest", 26.5},
+        {"sampleCount", 4},
+        {"goodSampleCount", 2},
+        {"coverage", QStringLiteral("PARTIAL")},
+        {"quality", QStringLiteral("UNCERTAIN")},
+        {"windowEnd", QStringLiteral("2026-11-30T10:15:30.000Z")}
+    }};
+    input.topologyGraph = QJsonObject{
+        {"nodes", QJsonArray{
+            QJsonObject{{"id", QStringLiteral("node-gas")},
+                        {"siteId", QStringLiteral("site-a")},
+                        {"areaId", QStringLiteral("area-east")},
+                        {"nodeKind", QStringLiteral("SENSOR")},
+                        {"refType", QStringLiteral("SOURCE")},
+                        {"refId", QStringLiteral("src-gas-1")},
+                        {"displayName", QStringLiteral("反应釜气体传感器")},
+                        {"protocol", QStringLiteral("modbus_tcp")},
+                        {"previewMode", QStringLiteral("TELEMETRY")},
+                        {"status", QStringLiteral("DEGRADED")},
+                        {"remark", QStringLiteral("与压力传感器共址 http://evil.example/x 已修复")}},
+            QJsonObject{{"id", QStringLiteral("node-pressure")},
+                        {"siteId", QStringLiteral("site-a")},
+                        {"areaId", QStringLiteral("area-east")},
+                        {"nodeKind", QStringLiteral("SENSOR")},
+                        {"refType", QStringLiteral("VIRTUAL")},
+                        {"refId", QStringLiteral("node-pressure")},
+                        {"displayName", QStringLiteral("反应釜压力传感器")},
+                        {"protocol", QStringLiteral("modbus_tcp")},
+                        {"previewMode", QStringLiteral("TELEMETRY")},
+                        {"status", QStringLiteral("ONLINE")},
+                        {"remark", QStringLiteral("与气体传感器工艺关联")}}
+        }},
+        {"edges", QJsonArray{QJsonObject{
+            {"id", QStringLiteral("edge-gas-pressure")},
+            {"siteId", QStringLiteral("site-a")},
+            {"sourceNodeId", QStringLiteral("node-gas")},
+            {"targetNodeId", QStringLiteral("node-pressure")},
+            {"relationType", QStringLiteral("PROCESS")},
+            {"direction", QStringLiteral("UNDIRECTED")},
+            {"remark", QStringLiteral("同一反应釜工艺关联")}
+        }}},
+        {"scenarios", QJsonArray{QJsonObject{
+            {"id", QStringLiteral("scenario-reactor")},
+            {"siteId", QStringLiteral("site-a")},
+            {"areaId", QStringLiteral("area-east")},
+            {"name", QStringLiteral("反应釜区工艺闭包")},
+            {"remark", QStringLiteral("温度、压力与气体监测共同构成闭包")},
+            {"color", QStringLiteral("#2f7d6d")},
+            {"status", QStringLiteral("ACTIVE")},
+            {"nodeIds", QJsonArray{QStringLiteral("node-gas"), QStringLiteral("node-pressure")}},
+            {"linkedScenarioIds", QJsonArray{QStringLiteral("scenario-utility")}}
+        },
+        QJsonObject{
+            {"id", QStringLiteral("scenario-utility")},
+            {"siteId", QStringLiteral("site-a")},
+            {"areaId", QStringLiteral("area-east")},
+            {"name", QStringLiteral("公用工程闭包")},
+            {"remark", QStringLiteral("为反应釜区提供公用工程")},
+            {"color", QStringLiteral("#4d7c9a")},
+            {"status", QStringLiteral("ACTIVE")},
+            {"nodeIds", QJsonArray{QStringLiteral("node-pressure")}},
+            {"linkedScenarioIds", QJsonArray{QStringLiteral("scenario-reactor")}}
+        }}},
+        {"scenarioLinks", QJsonArray{QJsonObject{
+            {"id", QStringLiteral("link-1")},
+            {"siteId", QStringLiteral("site-a")},
+            {"sourceScenarioId", QStringLiteral("scenario-reactor")},
+            {"targetScenarioId", QStringLiteral("scenario-utility")},
+            {"relationType", QStringLiteral("DEPENDENCY")},
+            {"direction", QStringLiteral("DIRECTED")},
+            {"remark", QStringLiteral("工艺闭包依赖公用工程")}
+        }}}
+    };
+    input.connectors = QJsonArray{QJsonObject{
+        {"id", QStringLiteral("conn-1")},
+        {"connectorId", QStringLiteral("modbus_tcp")},
+        {"siteId", QStringLiteral("site-a")},
+        {"areaId", QStringLiteral("area-east")},
+        {"displayName", QStringLiteral("1# 反应釜 Modbus 网关")},
+        {"status", QStringLiteral("DEGRADED")},
+        {"lastErrorCode", QStringLiteral("TIMEOUT")}
+    }};
+    input.situationEvents = QJsonArray{QJsonObject{
+        {"seq", 12},
+        {"siteId", QStringLiteral("site-a")},
+        {"eventType", QStringLiteral("CONNECTOR_HEALTH_CHANGED")},
+        {"entityId", QStringLiteral("conn-1")},
+        {"severity", QStringLiteral("medium")},
+        {"reason", QStringLiteral("connector-health-updated")},
+        {"payload", QJsonObject{{"status", QStringLiteral("DEGRADED")}}},
+        {"createdAt", QStringLiteral("2026-11-30T10:14:00.000Z")}
+    }};
+
+    const auto built = buildAgentSnapshot(input);
+    QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+    const QSet<QString> ids = agentSnapshotFactIds(built.snapshot);
+    QVERIFY(ids.contains(QStringLiteral("topology-node:node-gas")));
+    QVERIFY(ids.contains(QStringLiteral("topology-edge:edge-gas-pressure")));
+    QVERIFY(ids.contains(QStringLiteral("scenario:scenario-reactor")));
+    QVERIFY(ids.contains(QStringLiteral("connector:conn-1")));
+    QVERIFY(ids.contains(QStringLiteral("situation:12")));
+
+    const auto report = buildRuleReport(built.snapshot);
+    QVERIFY2(report.error.isEmpty(), qPrintable(report.error));
+    bool hasSensorHypothesis = false;
+    bool hasConnectorFinding = false;
+    bool hasScenarioImpact = false;
+    for (const QJsonValue& value : report.report.value(QStringLiteral("findings")).toArray()) {
+        const QString type = value.toObject().value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("SENSOR_FAULT_HYPOTHESIS")) hasSensorHypothesis = true;
+        if (type == QStringLiteral("CONNECTOR_UNHEALTHY")) hasConnectorFinding = true;
+        if (type == QStringLiteral("SCENARIO_IMPACT")) hasScenarioImpact = true;
+    }
+    QVERIFY(hasSensorHypothesis);
+    QVERIFY(hasConnectorFinding);
+    QVERIFY(hasScenarioImpact);
+
+    const auto validation = validateAgentReport(report.report, built.snapshot);
+    QVERIFY2(validation.valid, qPrintable(validation.code + ": " + validation.message));
+    const QByteArray encoded = QJsonDocument(report.report).toJson(QJsonDocument::Compact);
+    QVERIFY(!encoded.contains("http://evil.example"));
 }
 
 void AgentSelftest::snapshotTruncatesOversizedFacts() {

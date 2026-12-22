@@ -7,7 +7,11 @@
 #include <QString>
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 class QThread;
 
@@ -31,6 +35,7 @@ public:
     QString socketPath() const;
     void startScheduler();
     void stopScheduler();
+    void notifySituationEvent(const QJsonObject& event);
     QJsonObject dispatch(const QString& method, const QJsonObject& params, AgentError& error);
 
 private:
@@ -53,8 +58,13 @@ private:
     QJsonObject executeAgentRun(const QString& requesterId, const QString& siteId,
                                 const QString& reportType, const QString& idempotencyKey,
                                 const QString& requestHash, const QString& triggerType,
-                                const QString& scheduleId, AgentError& error) const;
+                                const QString& scheduleId, const QString& triggerReason,
+                                int triggerSeq, AgentError& error) const;
     void runScheduledOnce();
+    void eventWorkerLoop();
+    void processSituationEvents(const QString& siteId);
+    QJsonObject buildEventBrief(const QJsonObject& event, const QJsonObject& report,
+                                const QJsonObject& snapshot) const;
     QJsonObject providerGet(const QJsonObject& params, AgentError& error) const;
     QJsonObject providerSet(const QJsonObject& params, AgentError& error) const;
     QJsonObject providerTest(const QJsonObject& params, AgentError& error) const;
@@ -68,6 +78,13 @@ private:
     QThread* schedulerThread_ = nullptr;
     std::atomic_bool schedulerStop_{false};
     std::atomic_bool schedulerRunning_{false};
+    std::thread eventThread_;
+    std::mutex eventMutex_;
+    std::condition_variable eventCondition_;
+    std::deque<QJsonObject> pendingSituationEvents_;
+    std::atomic_bool eventStop_{false};
+    std::atomic_bool eventProcessing_{false};
+    mutable std::mutex runMutex_;
 };
 
 } // namespace factoryguard::agent

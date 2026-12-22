@@ -18,6 +18,12 @@ constexpr qsizetype kMaxDeviceChannels = 10;
 constexpr qsizetype kMaxSources = 50;
 constexpr qsizetype kMaxTelemetrySummaries = 40;
 constexpr qsizetype kMaxRiskTriggers = 30;
+constexpr qsizetype kMaxTopologyNodes = 80;
+constexpr qsizetype kMaxTopologyEdges = 160;
+constexpr qsizetype kMaxScenarios = 40;
+constexpr qsizetype kMaxScenarioLinks = 60;
+constexpr qsizetype kMaxConnectors = 40;
+constexpr qsizetype kMaxSituationEvents = 40;
 
 QString iso(const QDateTime& value) {
     return value.toUTC().toString(Qt::ISODateWithMs);
@@ -184,6 +190,102 @@ QJsonObject riskTriggerFact(const QJsonObject& trigger) {
         {QStringLiteral("data"), data}};
 }
 
+QJsonObject topologyNodeFact(const QJsonObject& node, const QString& observedAt) {
+    const QString nodeId = node.value(QStringLiteral("id")).toString();
+    return QJsonObject{
+        {QStringLiteral("factId"), QStringLiteral("topology-node:") + nodeId},
+        {QStringLiteral("type"), QStringLiteral("topology_node")},
+        {QStringLiteral("observedAt"), observedAt},
+        {QStringLiteral("source"), QStringLiteral("fg-data")},
+        {QStringLiteral("data"), QJsonObject{
+             {QStringLiteral("nodeId"), nodeId},
+             {QStringLiteral("siteId"), node.value(QStringLiteral("siteId")).toString()},
+             {QStringLiteral("areaId"), node.value(QStringLiteral("areaId")).toString()},
+             {QStringLiteral("nodeKind"), node.value(QStringLiteral("nodeKind")).toString()},
+             {QStringLiteral("refType"), node.value(QStringLiteral("refType")).toString()},
+             {QStringLiteral("refId"), node.value(QStringLiteral("refId")).toString()},
+             {QStringLiteral("displayName"), node.value(QStringLiteral("displayName")).toString().left(120)},
+             {QStringLiteral("protocol"), node.value(QStringLiteral("protocol")).toString().left(64)},
+             {QStringLiteral("previewMode"), node.value(QStringLiteral("previewMode")).toString()},
+             {QStringLiteral("status"), node.value(QStringLiteral("status")).toString()},
+             {QStringLiteral("remark"), node.value(QStringLiteral("remark")).toString().left(500)}
+         }}};
+}
+
+QJsonObject topologyEdgeFact(const QJsonObject& edge, const QString& observedAt) {
+    const QString edgeId = edge.value(QStringLiteral("id")).toString();
+    return QJsonObject{
+        {QStringLiteral("factId"), QStringLiteral("topology-edge:") + edgeId},
+        {QStringLiteral("type"), QStringLiteral("topology_edge")},
+        {QStringLiteral("observedAt"), observedAt},
+        {QStringLiteral("source"), QStringLiteral("fg-data")},
+        {QStringLiteral("data"), QJsonObject{
+             {QStringLiteral("edgeId"), edgeId},
+             {QStringLiteral("siteId"), edge.value(QStringLiteral("siteId")).toString()},
+             {QStringLiteral("sourceNodeId"), edge.value(QStringLiteral("sourceNodeId")).toString()},
+             {QStringLiteral("targetNodeId"), edge.value(QStringLiteral("targetNodeId")).toString()},
+             {QStringLiteral("relationType"), edge.value(QStringLiteral("relationType")).toString()},
+             {QStringLiteral("direction"), edge.value(QStringLiteral("direction")).toString()},
+             {QStringLiteral("remark"), edge.value(QStringLiteral("remark")).toString().left(500)}
+         }}};
+}
+
+QJsonObject scenarioFact(const QJsonObject& scenario, const QString& observedAt) {
+    const QString scenarioId = scenario.value(QStringLiteral("id")).toString();
+    return QJsonObject{
+        {QStringLiteral("factId"), QStringLiteral("scenario:") + scenarioId},
+        {QStringLiteral("type"), QStringLiteral("scenario")},
+        {QStringLiteral("observedAt"), observedAt},
+        {QStringLiteral("source"), QStringLiteral("fg-data")},
+        {QStringLiteral("data"), QJsonObject{
+             {QStringLiteral("scenarioId"), scenarioId},
+             {QStringLiteral("siteId"), scenario.value(QStringLiteral("siteId")).toString()},
+             {QStringLiteral("areaId"), scenario.value(QStringLiteral("areaId")).toString()},
+             {QStringLiteral("name"), scenario.value(QStringLiteral("name")).toString().left(120)},
+             {QStringLiteral("remark"), scenario.value(QStringLiteral("remark")).toString().left(500)},
+             {QStringLiteral("nodeIds"), scenario.value(QStringLiteral("nodeIds")).toArray()},
+             {QStringLiteral("linkedScenarioIds"), scenario.value(QStringLiteral("linkedScenarioIds")).toArray()}
+         }}};
+}
+
+QJsonObject connectorFact(const QJsonObject& connector, const QString& observedAt) {
+    const QString connectorInstanceId = connector.value(QStringLiteral("id")).toString();
+    return QJsonObject{
+        {QStringLiteral("factId"), QStringLiteral("connector:") + connectorInstanceId},
+        {QStringLiteral("type"), QStringLiteral("connector")},
+        {QStringLiteral("observedAt"), observedAt},
+        {QStringLiteral("source"), QStringLiteral("fg-data")},
+        {QStringLiteral("data"), QJsonObject{
+             {QStringLiteral("connectorInstanceId"), connectorInstanceId},
+             {QStringLiteral("connectorId"), connector.value(QStringLiteral("connectorId")).toString()},
+             {QStringLiteral("siteId"), connector.value(QStringLiteral("siteId")).toString()},
+             {QStringLiteral("areaId"), connector.value(QStringLiteral("areaId")).toString()},
+             {QStringLiteral("sourceId"), connector.value(QStringLiteral("sourceId")).toString()},
+             {QStringLiteral("deviceId"), connector.value(QStringLiteral("deviceId")).toString()},
+             {QStringLiteral("displayName"), connector.value(QStringLiteral("displayName")).toString().left(120)},
+             {QStringLiteral("status"), connector.value(QStringLiteral("status")).toString()},
+             {QStringLiteral("lastErrorCode"), connector.value(QStringLiteral("lastErrorCode")).toString().left(64)}
+         }}};
+}
+
+QJsonObject situationEventFact(const QJsonObject& event, const QString& observedAt) {
+    const qint64 seq = static_cast<qint64>(event.value(QStringLiteral("seq")).toDouble());
+    return QJsonObject{
+        {QStringLiteral("factId"), QStringLiteral("situation:") + QString::number(seq)},
+        {QStringLiteral("type"), QStringLiteral("situation_event")},
+        {QStringLiteral("observedAt"), event.value(QStringLiteral("createdAt")).toString(observedAt)},
+        {QStringLiteral("source"), QStringLiteral("fg-data")},
+        {QStringLiteral("data"), QJsonObject{
+             {QStringLiteral("seq"), seq},
+             {QStringLiteral("siteId"), event.value(QStringLiteral("siteId")).toString()},
+             {QStringLiteral("eventType"), event.value(QStringLiteral("eventType")).toString()},
+             {QStringLiteral("entityId"), event.value(QStringLiteral("entityId")).toString()},
+             {QStringLiteral("severity"), event.value(QStringLiteral("severity")).toString()},
+             {QStringLiteral("reason"), event.value(QStringLiteral("reason")).toString().left(300)},
+             {QStringLiteral("payload"), event.value(QStringLiteral("payload")).toObject()}
+         }}};
+}
+
 void appendMissing(QStringList& missing, const QString& source) {
     if (!missing.contains(source)) missing.append(source);
 }
@@ -211,6 +313,9 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
     if (!input.sourceSourceAvailable) markIncomplete(QStringLiteral("数据源元数据未覆盖"));
     if (!input.telemetrySourceAvailable) markIncomplete(QStringLiteral("遥测摘要未覆盖"));
     if (!input.riskSourceAvailable) markIncomplete(QStringLiteral("规则触发未覆盖"));
+    if (!input.topologySourceAvailable) markIncomplete(QStringLiteral("拓扑关系未覆盖"));
+    if (!input.connectorSourceAvailable) markIncomplete(QStringLiteral("连接器状态未覆盖"));
+    if (!input.eventSourceAvailable) markIncomplete(QStringLiteral("业务态势事件未覆盖"));
     const QJsonObject user = input.context.value(QStringLiteral("user")).toObject();
     const QString userId = user.value(QStringLiteral("id")).toString();
     const QJsonArray siteIds = input.context.value(QStringLiteral("siteIds")).toArray();
@@ -361,6 +466,154 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
         }
     }
 
+    QJsonArray topologyNodeSummary;
+    QJsonArray topologyEdgeSummary;
+    QJsonArray scenarioSummary;
+    QJsonArray scenarioLinkSummary;
+    QJsonArray connectorSummary;
+    QJsonArray situationEventSummary;
+    if (input.topologySourceAvailable) {
+        const QJsonObject graph = input.topologyGraph;
+        qsizetype nodeCount = 0;
+        for (const QJsonValue& value : graph.value(QStringLiteral("nodes")).toArray()) {
+            const QJsonObject node = value.toObject();
+            if (node.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            if (nodeCount >= kMaxTopologyNodes) {
+                markIncomplete(QStringLiteral("拓扑节点事实按固定上限截断"));
+                break;
+            }
+            facts.append(topologyNodeFact(node, observedAt));
+            topologyNodeSummary.append(QJsonObject{
+                {QStringLiteral("id"), node.value(QStringLiteral("id"))},
+                {QStringLiteral("areaId"), node.value(QStringLiteral("areaId"))},
+                {QStringLiteral("nodeKind"), node.value(QStringLiteral("nodeKind"))},
+                {QStringLiteral("refType"), node.value(QStringLiteral("refType"))},
+                {QStringLiteral("refId"), node.value(QStringLiteral("refId"))},
+                {QStringLiteral("displayName"), node.value(QStringLiteral("displayName"))},
+                {QStringLiteral("protocol"), node.value(QStringLiteral("protocol"))},
+                {QStringLiteral("previewMode"), node.value(QStringLiteral("previewMode"))},
+                {QStringLiteral("status"), node.value(QStringLiteral("status"))},
+                {QStringLiteral("remark"), node.value(QStringLiteral("remark"))},
+                {QStringLiteral("layoutX"), node.value(QStringLiteral("layoutX"))},
+                {QStringLiteral("layoutY"), node.value(QStringLiteral("layoutY"))}
+            });
+            ++nodeCount;
+        }
+        qsizetype edgeCount = 0;
+        for (const QJsonValue& value : graph.value(QStringLiteral("edges")).toArray()) {
+            const QJsonObject edge = value.toObject();
+            if (edge.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            if (edgeCount >= kMaxTopologyEdges) {
+                markIncomplete(QStringLiteral("拓扑关系事实按固定上限截断"));
+                break;
+            }
+            facts.append(topologyEdgeFact(edge, observedAt));
+            topologyEdgeSummary.append(QJsonObject{
+                {QStringLiteral("id"), edge.value(QStringLiteral("id"))},
+                {QStringLiteral("sourceNodeId"), edge.value(QStringLiteral("sourceNodeId"))},
+                {QStringLiteral("targetNodeId"), edge.value(QStringLiteral("targetNodeId"))},
+                {QStringLiteral("relationType"), edge.value(QStringLiteral("relationType"))},
+                {QStringLiteral("direction"), edge.value(QStringLiteral("direction"))},
+                {QStringLiteral("remark"), edge.value(QStringLiteral("remark"))}
+            });
+            ++edgeCount;
+        }
+        qsizetype scenarioCount = 0;
+        for (const QJsonValue& value : graph.value(QStringLiteral("scenarios")).toArray()) {
+            const QJsonObject scenario = value.toObject();
+            if (scenario.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            if (scenarioCount >= kMaxScenarios) {
+                markIncomplete(QStringLiteral("场景事实按固定上限截断"));
+                break;
+            }
+            facts.append(scenarioFact(scenario, observedAt));
+            scenarioSummary.append(QJsonObject{
+                {QStringLiteral("id"), scenario.value(QStringLiteral("id"))},
+                {QStringLiteral("areaId"), scenario.value(QStringLiteral("areaId"))},
+                {QStringLiteral("name"), scenario.value(QStringLiteral("name"))},
+                {QStringLiteral("remark"), scenario.value(QStringLiteral("remark"))},
+                {QStringLiteral("color"), scenario.value(QStringLiteral("color"))},
+                {QStringLiteral("status"), scenario.value(QStringLiteral("status"))},
+                {QStringLiteral("nodeIds"), scenario.value(QStringLiteral("nodeIds"))},
+                {QStringLiteral("linkedScenarioIds"), scenario.value(QStringLiteral("linkedScenarioIds"))}
+            });
+            ++scenarioCount;
+        }
+        qsizetype linkCount = 0;
+        for (const QJsonValue& value : graph.value(QStringLiteral("scenarioLinks")).toArray()) {
+            const QJsonObject link = value.toObject();
+            if (link.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            if (linkCount >= kMaxScenarioLinks) {
+                markIncomplete(QStringLiteral("场景关联事实按固定上限截断"));
+                break;
+            }
+            scenarioLinkSummary.append(QJsonObject{
+                {QStringLiteral("id"), link.value(QStringLiteral("id"))},
+                {QStringLiteral("sourceScenarioId"), link.value(QStringLiteral("sourceScenarioId"))},
+                {QStringLiteral("targetScenarioId"), link.value(QStringLiteral("targetScenarioId"))},
+                {QStringLiteral("relationType"), link.value(QStringLiteral("relationType"))},
+                {QStringLiteral("direction"), link.value(QStringLiteral("direction"))},
+                {QStringLiteral("remark"), link.value(QStringLiteral("remark"))}
+            });
+            ++linkCount;
+        }
+    }
+    if (input.connectorSourceAvailable) {
+        qsizetype connectorCount = 0;
+        for (const QJsonValue& value : input.connectors) {
+            const QJsonObject connector = value.toObject();
+            if (connector.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            if (connector.value(QStringLiteral("id")).toString().isEmpty()) continue;
+            if (connectorCount >= kMaxConnectors) {
+                markIncomplete(QStringLiteral("连接器状态事实按固定上限截断"));
+                break;
+            }
+            facts.append(connectorFact(connector, observedAt));
+            connectorSummary.append(QJsonObject{
+                {QStringLiteral("id"), connector.value(QStringLiteral("id"))},
+                {QStringLiteral("connectorId"), connector.value(QStringLiteral("connectorId"))},
+                {QStringLiteral("connectorName"), connector.value(QStringLiteral("connectorName"))},
+                {QStringLiteral("displayName"), connector.value(QStringLiteral("displayName"))},
+                {QStringLiteral("areaId"), connector.value(QStringLiteral("areaId"))},
+                {QStringLiteral("sourceId"), connector.value(QStringLiteral("sourceId"))},
+                {QStringLiteral("deviceId"), connector.value(QStringLiteral("deviceId"))},
+                {QStringLiteral("status"), connector.value(QStringLiteral("status"))},
+                {QStringLiteral("lastErrorCode"), connector.value(QStringLiteral("lastErrorCode"))}
+            });
+            ++connectorCount;
+        }
+    }
+    if (input.eventSourceAvailable) {
+        QList<QJsonObject> recentEvents;
+        for (const QJsonValue& value : input.situationEvents) {
+            const QJsonObject event = value.toObject();
+            if (event.value(QStringLiteral("siteId")).toString() != input.siteId) continue;
+            if (event.value(QStringLiteral("seq")).toDouble() <= 0) continue;
+            recentEvents.append(event);
+        }
+        std::stable_sort(recentEvents.begin(), recentEvents.end(),
+                         [](const QJsonObject& left, const QJsonObject& right) {
+            return left.value(QStringLiteral("seq")).toDouble() > right.value(QStringLiteral("seq")).toDouble();
+        });
+        qsizetype eventCount = 0;
+        for (const QJsonObject& event : recentEvents) {
+            if (eventCount >= kMaxSituationEvents) {
+                markIncomplete(QStringLiteral("业务态势事件事实按固定上限截断"));
+                break;
+            }
+            facts.append(situationEventFact(event, observedAt));
+            situationEventSummary.append(QJsonObject{
+                {QStringLiteral("seq"), event.value(QStringLiteral("seq"))},
+                {QStringLiteral("eventType"), event.value(QStringLiteral("eventType"))},
+                {QStringLiteral("entityId"), event.value(QStringLiteral("entityId"))},
+                {QStringLiteral("severity"), event.value(QStringLiteral("severity"))},
+                {QStringLiteral("reason"), event.value(QStringLiteral("reason"))},
+                {QStringLiteral("createdAt"), event.value(QStringLiteral("createdAt"))}
+            });
+            ++eventCount;
+        }
+    }
+
     QJsonArray moduleHealth;
     qsizetype moduleCount = 0;
     if (input.opsSourceAvailable) for (const QJsonValue& value : input.moduleHealth) {
@@ -444,6 +697,13 @@ AgentSnapshotBuildResult buildAgentSnapshot(const AgentSnapshotInput& input) {
              {"permissionKeys", stringArray(input.context, QStringLiteral("permissions"))}
          }},
         {"facts", facts},
+        {"topology", QJsonObject{
+             {"nodes", topologyNodeSummary},
+             {"edges", topologyEdgeSummary},
+             {"scenarios", scenarioSummary},
+             {"scenarioLinks", scenarioLinkSummary}}},
+        {"connectors", connectorSummary},
+        {"situationEvents", situationEventSummary},
         {"moduleHealth", moduleHealth},
         {"coverage", QJsonObject{{"complete", complete},
                                  {"missingSources", QJsonArray::fromStringList(missingSources)},

@@ -21,6 +21,9 @@ struct AgentSnapshotInput {
     QJsonArray sources;
     QJsonArray telemetrySummaries;
     QJsonArray riskTriggers;
+    QJsonObject topologyGraph;
+    QJsonArray connectors;
+    QJsonArray situationEvents;
     QJsonObject mediaStatus;
     QJsonObject opsSnapshot;
     bool dataSourceAvailable = false;
@@ -28,6 +31,9 @@ struct AgentSnapshotInput {
     bool sourceSourceAvailable = true;
     bool telemetrySourceAvailable = true;
     bool riskSourceAvailable = true;
+    bool topologySourceAvailable = true;
+    bool connectorSourceAvailable = true;
+    bool eventSourceAvailable = true;
     bool mediaSourceAvailable = false;
     bool opsSourceAvailable = false;
     QStringList notes;
