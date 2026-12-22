@@ -162,8 +162,8 @@ import sys
 mode, raw_metrics, raw_smoke = sys.argv[1:4]
 metrics = json.loads(raw_metrics)
 smoke = json.loads(raw_smoke)
-assert metrics.get("postRequests") == 6, metrics
-assert metrics.get("completionRequests") == 4, metrics
+assert metrics.get("postRequests") == 8, metrics
+assert metrics.get("completionRequests") == 5, metrics
 assert smoke.get("providerMode") == mode, smoke
 assert smoke.get("failurePath") is True, smoke
 assert smoke.get("chatDuringFailure") is True, smoke

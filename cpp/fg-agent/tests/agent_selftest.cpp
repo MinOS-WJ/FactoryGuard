@@ -100,6 +100,7 @@ class AgentSelftest final : public QObject {
 private slots:
     void snapshotRequiresSingleCallerProvidedId();
     void snapshotIsScopedBoundedAndRedacted();
+    void snapshotIncludesMultiSourceTelemetryAndRisk();
     void snapshotTruncatesOversizedFacts();
     void snapshotNotesAlwaysMakeCoverageIncomplete();
     void sourceFailuresNeverBecomeNormalFacts();
@@ -155,6 +156,79 @@ void AgentSelftest::snapshotIsScopedBoundedAndRedacted() {
     QVERIFY(ids.contains(QStringLiteral("ops:fg-media:2026-11-30T10:15:30.000Z")));
     QCOMPARE(snapshot.value(QStringLiteral("coverage")).toObject()
                  .value(QStringLiteral("complete")).toBool(), true);
+}
+
+void AgentSelftest::snapshotIncludesMultiSourceTelemetryAndRisk() {
+    AgentSnapshotInput input = baseInput();
+    input.sources = QJsonArray{QJsonObject{
+        {"sourceId", QStringLiteral("src-gas-1")},
+        {"sourceType", QStringLiteral("chemical_gas_sensor")},
+        {"sourceTypeVersion", 1},
+        {"siteId", QStringLiteral("site-a")},
+        {"areaId", QStringLiteral("area-east")},
+        {"areaName", QStringLiteral("反应釜区")},
+        {"displayName", QStringLiteral("反应釜区气体监测")},
+        {"enabled", true},
+        {"points", QJsonArray{QJsonObject{{"code", QStringLiteral("h2s_ppm")},
+                                          {"displayName", QStringLiteral("硫化氢")}}}},
+        {"credential", QJsonObject{{"credentialId", QStringLiteral("cred-secret-id")},
+                                   {"allowedCidrs", QJsonArray{QStringLiteral("10.0.0.0/8")}}}},
+        {"health", QJsonObject{{"lastSeenAt", QStringLiteral("2026-11-30T10:14:30.000Z")},
+                               {"acceptedMessages", 12},
+                               {"rejectedMessages", 0},
+                               {"credentialStatus", QStringLiteral("ACTIVE")},
+                               {"updatedAt", QStringLiteral("2026-11-30T10:14:30.000Z")}}}
+    }};
+    input.telemetrySummaries = QJsonArray{QJsonObject{
+        {"sourceId", QStringLiteral("src-gas-1")},
+        {"pointCode", QStringLiteral("h2s_ppm")},
+        {"unit", QStringLiteral("ppm")},
+        {"valueType", QStringLiteral("number")},
+        {"latest", 26.5},
+        {"min", 2.1},
+        {"max", 26.5},
+        {"average", 8.4},
+        {"sampleCount", 12},
+        {"goodSampleCount", 12},
+        {"coverage", QStringLiteral("COMPLETE")},
+        {"windowEnd", QStringLiteral("2026-11-30T10:15:30.000Z")}
+    }};
+    input.riskTriggers = QJsonArray{QJsonObject{
+        {"id", QStringLiteral("trigger-1")},
+        {"ruleId", QStringLiteral("chem-gas-rule")},
+        {"siteId", QStringLiteral("site-a")},
+        {"areaId", QStringLiteral("area-east")},
+        {"incidentType", QStringLiteral("toxic_gas_leak")},
+        {"severity", QStringLiteral("high")},
+        {"triggerTime", QStringLiteral("2026-11-30T10:12:30.000Z")},
+        {"sourceIds", QJsonArray{QStringLiteral("src-gas-1")}},
+        {"sampleIds", QJsonArray{QStringLiteral("sample-1")}},
+        {"eventIds", QJsonArray{}},
+        {"associationStatus", QStringLiteral("PENDING_PHASE3")},
+        {"context", QJsonObject{{"windowSeconds", 600}}}
+    }};
+
+    const auto built = buildAgentSnapshot(input);
+    QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+    const QSet<QString> ids = agentSnapshotFactIds(built.snapshot);
+    QVERIFY(ids.contains(QStringLiteral("source:src-gas-1")));
+    QVERIFY(ids.contains(QStringLiteral("telemetry:src-gas-1:h2s_ppm")));
+    QVERIFY(ids.contains(QStringLiteral("risk-trigger:trigger-1")));
+    const QByteArray encoded = QJsonDocument(built.snapshot).toJson(QJsonDocument::Compact);
+    QVERIFY(!encoded.contains("cred-secret-id"));
+    QVERIFY(!encoded.contains("allowedCidrs"));
+    QVERIFY(!encoded.contains("credentialId"));
+
+    const auto report = buildRuleReport(built.snapshot);
+    QVERIFY2(report.error.isEmpty(), qPrintable(report.error));
+    bool hasTriggerFinding = false;
+    for (const QJsonValue& value : report.report.value(QStringLiteral("findings")).toArray()) {
+        if (value.toObject().value(QStringLiteral("type")).toString()
+            == QStringLiteral("MULTISOURCE_RULE_TRIGGERED")) {
+            hasTriggerFinding = true;
+        }
+    }
+    QVERIFY(hasTriggerFinding);
 }
 
 void AgentSelftest::snapshotTruncatesOversizedFacts() {

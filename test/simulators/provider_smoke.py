@@ -292,6 +292,24 @@ def main(argv: list[str] | None = None) -> int:
         responses.append(persisted.content)
         _require_status(persisted, 200, "persisted provider report")
 
+        natural_chat = client.post(
+            "/api/agent/chat",
+            headers=csrf_headers,
+            json={"siteId": "site-demo", "question": "请说明当前安全态势发生了什么，以及需要人工核对什么。"},
+        )
+        responses.append(natural_chat.content)
+        natural_chat_body = _require_status(natural_chat, 200, "natural LLM chat")
+        if (
+            natural_chat_body.get("schemaVersion") != "agent-dialogue/v2"
+            or "intent" in natural_chat_body
+            or natural_chat_body.get("generatedBy") != "llm"
+            or not isinstance(natural_chat_body.get("answer"), str)
+            or not natural_chat_body.get("answer", "").strip()
+            or not isinstance(natural_chat_body.get("citations"), list)
+            or not natural_chat_body.get("citations")
+        ):
+            raise ProviderSmokeError("natural chat did not return a grounded LLM dialogue")
+
         failure_path = False
         chat_during_failure = False
         recovery_path = False
@@ -336,14 +354,21 @@ def main(argv: list[str] | None = None) -> int:
                 json={"siteId": "site-demo", "question": "当前总体态势如何？"},
             )
             responses.append(chat.content)
-            chat_body = _require_status(chat, 200, "fixed chat during provider failure")
+            chat_body = _require_status(chat, 200, "natural chat during provider failure")
+            chat_degradation = chat_body.get("degradation")
             if (
-                chat_body.get("intent") != "SITUATION_SUMMARY"
+                chat_body.get("schemaVersion") != "agent-dialogue/v2"
+                or "intent" in chat_body
                 or chat_body.get("generatedBy") != "rules"
                 or not isinstance(chat_body.get("coverage"), dict)
+                or not isinstance(chat_body.get("answer"), str)
+                or not chat_body.get("answer", "").strip()
+                or not isinstance(chat_body.get("citations"), list)
+                or not isinstance(chat_degradation, dict)
+                or chat_degradation.get("code") != "UPSTREAM_REJECTED"
             ):
                 raise ProviderSmokeError(
-                    "fixed-intent chat depended on the failed Provider"
+                    "natural chat did not degrade to a grounded rules summary"
                 )
             chat_during_failure = True
             failure_path = True

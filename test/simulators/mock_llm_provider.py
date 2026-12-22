@@ -130,6 +130,67 @@ def _report_content(prompt: str) -> str:
     )
 
 
+def build_mock_dialogue(prompt: str) -> dict[str, Any]:
+    snapshot = snapshot_from_prompt(prompt)
+    snapshot_id = snapshot.get("snapshotId")
+    if not isinstance(snapshot_id, str) or not snapshot_id:
+        raise MockProviderError("Agent snapshot snapshotId is missing")
+    facts = snapshot.get("facts")
+    if not isinstance(facts, list):
+        raise MockProviderError("Agent snapshot facts must be an array")
+    module_health = snapshot.get("moduleHealth")
+    if isinstance(module_health, list):
+        facts = [*facts, *module_health]
+    selected: list[dict[str, Any]] = []
+    preferred_types = {"risk_trigger", "telemetry_summary", "incident", "source_health"}
+    for raw_fact in facts:
+        if not isinstance(raw_fact, dict):
+            continue
+        if raw_fact.get("type") in preferred_types:
+            selected.append(raw_fact)
+        if len(selected) >= 2:
+            break
+    if not selected:
+        for raw_fact in facts:
+            if isinstance(raw_fact, dict) and isinstance(raw_fact.get("factId"), str):
+                selected.append(raw_fact)
+                break
+    fact_ids = [str(fact["factId"]) for fact in selected if fact.get("factId")]
+    citations = [
+        {
+            "factId": fact_id,
+            "label": "自动化测试事实",
+        }
+        for fact_id in fact_ids
+    ]
+    if fact_ids:
+        answer = (
+            "根据当前授权快照，系统观察到需要关注的多源态势事实。"
+            "请值班人员结合对应区域、数据源和规则触发时间进行人工核对；"
+            "本回答只描述快照中已经记录的情况，不表示已完成处置。"
+        )
+    else:
+        answer = "当前授权快照没有可引用的事实，未覆盖数据不等同于正常。"
+    return {
+        "schemaVersion": "agent-dialogue-llm/v2",
+        "snapshotId": snapshot_id,
+        "answer": answer,
+        "factIds": fact_ids,
+        "citations": citations,
+        "generatedBy": "llm",
+    }
+
+
+def _agent_content(prompt: str) -> str:
+    if "agent-dialogue-llm/v2" in prompt or "QUESTION_BEGIN" in prompt:
+        return json.dumps(
+            build_mock_dialogue(prompt),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    return _report_content(prompt)
+
+
 def _split_text_parts(text: str) -> list[str]:
     if len(text) < 3:
         return [text]
@@ -302,7 +363,7 @@ def completion_payload(path: str, prompt: str, scenario: str = "default") -> dic
         raise MockProviderError(f"unsupported JSON response scenario: {scenario}")
     if prompt.strip() == CONNECTIVITY_PROMPT:
         return _formatted_payload(path, "OK", "default")
-    return _formatted_payload(path, _report_content(prompt), scenario)
+    return _formatted_payload(path, _agent_content(prompt), scenario)
 
 
 def completion_exchange(path: str, prompt: str, scenario: str) -> tuple[int, bytes]:
@@ -314,7 +375,7 @@ def completion_exchange(path: str, prompt: str, scenario: str) -> tuple[int, byt
         return status, json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
     if scenario == "bom_utf8":
-        content = "OK" if prompt.strip() == CONNECTIVITY_PROMPT else _report_content(prompt)
+        content = "OK" if prompt.strip() == CONNECTIVITY_PROMPT else _agent_content(prompt)
         payload = _wrapped_content(path, content)
     else:
         payload = completion_payload(path, prompt, scenario)
