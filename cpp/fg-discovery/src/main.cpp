@@ -16,6 +16,8 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QTimer>
+#include <QRegularExpression>
+#include <QVector>
 #include <cerrno>
 #include <cstring>
 #include <cstdio>
@@ -207,15 +209,126 @@ static QJsonArray discoverDevices(){
     for(const auto& device:found)devices.append(device);
     return devices;
 }
+static bool adapterSensitiveKey(const QString& key){
+    static const QRegularExpression pattern(QStringLiteral("(?i)(secret|password|passwd|token|credential|cipher|api.?key|authorization|signature|private.?key)"));
+    return pattern.match(key).hasMatch();
+}
+static bool adapterContainsSensitive(const QJsonValue& value,int depth=0){
+    if(depth>6)return true;
+    if(value.isObject()){
+        const QJsonObject object=value.toObject();
+        for(auto it=object.begin();it!=object.end();++it){
+            if(adapterSensitiveKey(it.key())||adapterContainsSensitive(it.value(),depth+1))return true;
+        }
+    }else if(value.isArray()){
+        for(const QJsonValue& item:value.toArray())if(adapterContainsSensitive(item,depth+1))return true;
+    }
+    return false;
+}
+static bool adapterNonEmpty(const QJsonObject& config,const QString& key){
+    return config.value(key).isString()&&!config.value(key).toString().trimmed().isEmpty();
+}
+static bool adapterPositiveNumber(const QJsonObject& config,const QString& key){
+    return config.value(key).isDouble()&&config.value(key).toDouble()>0;
+}
+static QJsonArray connectorAdapterList(){
+    return QJsonArray{
+        QJsonObject{{"connectorId","onvif"},{"protocol","onvif"},{"displayName","ONVIF 视频设备"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"discover","probe","video","heartbeat","status"}},{"legacyCompatibility",true}},
+        QJsonObject{{"connectorId","rtsp"},{"protocol","rtsp"},{"displayName","RTSP 视频流"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"probe","video","heartbeat","status"}},{"legacyCompatibility",true}},
+        QJsonObject{{"connectorId","modbus_tcp"},{"protocol","modbus_tcp"},{"displayName","Modbus TCP"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"discover","probe","telemetry","heartbeat","status"}}},
+        QJsonObject{{"connectorId","opcua"},{"protocol","opcua"},{"displayName","OPC UA"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"discover","probe","telemetry","heartbeat","status"}}},
+        QJsonObject{{"connectorId","mqtt"},{"protocol","mqtt"},{"displayName","MQTT"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"probe","telemetry","heartbeat","status"}}},
+        QJsonObject{{"connectorId","bacnet_ip"},{"protocol","bacnet_ip"},{"displayName","BACnet/IP"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"discover","probe","telemetry","heartbeat","status"}}},
+        QJsonObject{{"connectorId","iec104"},{"protocol","iec104"},{"displayName","IEC 60870-5-104"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"probe","telemetry","heartbeat","status"}}},
+        QJsonObject{{"connectorId","profinet"},{"protocol","profinet"},{"displayName","PROFINET"},{"runtimeKind","adapter"},{"capabilities",QJsonArray{"discover","probe","telemetry","heartbeat","status"}}},
+        QJsonObject{{"connectorId","external_adapter"},{"protocol","external_adapter"},{"displayName","标准 Ingress 外部适配器"},{"runtimeKind","external"},{"capabilities",QJsonArray{"probe","telemetry","event","heartbeat","status"}},{"requiresExternalAdapter",true}}
+    };
+}
+static bool validateAdapterConfig(const QString& connectorId,const QJsonObject& config,QString& message){
+    if(connectorId=="onvif"){
+        if(!adapterNonEmpty(config,"endpoint")&&!adapterNonEmpty(config,"xaddr")&&!adapterNonEmpty(config,"address")){message="onvif requires endpoint, xaddr or address";return false;}
+    }else if(connectorId=="rtsp"){
+        if(!adapterNonEmpty(config,"sourceRef")){message="rtsp requires sourceRef";return false;}
+    }else if(connectorId=="modbus_tcp"){
+        if(!adapterNonEmpty(config,"host")||!adapterPositiveNumber(config,"port")||!adapterPositiveNumber(config,"unitId")){message="modbus_tcp requires host, port and unitId";return false;}
+    }else if(connectorId=="opcua"){
+        if(!adapterNonEmpty(config,"endpointUrl")||!adapterNonEmpty(config,"securityPolicy")){message="opcua requires endpointUrl and securityPolicy";return false;}
+    }else if(connectorId=="mqtt"){
+        if(!adapterNonEmpty(config,"brokerUrl")||!adapterNonEmpty(config,"topic")){message="mqtt requires brokerUrl and topic";return false;}
+    }else if(connectorId=="bacnet_ip"){
+        if(!adapterNonEmpty(config,"host")||!adapterPositiveNumber(config,"port")||!adapterPositiveNumber(config,"deviceInstance")){message="bacnet_ip requires host, port and deviceInstance";return false;}
+    }else if(connectorId=="iec104"){
+        if(!adapterNonEmpty(config,"host")||!adapterPositiveNumber(config,"port")||!adapterPositiveNumber(config,"commonAddress")){message="iec104 requires host, port and commonAddress";return false;}
+    }else if(connectorId=="profinet"){
+        if(!adapterNonEmpty(config,"interface")||!adapterNonEmpty(config,"stationName")){message="profinet requires interface and stationName";return false;}
+    }else if(connectorId=="external_adapter"){
+        if(!adapterNonEmpty(config,"adapterId")){message="external_adapter requires adapterId";return false;}
+    }else{
+        message="connector adapter is not registered";return false;
+    }
+    return true;
+}
+static QJsonObject probeConnectorAdapter(const QJsonObject& p,QJsonObject& error){
+    const QString connectorId=p.value("connectorId").toString(p.value("protocol").toString()).trimmed().toLower();
+    if(connectorId.isEmpty()){
+        error=QJsonObject{{"code","BAD_REQUEST"},{"message","connectorId is required"},{"retryable",false}};return {};
+    }
+    bool found=false;
+    for(const QJsonValue& value:connectorAdapterList()){
+        if(value.toObject().value("connectorId").toString()==connectorId){found=true;break;}
+    }
+    if(!found){
+        error=QJsonObject{{"code","NOT_FOUND"},{"message","connector adapter not registered"},{"retryable",false}};return {};
+    }
+    const QJsonObject config=p.value("config").toObject();
+    if(adapterContainsSensitive(config)){
+        error=QJsonObject{{"code","VALIDATION_FAILED"},{"message","connector probe config must not contain credentials or secrets"},{"retryable",false}};return {};
+    }
+    const bool hasConfig=!config.isEmpty();
+    QString validationError;
+    if(hasConfig&&!validateAdapterConfig(connectorId,config,validationError)){
+        error=QJsonObject{{"code","VALIDATION_FAILED"},{"message",validationError},{"retryable",false}};return {};
+    }
+    const bool external=connectorId==QStringLiteral("external_adapter");
+    return QJsonObject{
+        {"connectorId",connectorId},
+        {"declared",true},
+        {"probeSupported",true},
+        {"probeMode",hasConfig?"ADAPTER_CONTRACT":"DECLARATION_ONLY"},
+        {"status",external?"ADAPTER_READY":"CONTRACT_READY"},
+        {"requiresExternalAdapter",external},
+        {"reachability","NOT_ATTEMPTED"},
+        {"validatedConfig",hasConfig},
+        {"configKeys",QJsonArray::fromStringList(config.keys())},
+        {"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}
+    };
+}
 static QJsonObject doctor(){
     return QJsonObject{{"module","fg-discovery"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},{"status","READY"},
         {"started_at",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-        {"checks",QJsonArray{QJsonObject{{"name","ticket_crypto"},{"status","OK"},{"message",""}},QJsonObject{{"name","simulator_map"},{"status","OK"},{"message","4 channels"},{"name","onvif_discovery"},{"status","OK"},{"message","WS-Discovery"}}}},
+        {"checks",QJsonArray{QJsonObject{{"name","ticket_crypto"},{"status","OK"},{"message",""}},QJsonObject{{"name","adapter_registry"},{"status","OK"},{"message","protocol-neutral connector gateway"}},QJsonObject{{"name","legacy_onvif_adapter"},{"status","OK"},{"message","compatibility adapter"}}}},
         {"dependencies",QJsonArray()},{"last_error",QJsonValue(QJsonValue::Null)},
-        {"capabilities",QJsonArray{"source.discover","source.discovery.candidates","device.discover","device.media_ticket","event.candidate","device.health"}},
+        {"capabilities",QJsonArray{"source.discover","source.discovery.candidates","device.discover","device.media_ticket","event.candidate","device.health","connector.adapter.list","connector.probe","connector.discover"}},
         {"metrics",QJsonObject{{"configuredChannels",4},{"activeSessions",0}}}};
 }
 static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject& error){
+    if(method=="connector.adapter.list"){
+        return QJsonObject{{"adapters",connectorAdapterList()},{"protocolNeutral",true},{"observedAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+    }
+    if(method=="connector.probe"){
+        return probeConnectorAdapter(p,error);
+    }
+    if(method=="connector.discover"){
+        const QString connectorId=p.value("connectorId").toString(p.value("protocol").toString()).trimmed().toLower();
+        if(connectorId.isEmpty()||connectorId==QStringLiteral("onvif")){
+            QElapsedTimer timer;timer.start();const QJsonArray devices=discoverDevices();
+            return QJsonObject{{"sources",devices},{"devices",devices},{"protocol","onvif"},{"adapter","onvif"},{"durationMs",timer.elapsed()},{"discoveredAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+        }
+        bool known=false;
+        for(const QJsonValue& value:connectorAdapterList())if(value.toObject().value("connectorId").toString()==connectorId){known=true;break;}
+        if(!known){error=QJsonObject{{"code","NOT_FOUND"},{"message","connector adapter not registered"},{"retryable",false}};return {};}
+        return QJsonObject{{"sources",QJsonArray()},{"devices",QJsonArray()},{"protocol",connectorId},{"adapter",connectorId},{"durationMs",0},{"discoveredAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"note","adapter discovery is delegated to the registered adapter"}};
+    }
     if(method=="source.discover"||method=="source.discovery.candidates"){
         QElapsedTimer timer;timer.start();
         QJsonArray sources=cameraSourceCandidates();
@@ -223,7 +336,8 @@ static QJsonObject handle(const QString& method,const QJsonObject& p,QJsonObject
             sources=simulatedSourceCandidates();
         }
         return QJsonObject{{"sources",sources},{"protocol","MULTI"},{"durationMs",timer.elapsed()},
-            {"discoveredAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}};
+            {"discoveredAt",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {"adapterRegistry",QJsonArray{"onvif","rtsp","modbus_tcp","opcua","mqtt","bacnet_ip","iec104","profinet","external_adapter"}}};
     }
     if(method=="device.discover"){
         QElapsedTimer timer;timer.start();const QJsonArray devices=discoverDevices();
@@ -287,7 +401,21 @@ int main(int argc, char** argv) {
     if (app.arguments().contains("--selftest")) {
         QString error;
         const QByteArray ticket = protectTicket("selftest", &error);
-        return ticket.isEmpty() ? 1 : 0;
+        if (ticket.isEmpty()) return 1;
+        QJsonObject adapterError;
+        const QJsonObject adapters = handle("connector.adapter.list", {}, adapterError);
+        if (!adapterError.isEmpty() || adapters.value("adapters").toArray().size() < 9) return 1;
+        const QJsonObject probe = handle("connector.probe",
+            QJsonObject{{"connectorId", "modbus_tcp"},
+                        {"config", QJsonObject{{"host", "127.0.0.1"}, {"port", 502}, {"unitId", 1}}}},
+            adapterError);
+        if (!adapterError.isEmpty() || probe.value("status").toString() != "CONTRACT_READY") return 1;
+        const QJsonObject rejected = handle("connector.probe",
+            QJsonObject{{"connectorId", "modbus_tcp"},
+                        {"config", QJsonObject{{"host", "127.0.0.1"}, {"port", 502}, {"unitId", 1}, {"password", "x"}}}},
+            adapterError);
+        Q_UNUSED(rejected);
+        return adapterError.value("code").toString() == "VALIDATION_FAILED" ? 0 : 1;
     }
     const QString serverName = localServerName("discovery");
     QLocalServer server;
@@ -377,7 +505,8 @@ int main(int argc, char** argv) {
                         }
                     } else if (peer.module == "fg-agent") {
                         const bool allowed = method == "source.discover" || method == "source.discovery.candidates"
-                            || method == "device.discover" || method == "device.health" || method == "source.health";
+                            || method == "device.discover" || method == "device.health" || method == "source.health"
+                            || method == "connector.adapter.list" || method == "connector.probe" || method == "connector.discover";
                         if (lifecycle) {
                             if (method == "ping") result = QJsonObject{{"pong", true}};
                             else if (method == "version.get") result = QJsonObject{{"module", "fg-discovery"}, {"version", "0.1.0"}};
