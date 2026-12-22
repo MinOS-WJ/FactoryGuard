@@ -185,7 +185,7 @@ async function loadGraph(quiet = false) {
     if (selectedScenarioId.value && !data.scenarios.some((item) => item.id === selectedScenarioId.value)) {
       selectedScenarioId.value = ''
     }
-    if (connectorDialog.value) void loadConnectors(true)
+    if (canConnectorView.value) void loadConnectors(true)
   } catch (error) {
     ElMessage.error(errorMessage(error))
   } finally {
