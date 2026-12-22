@@ -648,3 +648,12 @@ Phase 2 已通过：
 Phase 3+ 尚未通过，继续保持 `TARGET / NOT IMPLEMENTED`：
 
 7. 统一 Incident 查找/合并、`incident_source`、多源证据、统一时间线、旧表重建、无状态 AI 运行/决定和人工上报均未实现或验证。
+
+## 13. 3.1 设备网络、连接器与态势事件增量（已实现）
+
+1. `fg-data` 新增 `topology.graph.query`、`topology.node.upsert/update`、`topology.layout.save`、`topology.edge.upsert/delete`、`topology.scenario.upsert/disable`、`topology.scenario_link.upsert/delete`、`topology.node.preview`、`topology.export/import`。
+2. `fg-data` 新增 `connector.type.list`、`connector.instance.list/get/create/update/delete/health`、`connector.credential.create/rotate/disable`；连接器 Secret 以 AES-256-GCM 密文保存，仅 root 可创建/轮换/停用，明文只在当次响应返回。
+3. `fg-data` 新增 `situation.event.append`、`events.recent`、`events.subscribe`、`agent.event.cursor`、`agent.event.ack`、`agent.event_brief.save`、`agent.events.list`；业务事件 payload 做敏感字段过滤。
+4. `fg-discovery` 新增 `connector.adapter.list`、`connector.probe`、`connector.discover`，作为协议无关设备网关；`connector.probe` 空配置返回 `DECLARATION_ONLY`，`reachability` 为 `NOT_ATTEMPTED`，不声明真实协议连通性。
+5. `fg-agent` 新增 `agent.event.notify` 入口与事件驱动运行；快照新增拓扑、连接器与业务事件事实，报告新增 `SENSOR_FAULT_HYPOTHESIS`、`CONNECTOR_UNHEALTHY`、`SCENARIO_IMPACT` 等发现。
+6. 旧表 `NOT NULL` 约束未在 V4 修改；统一 Incident、多源证据、人工上报与 Phase 5 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。

@@ -40,3 +40,9 @@ v2 文件中的 `TARGET / NOT IMPLEMENTED` 或逐项 `IMPLEMENTED / PARTIAL` 标
 以下文件仍为后续阶段目标，当前不得宣称实现：
 
 - `incident-assist-v1.md`：统一险情、多源证据、人工上报和无状态 AI 草稿/研判/人工决定流程。
+
+### 3.1 设备网络与连接器增量（已实现）
+
+- `device-network-v1.md`（`IMPLEMENTED / 3.1 DEVICE-NETWORK INCREMENT`）：V4 迁移、拓扑节点/关联、场景闭包与场景关联、协议无关连接器网关与凭据、设备网络配置导入导出、业务态势事件与事件驱动 Agent 摘要。
+
+对应实现边界：统一 Incident、多源证据、人工上报和 Phase 5 无状态 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`；真实厂商协议矩阵、两小时稳定性、真实 LLM/SMTP/短信网关联调与干净 Ubuntu 主机安装验证仍未验收。

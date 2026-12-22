@@ -214,3 +214,13 @@ P1 的 `RESOLUTION_DRAFT` 和 `SHIFT_HANDOVER` 仅保留目标枚举，未冻结
 - Phase 2 已实现 V3 前向迁移、`telemetry_sample`、`standard_event_v3`、`risk_rule`/版本/状态/触发、Ingress 同步规范化、确定性阈值/持续时间/变化率/两源时间窗规则、状态恢复、触发去重、遥测查询/摘要/保留清理和 `fg-core` HTTP 编排。`risk_trigger` 固定以 `association_status='PENDING_PHASE3'`、`incident_id=NULL` 保存；本阶段不创建或关联统一 Incident，不写 `incident_source`，不做严重度升级。
 - Phase 3 尚未开始：统一 Incident、多源证据、Source 健康统一视图、统一时间线、旧表可空频道重建与旧险情回填仍未实现。Phase 4/5 的人工上报和无状态 AI 辅助同样未实现；mTLS 客户端证书验证当前 fail-closed，Source 管理前端 UI、真实摄像头矩阵、两小时稳定性和正式 3.1 安装包仍未验收。
 - Phase 1 实现与验证结果见 [`FactoryGuard_智守3.1_Phase1实现与验证.md`](FactoryGuard_智守3.1_Phase1实现与验证.md)；Phase 2 实现与验证结果见 [`FactoryGuard_智守3.1_Phase2实现与验证.md`](FactoryGuard_智守3.1_Phase2实现与验证.md)；Phase 0 历史记录见 [`FactoryGuard_智守3.1_Phase0基线.md`](FactoryGuard_智守3.1_Phase0基线.md)。
+
+## 11. 设备网络、连接器网关与事件驱动 Agent 增量（已实现）
+
+- 设备管理改为拓扑网络：设备、传感器、PLC、网关、连接器与虚拟节点作为节点；节点间建立物理/工艺/控制/共址/依赖/证据/自定义关联并可用备注说明关系；场景是节点闭包，场景之间也可关联。整套设备网络可通过 `factoryguard.device-network/v1` 配置导出/导入。
+- 旧设备列表前端页面已移除，导航调整为“设备网络”，保留 `/devices` 路径以兼容既有链接；页面适配桌面、平板与手机。
+- `fg-discovery` 定位为协议无关设备网关，只提供适配器注册表与契约探测（ONVIF/RTSP/Modbus TCP/OPC UA/MQTT/BACnet/IP/IEC 104/PROFINET/`external_adapter`），不内置具体业务协议；真实厂商协议矩阵仍未验收。
+- `fg-data` V4 新增连接器/拓扑/场景/态势事件表；连接器凭据 AES-256-GCM 密文保存，root-only 创建/轮换/停用，Secret 仅当次响应返回。
+- 业务动作（Source、Ingress、规则、设备、连接器、拓扑、场景、险情、Agent 报告）触发 `situation_event`；`fg-core` 广播 `fg:event` 并通知 `fg-agent`，Agent 通过事件游标触发 `EVENT` 运行并保存事件摘要（标题、摘要、建议、引用、故障假设）；调度器仅作兜底。
+- Agent 快照与规则报告接入拓扑、连接器、场景闭包与业务事件事实，可提出传感器漂移、采样缺失、通信链路或上游工艺异常等**假设**（非确定根因），并在场景闭包内联动提示。
+- 仍保持 `TARGET / NOT IMPLEMENTED`：Phase 3 统一 Incident、多源证据、旧表可空频道重建与旧险情回填；Phase 4 人工上报；Phase 5 无状态 AI 辅助；真实厂商协议矩阵、两小时稳定性、真实 LLM/SMTP/短信网关联调与干净 Ubuntu 主机安装验证。

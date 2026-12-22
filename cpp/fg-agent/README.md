@@ -24,3 +24,10 @@ cmake -S cpp/fg-agent -B cpp/fg-agent/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build cpp/fg-agent/build
 ctest --test-dir cpp/fg-agent/build --output-on-failure
 ```
+
+## 3.1 设备网络与事件驱动增量
+
+- 快照新增拓扑节点/关联/场景/场景关联、连接器与业务事件事实；规则报告新增 `SENSOR_FAULT_HYPOTHESIS`、`RELATED_NODE_ANOMALY`、`CONNECTOR_UNHEALTHY`、`SCENARIO_IMPACT`。
+- 新增 `agent.event.notify` 入口与事件驱动线程：通过 `agent.event.cursor`/`events.recent` 读取业务事件、触发 `EVENT` 运行并保存 `agent_event_brief`；游标按已处理事件最大 seq 推进，调度器仅作兜底。
+- 拓扑/连接器/场景名称与备注进入报告前清洗并截断，避免不安全文本导致 validator 失败。
+- 仍不打开 SQLite、不读取媒体、不直连协议、不接收 Secret；Phase 5 无状态 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。

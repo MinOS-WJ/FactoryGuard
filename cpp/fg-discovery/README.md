@@ -9,3 +9,10 @@
 - 不访问 SQLite。
 - 不直接调用其他 C++ 模块。
 - 允许按协议打开摄像头/数据源探测端口。
+
+## 协议无关设备网关（3.1 增量）
+
+- `connector.adapter.list` 返回注册的适配器（`onvif`、`rtsp`、`modbus_tcp`、`opcua`、`mqtt`、`bacnet_ip`、`iec104`、`profinet`、`external_adapter`）。
+- `connector.probe` 对空配置返回 `DECLARATION_ONLY / CONTRACT_READY`，非空配置按适配器契约校验字段并拒绝敏感键；`reachability` 固定为 `NOT_ATTEMPTED`。
+- `connector.discover` 当前仅 ONVIF 返回模拟/发现结果，其他协议委托已注册适配器；真实厂商协议矩阵仍未验收。
+- `fg-discovery` 不内置具体业务协议实现，不访问 SQLite，不直接调用其他 C++ 模块。

@@ -30,3 +30,12 @@ ctest --test-dir cpp/fg-data/build --output-on-failure
 ```
 
 `fg-data-phase1-selftest` covers migration backup/rollback, Source/Credential permissions, secret leakage, HMAC/time/nonce/idempotency/conflict, cross Source/Site/Area, Point/unit/range/extension/unknown-field validation, batch partial success, rate limiting and audit redaction.
+
+## 3.1 设备网络、连接器与态势事件增量
+
+- V4 迁移新增 `connector_type`、`connector_instance`、`connector_credential`、`topology_node`、`topology_edge`、`scenario`、`scenario_node`、`scenario_link`、`situation_event`、`agent_situation_state`、`agent_event_brief`；备份、单事务、回滚、半迁移拒绝与 `user_version=4` 最后更新已实现。
+- 拓扑与场景：`topology.graph.query`、`topology.node.upsert/update`、`topology.layout.save`、`topology.edge.upsert/delete`、`topology.scenario.upsert/disable`、`topology.scenario_link.upsert/delete`、`topology.node.preview`、`topology.export/import`。
+- 连接器：`connector.type.list`、`connector.instance.list/get/create/update/delete/health`、`connector.credential.create/rotate/disable`；凭据 AES-256-GCM 密文保存，仅 root 可创建/轮换/停用，Secret 仅当次响应返回。
+- 态势事件：`situation.event.append`、`events.recent`、`events.subscribe`、`agent.event.cursor`、`agent.event.ack`、`agent.event_brief.save`、`agent.events.list`；payload 做敏感键过滤与长度控制。
+- V4 未修改 Phase 3 才处理的旧表 `NOT NULL` 约束；统一 Incident、多源证据、人工上报与 Phase 5 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。
+- `fg-data-phase3prep-selftest` 覆盖 V4 迁移、拓扑/场景/连接器/凭据/事件脱敏/导入导出 round-trip。

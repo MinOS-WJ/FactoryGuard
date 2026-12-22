@@ -72,3 +72,13 @@ Dependency rules enforced by the C++ product runtime (`fg-core` and `fg-data`):
 - 3.1 Source permissions (`source.view`, `source.manage`, `source.credential.manage`) are implemented in Phase 1 and require per-user, per-permission-key, per-Site grants. Phase 2 uses `telemetry.view` for telemetry query/summary and risk-trigger queries, and `event_rule.manage` for RiskRule list/create/update/enable/disable/state/evaluate; both require per-user grants and Site scope, and `fg-data` rechecks the object Site/Area. `telemetry.view` and Source query permissions never bypass Site scope. AI permissions remain `TARGET / NOT IMPLEMENTED` until their phase gates pass.
 - `ai.handover.generate` is a P1 target permission and must not be claimed as implemented or granted as a P0 capability before its phase gate passes.
 - The management label is a permission-catalog grouping hint; it does not create a role or imply any permission.
+
+## 3.1 设备网络与连接器权限增量（已实现）
+
+- `topology.view`：查看设备网络拓扑、节点预览、场景闭包与业务态势事件；兼容 `device.view` 作为拓扑查看入口。
+- `topology.manage`：新增/更新拓扑节点、保存布局、建立/删除关联、管理场景与场景关联、导出/导入设备网络配置。
+- `connector.view`：查看连接器类型、实例与健康状态（兼容 `device.view` / `topology.view` 入口）。
+- `connector.manage`：创建/更新/删除连接器实例、回写健康状态与触发适配器契约探测。
+- `connector.credential.manage`：连接器凭据管理为 root-only；`connector.manage` 不能读取或管理已存凭据。
+- 所有查询/写入仍由 `fg-data` 复核对象 Site/Area；`topology.view`、`connector.view` 不绕过 Site 范围。旧 `device.view` 仅作为兼容入口，不隐含 `topology.manage` 或 `connector.manage`。
+- 统一 Incident、多源证据、人工上报与 Phase 5 AI 辅助权限继续为 `TARGET / NOT IMPLEMENTED`。

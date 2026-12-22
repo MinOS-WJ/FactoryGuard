@@ -383,3 +383,32 @@ Phase 2 约束：
 4. Phase 2 遥测/规则路由具备会话、CSRF、权限、Site 范围、查询白名单、身份注入拒绝和错误脱敏测试：**已通过**。
 5. Phase 2 测试覆盖遥测规范化/去重/摘要/保留、标准事件暂存、阈值/持续时间/变化率/两源规则、规则状态恢复、触发去重、参数/作用域负向用例和真实八进程黑盒：**已通过**。
 6. Phase 3+ 的统一险情、人工上报和 AI 负向测试尚未执行；对应路由继续为 `TARGET / NOT IMPLEMENTED`，不得写入当前状态文档或前端“已实现”说明。
+
+## 12. 3.1 设备网络、连接器与态势事件路由（已实现）
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/topology/graph` | `topology.view` / `device.view` | 节点、关联、场景闭包与场景关联 |
+| POST | `/api/topology/nodes` | `topology.manage` | 新增拓扑节点 |
+| PUT | `/api/topology/nodes/{id}` | `topology.manage` | 更新名称、协议、预览方式、备注 |
+| POST | `/api/topology/layout` | `topology.manage` | 保存节点坐标 |
+| POST | `/api/topology/edges` | `topology.manage` | 建立节点关联 |
+| DELETE | `/api/topology/edges/{id}` | `topology.manage` | 删除节点关联 |
+| GET | `/api/topology/nodes/{id}/preview` | `topology.view` / `device.view` | 视频频道、遥测点位、关联与场景 |
+| POST/PUT | `/api/scenarios`、`/api/scenarios/{id}` | `topology.manage` | 场景闭包 |
+| POST | `/api/scenarios/{id}/disable` | `topology.manage` | 停用场景 |
+| POST/DELETE | `/api/scenario-links`、`/api/scenario-links/{id}` | `topology.manage` | 场景关联 |
+| GET | `/api/device-network/export` | `topology.manage` | 导出整套设备网络配置 |
+| POST | `/api/device-network/import` | `topology.manage` | 事务化导入设备网络配置 |
+| GET | `/api/connector-types` | `connector.view` / `device.view` / `topology.view` | 连接器类型 |
+| GET/POST | `/api/connectors` | `connector.view` / `connector.manage` | 连接器列表与创建 |
+| GET/PUT/DELETE | `/api/connectors/{id}` | `connector.view` / `connector.manage` | 连接器详情、更新、删除 |
+| POST | `/api/connectors/{id}/health` | `connector.manage` | 健康状态回写 |
+| POST | `/api/connectors/probe` | `connector.manage` | 经 `fg-discovery` 做契约探测 |
+| POST | `/api/connectors/{id}/credentials` | root-only | 创建凭据并一次性返回 Secret |
+| POST | `/api/connectors/{id}/rotate-credential` | root-only | 轮换凭据并一次性返回新 Secret |
+| POST | `/api/connectors/{id}/credentials/{credentialId}/disable` | root-only | 停用凭据 |
+| GET | `/api/situation/events` | `topology.view` / `device.view` / `agent.view` | 业务态势事件 |
+| GET | `/api/agent/events` | `agent.view` | Agent 事件摘要（含假设、建议、引用） |
+
+约束：新 Secret 仅在 root 创建/轮换的当次响应返回，设置 `Cache-Control: no-store` 与 `Pragma: no-cache`，不进入日志、审计、WebSocket、IPC 错误或后续查询。业务写路由成功后广播 `fg:event` 并通知 `fg-agent`；Agent 摘要保存于 `agent_event_brief`。前端设备管理页已改为拓扑网络视图并移除旧设备列表，支持桌面、平板与手机适配。统一 Incident、多源证据、人工上报和 Phase 5 AI 辅助路由仍为 `TARGET / NOT IMPLEMENTED`。

@@ -278,3 +278,11 @@ agent.task_upsert
 6. 报告保存、查询、WebSocket 通知和审计可端到端验证。
 7. 自然语言问询无固定 intent，LLM 与规则降级均通过 fact/citation/coverage/unsafe 文本校验。
 8. Source、遥测摘要、规则触发和调度运行均可通过黑盒验证，且 Source Secret 不出现在快照或日志中。
+
+## 11. 3.1 设备网络与事件驱动增量（已实现）
+
+- 快照新增 `topology.nodes`、`topology.edges`、`topology.scenarios`、`topology.scenarioLinks`、`connectors`、`situationEvents` 事实；`factId` 为 `topology-node:{id}`、`topology-edge:{id}`、`scenario:{id}`、`connector:{instanceId}`、`situation:{seq}`。
+- 规则报告新增：`SENSOR_FAULT_HYPOTHESIS`（传感器漂移/采样缺失/通信链路异常假设）、`RELATED_NODE_ANOMALY`、`CONNECTOR_UNHEALTHY`、`SCENARIO_IMPACT`；发现与建议必须绑定快照事实，假设语义不得写成确定根因。
+- 用户可编辑的节点名称、场景名称、连接器名称与备注进入报告前做不安全文本清洗与长度截断，避免 validator 失败或注入 URL/HTML/Markdown/凭据模式。
+- 业务动作发生后，`fg-core` 通知 `fg-agent`；Agent 通过 `agent.event.cursor`/`events.recent` 读取事件、触发 `EVENT` 运行并保存 `agent_event_brief`（标题、摘要、建议、引用、假设）。游标只推进到已处理事件的最大 seq；调度器为兜底而非主刷新。
+- `fg-agent` 仍不打开 SQLite、不读取媒体、不直连协议、不接收 Secret；统一 Incident、多源证据、人工上报与 Phase 5 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`。

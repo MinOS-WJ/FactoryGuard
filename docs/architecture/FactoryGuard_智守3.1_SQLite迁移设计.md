@@ -254,3 +254,15 @@ ai_assist_decision
 `fg-data-phase2-selftest` 已验证 V3 迁移成功、Phase 2 备份前缀/权限/完整性/SHA-256、迁移失败回滚与重试、半迁移拒绝、TelemetrySample/StandardEvent 暂存、规则状态恢复/去重/并发保护、保留清理保持触发引用和审计；Phase 2 真实八进程黑盒与 3.0 full-flow smoke 均通过。详见 [`FactoryGuard_智守3.1_Phase2实现与验证.md`](FactoryGuard_智守3.1_Phase2实现与验证.md)。
 
 第 9 节中的旧表重建、旧险情区域回填、统一 Incident、`incident_source`、`incident_provider_evidence`、统一时间线、Phase 3 迁移后视频回归与备份恢复演练仍为后续阶段门禁。未执行前必须继续保持 `TARGET / NOT IMPLEMENTED`，不得把 Phase 1/2 前向迁移结果当成完整 3.1 迁移完成。
+
+### 11.4 设备网络、连接器与态势事件增量（V4，已实现）
+
+- `fg-data` 启动时执行 schema version `4` 的前向迁移，新增 `connector_type`、`connector_instance`、`connector_credential`、`topology_node`、`topology_edge`、`scenario`、`scenario_node`、`scenario_link`、`situation_event`、`agent_situation_state` 与 `agent_event_brief`。
+- 迁移前使用 SQLite Backup API 备份 `factoryguard.db` 与 `agent_scheduler.db`，目录 `0700`、文件 `0600`、执行 fsync 并以独立只读连接校验 `integrity_check` 与 SHA-256/size；元数据写入 `migration_history.backup_metadata`。
+- 迁移在单个 `BEGIN IMMEDIATE` 事务内完成：写入 `migration_history.RUNNING`、建表/索引/触发器、回填旧 `device`/`source` 为拓扑节点与连接器实例、校验旧表行数和 `PRAGMA foreign_key_check`，最后写 `migration_history.COMPLETED` 并同步 `schema_version`/`PRAGMA user_version=4`。
+- 失败时回滚事务并记录脱敏 `FAILED` 码；启动拒绝半迁移对象、`RUNNING` 残留、校验和不一致、版本标记不一致和未来版本。
+- 预置 9 个连接器类型（ONVIF、RTSP、Modbus TCP、OPC UA、MQTT、BACnet/IP、IEC 104、PROFINET、`external_adapter`）；`connector_credential` 以 AES-256-GCM 密文保存，仅 root 可创建/轮换/停用，明文只在当次响应返回。
+- V4 **仍未修改** `raw_event`、`standard_event`、`incident`、`evidence_clip` 的旧 `channel_id NOT NULL` 约束，也未创建 `incident_source`、`incident_provider_evidence`、统一时间线或 Phase 4/5 表。
+- 新库首次 seed 后会把演示设备回填为拓扑节点与连接器实例，保证开发演示环境拓扑视图可用。
+- 自动验证：`fg-data-phase3prep-selftest` 覆盖 V4 迁移、`user_version=4`、9 个连接器类型种子、旧表 `NOT NULL` 不变、拓扑节点/边/场景闭包/场景关联、节点预览、跨 Site 关联拒绝、连接器 CRUD/健康/凭据一次性 Secret/轮换/停用/非 root 拒绝/敏感配置拒绝/`pointMapping` 数组保持、业务事件类型与敏感字段脱敏、事件游标 ack、事件摘要保存与查询、设备网络导出→导入 round-trip。
+- 统一 Incident、多源证据、人工上报和无状态 AI 辅助仍为 `TARGET / NOT IMPLEMENTED`，不得把 V4 增量当成 Phase 3 完成。

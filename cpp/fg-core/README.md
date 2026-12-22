@@ -53,3 +53,10 @@ ctest --test-dir cpp/fg-core/build --output-on-failure
 ```bash
 cpp/fg-core/build/fg-core --host 127.0.0.1 --port 9995 --web-root web/dist --run-dir "${FG_RUN_DIR:-/tmp/factoryguard-$UID}"
 ```
+
+## 3.1 设备网络、连接器与态势事件路由
+
+- 新增 `/api/topology/*`、`/api/scenarios*`、`/api/scenario-links*`、`/api/device-network/export|import`、`/api/connector-types`、`/api/connectors*`、`/api/situation/events`、`/api/agent/events`。
+- 连接器凭据创建/轮换/停用为 root-only，一次性 Secret 响应设置 `Cache-Control: no-store` 与 `Pragma: no-cache`。
+- 业务写路由成功后广播 WebSocket `fg:event` 并调用 `fg-agent` 的 `agent.event.notify`；`/api/connectors/probe` 经 `fg-discovery` 的 `connector.probe` 执行契约探测。
+- `fg-core` 仍不打开 SQLite、不读取媒体、不直连协议、不发起外部网络。
