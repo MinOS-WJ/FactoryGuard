@@ -1746,6 +1746,19 @@ bool DataStore::evaluateOneRiskRule(const QString& ruleId, int ruleVersion,
         }
     }
 
+    if (triggerCreated) {
+        emitSituationEvent(spec.siteId, QStringLiteral("RISK_TRIGGER_CREATED"), triggerId,
+                           spec.severity, spec.incidentType,
+                           QJsonObject{{QStringLiteral("ruleId"), spec.ruleId},
+                                       {QStringLiteral("areaId"), spec.areaId},
+                                       {QStringLiteral("triggerTime"), isoString(evalDateTime)},
+                                       {QStringLiteral("sourceIds"), triggerJson.value(QStringLiteral("sourceIds"))}});
+    } else if (StateBefore.active && !active) {
+        emitSituationEvent(spec.siteId, QStringLiteral("RISK_TRIGGER_CLEARED"), spec.ruleId,
+                           QStringLiteral("low"), QStringLiteral("rule-condition-cleared"),
+                           QJsonObject{{QStringLiteral("ruleId"), spec.ruleId},
+                                       {QStringLiteral("areaId"), spec.areaId}});
+    }
     evaluation = QJsonObject{
         {QStringLiteral("ruleId"), spec.ruleId},
         {QStringLiteral("ruleVersion"), spec.version},
@@ -2005,6 +2018,9 @@ QJsonObject DataStore::methodRisk(const QString& method, const QJsonObject& p, P
         }
         audit(requester, QStringLiteral("RISK_RULE_CREATE"), QStringLiteral("RISK_RULE"),
               spec.ruleId, QStringLiteral("SUCCESS"), spec.siteId + QStringLiteral("/") + spec.areaId);
+
+        emitSituationEvent(spec.siteId, QStringLiteral("RISK_RULE_CHANGED"), spec.ruleId,
+                           QStringLiteral("low"), QStringLiteral("rule-created"));
         RuleSummary summary;
         if (!loadRuleSummary(db_, spec.ruleId, summary)) {
             riskErr(e, QStringLiteral("INTERNAL"), QStringLiteral("created risk rule could not be read"));
@@ -2159,6 +2175,9 @@ QJsonObject DataStore::methodRisk(const QString& method, const QJsonObject& p, P
         }
         audit(requester, QStringLiteral("RISK_RULE_UPDATE"), QStringLiteral("RISK_RULE"),
               spec.ruleId, QStringLiteral("SUCCESS"), QStringLiteral("v%1").arg(spec.version));
+
+        emitSituationEvent(spec.siteId, QStringLiteral("RISK_RULE_CHANGED"), spec.ruleId,
+                           QStringLiteral("low"), QStringLiteral("rule-updated"));
         RuleSummary summary;
         if (!loadRuleSummary(db_, spec.ruleId, summary)) {
             riskErr(e, QStringLiteral("INTERNAL"), QStringLiteral("updated risk rule could not be read"));
@@ -2231,6 +2250,8 @@ QJsonObject DataStore::methodRisk(const QString& method, const QJsonObject& p, P
         }
         audit(requester, enable ? QStringLiteral("RISK_RULE_ENABLE") : QStringLiteral("RISK_RULE_DISABLE"),
               QStringLiteral("RISK_RULE"), ruleId, QStringLiteral("SUCCESS"));
+        emitSituationEvent(current.siteId, QStringLiteral("RISK_RULE_CHANGED"), ruleId,
+                           QStringLiteral("low"), enable ? QStringLiteral("rule-enabled") : QStringLiteral("rule-disabled"));
         return QJsonObject{{QStringLiteral("ruleId"), ruleId},
                            {QStringLiteral("version"), current.version},
                            {QStringLiteral("enabled"), enable}};

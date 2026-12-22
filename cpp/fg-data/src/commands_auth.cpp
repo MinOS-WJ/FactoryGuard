@@ -365,6 +365,21 @@ QJsonObject DataStore::methodTopology(const QString& method,const QJsonObject& p
         if(!prepare(db_,"INSERT OR IGNORE INTO recording_policy(id,channel_id,mode,retention_days,quota_bytes,version) VALUES(?,?,'hybrid',7,10737418240,1)",&s,nullptr)){exec(db_,"ROLLBACK;",nullptr);err(e,"INTERNAL","policy write failed");return {};}sqlite3_bind_text(s,1,newId().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,channelId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
         if(!exec(db_,"COMMIT;",nullptr)){err(e,"INTERNAL","commit failed");return {};}
         audit(requester,"DEVICE_UPSERT","DEVICE",deviceId,"SUCCESS",externalId);
+        {
+            sqlite3_stmt* node=nullptr;
+            const QString nodeId="node-device-"+deviceId;
+            if(prepare(db_,"INSERT INTO topology_node(id,site_id,area_id,node_kind,ref_type,ref_id,display_name,protocol,preview_mode,status,remark,metadata_json,created_at,updated_at) VALUES(?,?,?,'CAMERA','DEVICE',?,?,?,'VIDEO',?,'','{}',?,?) ON CONFLICT(ref_type,ref_id) DO UPDATE SET site_id=excluded.site_id,area_id=excluded.area_id,display_name=excluded.display_name,protocol=excluded.protocol,status=excluded.status,updated_at=excluded.updated_at",&node,nullptr)){
+                sqlite3_bind_text(node,1,nodeId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,2,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,3,areaId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,4,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,5,name.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,6,protocol.toLower().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,7,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,9,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(node);sqlite3_finalize(node);
+            }
+            sqlite3_stmt* conn=nullptr;
+            const QString connId="conn-device-"+deviceId;
+            const QString connectorId=(protocol.compare("onvif",Qt::CaseInsensitive)==0)?"onvif":(protocol.compare("rtsp",Qt::CaseInsensitive)==0)?"rtsp":(protocol.compare("modbus",Qt::CaseInsensitive)==0||protocol.compare("modbus_tcp",Qt::CaseInsensitive)==0)?"modbus_tcp":(protocol.compare("opcua",Qt::CaseInsensitive)==0)?"opcua":(protocol.compare("mqtt",Qt::CaseInsensitive)==0)?"mqtt":"external_adapter";
+            const QString config=QString::fromUtf8(QJsonDocument(QJsonObject{{"address",address},{"port",port},{"externalId",externalId}}).toJson(QJsonDocument::Compact));
+            if(prepare(db_,"INSERT INTO connector_instance(id,connector_id,site_id,area_id,source_id,device_id,display_name,config_json,point_mapping_json,status,last_error_code,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'{}',?,'',?,?) ON CONFLICT(id) DO UPDATE SET connector_id=excluded.connector_id,site_id=excluded.site_id,area_id=excluded.area_id,device_id=excluded.device_id,display_name=excluded.display_name,config_json=excluded.config_json,status=excluded.status,updated_at=excluded.updated_at",&conn,nullptr)){
+                sqlite3_bind_text(conn,1,connId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,2,connectorId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,3,siteId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,4,areaId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,5,"",-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,6,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,7,name.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,8,config.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,9,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,10,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,11,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(conn);sqlite3_finalize(conn);
+            }
+        }
+        emitSituationEvent(siteId,created?"DEVICE_IMPORTED":"DEVICE_UPDATED",deviceId,"low",created?"device-created":"device-updated",QJsonObject{{"displayName",name},{"protocol",protocol},{"healthStatus",health}});
         return QJsonObject{{"deviceId",deviceId},{"channelId",channelId},{"created",created}};
     }
     if(method=="topology.device.update"){
@@ -384,6 +399,17 @@ QJsonObject DataStore::methodTopology(const QString& method,const QJsonObject& p
             if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);err(e,"INTERNAL","channel update failed");return {};}sqlite3_finalize(s);
         }
         audit(requester,"DEVICE_UPDATE","DEVICE",deviceId,"SUCCESS",name);
+        {
+            sqlite3_stmt* node=nullptr;
+            if(prepare(db_,"UPDATE topology_node SET display_name=?,status=?,updated_at=? WHERE ref_type='DEVICE' AND ref_id=?",&node,nullptr)){
+                sqlite3_bind_text(node,1,name.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,2,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,3,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(node,4,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(node);sqlite3_finalize(node);
+            }
+            sqlite3_stmt* conn=nullptr;
+            if(prepare(db_,"UPDATE connector_instance SET display_name=?,status=?,updated_at=? WHERE device_id=?",&conn,nullptr)){
+                sqlite3_bind_text(conn,1,name.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,2,health.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,3,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(conn,4,deviceId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(conn);sqlite3_finalize(conn);
+            }
+        }
+        emitSituationEvent(siteId,"DEVICE_UPDATED",deviceId,"low","device-updated",QJsonObject{{"displayName",name},{"healthStatus",health}});
         return QJsonObject{{"updated",true},{"deviceId",deviceId}};
     }
     const QString channelId=p.value("channelId").toString();

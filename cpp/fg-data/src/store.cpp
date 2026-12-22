@@ -73,7 +73,7 @@ bool DataStore::open(QString* error) {
     if (!openOne(dbPath_, &db_) || !openOne(agentDbPath_, &agentDb_)) return false;
     if (!exec(db_, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;", error)) return false;
     if (!exec(agentDb_, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;", error)) return false;
-    if (!migrate(error) || !migrateAgent(error) || !migratePhase1(error) || !migratePhase2(error)
+    if (!migrate(error) || !migrateAgent(error) || !migratePhase1(error) || !migratePhase2(error) || !migrateConnectorTopology(error)
         || !seed(error) || !recoverRiskStates(error)) return false;
     return true;
 }
@@ -283,7 +283,9 @@ CREATE INDEX IF NOT EXISTS ix_agent_run_idempotency_report ON agent_run_idempote
     };
     if (!ensureAgentColumn("agent_run", "snapshot_id", "TEXT NOT NULL DEFAULT ''") ||
         !ensureAgentColumn("agent_run", "report_type", "TEXT NOT NULL DEFAULT ''") ||
-        !ensureAgentColumn("agent_run", "requester_user_id", "TEXT NOT NULL DEFAULT ''")) return false;
+        !ensureAgentColumn("agent_run", "requester_user_id", "TEXT NOT NULL DEFAULT ''") ||
+        !ensureAgentColumn("agent_run", "trigger_reason", "TEXT NOT NULL DEFAULT ''") ||
+        !ensureAgentColumn("agent_run", "trigger_seq", "INTEGER NOT NULL DEFAULT 0")) return false;
     exec(agentDb_, QString("INSERT INTO schema_version(version,applied_at) SELECT 1,'%1' WHERE NOT EXISTS(SELECT 1 FROM schema_version);").arg(now()), nullptr);
     exec(agentDb_, QString("INSERT INTO schema_version(version,applied_at) SELECT 2,'%1' WHERE NOT EXISTS(SELECT 1 FROM schema_version WHERE version=2);").arg(now()), nullptr);
     return true;
@@ -319,7 +321,12 @@ bool DataStore::seed(QString* error) {
         {"deployment.config.manage","系统","部署设置",true,true},{"backup.restore","系统","备份恢复",true,true},
         {"telemetry.view","遥测","查看遥测",false,false},
         {"source.view","数据源","查看数据源",false,false},{"source.manage","数据源","管理数据源",true,false},
-        {"source.credential.manage","数据源","管理数据源凭据",true,true}
+        {"source.credential.manage","数据源","管理数据源凭据",true,true},
+        {"topology.view","设备网络","查看设备拓扑与场景",false,false},
+        {"topology.manage","设备网络","管理设备拓扑与场景",true,false},
+        {"connector.view","连接器","查看工业连接器",false,false},
+        {"connector.manage","连接器","管理工业连接器",true,false},
+        {"connector.credential.manage","连接器","管理连接器凭据",true,true}
     };
     const QString ts = now();
     for (const auto& p : perms) {
@@ -351,6 +358,18 @@ bool DataStore::seed(QString* error) {
       "('policy-ch1','ch-1','hybrid',7,10737418240,1),('policy-ch2','ch-2','hybrid',7,10737418240,1),"
       "('policy-ch3','ch-3','hybrid',7,10737418240,1),('policy-ch4','ch-4','hybrid',7,10737418240,1);").arg(ts);
     if (!exec(db_,q,error)) return false;
+
+    // Backfill topology nodes and connector instances for freshly seeded demo devices/sources.
+    const QString topologySeed = QStringLiteral(
+        "INSERT OR IGNORE INTO topology_node(id,site_id,area_id,node_kind,ref_type,ref_id,display_name,protocol,preview_mode,status,remark,layout_x,layout_y,metadata_json,created_at,updated_at) "
+        "SELECT 'node-device-'||d.id,a.site_id,d.area_id,'CAMERA','DEVICE',d.id,d.name,lower(d.protocol),'VIDEO',d.health_status,'',NULL,NULL,'{}',d.created_at,d.updated_at FROM device d JOIN area a ON a.id=d.area_id;"
+        "INSERT OR IGNORE INTO topology_node(id,site_id,area_id,node_kind,ref_type,ref_id,display_name,protocol,preview_mode,status,remark,layout_x,layout_y,metadata_json,created_at,updated_at) "
+        "SELECT 'node-source-'||s.id,s.site_id,s.area_id,'SENSOR','SOURCE',s.id,s.display_name,s.source_type,'TELEMETRY',CASE WHEN s.enabled=1 THEN 'ONLINE' ELSE 'DISABLED' END,'',NULL,NULL,'{}',s.created_at,s.updated_at FROM source s;"
+        "INSERT OR IGNORE INTO connector_instance(id,connector_id,site_id,area_id,source_id,device_id,display_name,config_json,point_mapping_json,status,last_error_code,last_seen_at,created_at,updated_at) "
+        "SELECT 'conn-device-'||d.id, CASE lower(d.protocol) WHEN 'onvif' THEN 'onvif' WHEN 'rtsp' THEN 'rtsp' WHEN 'modbus' THEN 'modbus_tcp' WHEN 'modbus_tcp' THEN 'modbus_tcp' WHEN 'opcua' THEN 'opcua' WHEN 'mqtt' THEN 'mqtt' ELSE 'external_adapter' END, "
+        "a.site_id,d.area_id,'',d.id,d.name, '{\"address\":\"'||replace(d.address,'\"','')||'\",\"port\":'||d.port||'}','{}', "
+        "CASE d.health_status WHEN 'ONLINE' THEN 'ONLINE' WHEN 'DEGRADED' THEN 'DEGRADED' WHEN 'OFFLINE' THEN 'OFFLINE' ELSE 'PENDING' END, '',NULL,d.created_at,d.updated_at FROM device d JOIN area a ON a.id=d.area_id;");
+    if (!exec(db_, topologySeed, error)) return false;
 
     QByteArray opPwd = qgetenv("FG_OPERATOR_PASSWORD");
     if (opPwd.isEmpty()) {
@@ -386,7 +405,7 @@ QJsonObject DataStore::doctor() const {
     return QJsonObject{{"module","fg-data"},{"version","0.1.0"},{"pid",static_cast<double>(QCoreApplication::applicationPid())},
         {"status",db_&&agentDb_?"READY":"FAILED"},{"started_at",startedAt_},{"checks",checks},{"dependencies",QJsonArray()},
         {"last_error",lastError_.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(lastError_)},
-        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.situation","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack","provider.config.get","provider.config.set","provider.secret.get","integration.secret.set","integration.secret.get","notification.draft.create","notification.draft.get","notification.confirm","notification.delivery.get","notification.delivery.complete","notification.smtp.config.get","notification.smtp.config.set","outbox.claim","outbox.complete","system.integrity","system.backup","source_type.list","source_type.get","source_type.create","source.list","source.get","source.create","source.update","source.disable","source.point.list","source.health.get","source.credential.list","source.credential.create","source.credential.rotate","source.credential.disable","ingress.message.accept","ingress.batch.accept","ingress.receipt.get","ingress.nonce.prune","telemetry.sample.ingest","telemetry.sample.query","telemetry.summary.query","telemetry.retention.cleanup","risk.rule.list","risk.rule.create","risk.rule.update","risk.rule.enable","risk.rule.disable","risk.evaluate","risk.state.get","risk.trigger.commit","risk.trigger.list","auth.context"}},
+        {"capabilities",QJsonArray{"auth.login","auth.validate","authz.check","topology.channels","topology.devices","topology.device.upsert","topology.device.update","incident.list","incident.create","evidence.lookup","agent.run.begin","agent.run.finish","agent.report_create","agent.situation","agent.report.get","agent.reports.list","agent.findings.list","agent.schedule_due","agent.task_upsert","ops.ingest_batch","ops.alerts.list","ops.alert.ack","provider.config.get","provider.config.set","provider.secret.get","integration.secret.set","integration.secret.get","notification.draft.create","notification.draft.get","notification.confirm","notification.delivery.get","notification.delivery.complete","notification.smtp.config.get","notification.smtp.config.set","outbox.claim","outbox.complete","system.integrity","system.backup","source_type.list","source_type.get","source_type.create","source.list","source.get","source.create","source.update","source.disable","source.point.list","source.health.get","source.credential.list","source.credential.create","source.credential.rotate","source.credential.disable","ingress.message.accept","ingress.batch.accept","ingress.receipt.get","ingress.nonce.prune","telemetry.sample.ingest","telemetry.sample.query","telemetry.summary.query","telemetry.retention.cleanup","risk.rule.list","risk.rule.create","risk.rule.update","risk.rule.enable","risk.rule.disable","risk.evaluate","risk.state.get","risk.trigger.commit","risk.trigger.list","topology.graph.query","topology.node.upsert","topology.node.update","topology.layout.save","topology.edge.upsert","topology.edge.delete","topology.scenario.upsert","topology.scenario.disable","topology.scenario_link.upsert","topology.scenario_link.delete","topology.node.preview","topology.export","topology.import","connector.type.list","connector.instance.list","connector.instance.get","connector.instance.create","connector.instance.update","connector.instance.delete","connector.instance.health","connector.credential.create","connector.credential.rotate","connector.credential.disable","situation.event.append","events.recent","events.subscribe","agent.event.cursor","agent.events.list","agent.event_brief.save","agent.event.ack","auth.context"}},
         {"metrics",QJsonObject{{"data_dir",dataDir_}}}};
 }
 

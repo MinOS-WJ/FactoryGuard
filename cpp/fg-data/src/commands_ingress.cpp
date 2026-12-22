@@ -1216,6 +1216,16 @@ QJsonObject DataStore::methodIngress(const QString& method, const QJsonObject& p
                 response.insert(QStringLiteral("processingStatus"), receiptRow.value(QStringLiteral("status")));
                 response.insert(QStringLiteral("errorCode"), receiptRow.value(QStringLiteral("errorCode")));
             }
+            if (!result.duplicate) {
+                emitSituationEvent(rawDocument.object().value(QStringLiteral("siteId")).toString(),
+                                   QStringLiteral("INGRESS_MESSAGE_ACCEPTED"), result.receiptId,
+                                   QStringLiteral("low"), QStringLiteral("ingress-message-accepted"),
+                                   QJsonObject{{QStringLiteral("sourceId"), identity.sourceId},
+                                               {QStringLiteral("messageId"), rawDocument.object().value(QStringLiteral("messageId")).toString()},
+                                               {QStringLiteral("messageKind"), rawDocument.object().value(QStringLiteral("messageKind")).toString()},
+                                               {QStringLiteral("areaId"), rawDocument.object().value(QStringLiteral("areaId")).toString()},
+                                               {QStringLiteral("processingStatus"), response.value(QStringLiteral("processingStatus"))}});
+            }
             return response;
         }
 
@@ -1364,6 +1374,15 @@ QJsonObject DataStore::methodIngress(const QString& method, const QJsonObject& p
                   QString::fromUtf8(QJsonDocument(safeAuditDetail(messageResult.receiptId, meta.messageId, identity.sourceId,
                                                                    messageResult.duplicate ? QStringLiteral("DUPLICATE") : processingStatus.toString(), {})).toJson(QJsonDocument::Compact)),
                   traceId);
+            if (!messageResult.duplicate) {
+                emitSituationEvent(envelope.value(QStringLiteral("siteId")).toString(),
+                                   QStringLiteral("INGRESS_MESSAGE_ACCEPTED"), messageResult.receiptId,
+                                   QStringLiteral("low"), QStringLiteral("ingress-batch-item-accepted"),
+                                   QJsonObject{{QStringLiteral("sourceId"), identity.sourceId},
+                                               {QStringLiteral("messageId"), meta.messageId},
+                                               {QStringLiteral("areaId"), envelope.value(QStringLiteral("areaId")).toString()},
+                                               {QStringLiteral("processingStatus"), processingStatus}});
+            }
         }
         return QJsonObject{{QStringLiteral("results"), results}};
     }

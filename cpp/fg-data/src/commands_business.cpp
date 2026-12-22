@@ -104,6 +104,7 @@ QJsonObject DataStore::methodIncidents(const QString& method,const QJsonObject& 
         bt(s,1,newId());bt(s,2,evidenceId);bt(s,3,QString::fromUtf8(pay));bt(s,4,clipKey);bt(s,5,ts);bt(s,6,ts);sqlite3_step(s);sqlite3_finalize(s);
         audit(requester,"INCIDENT_CREATE","INCIDENT",incidentId,"SUCCESS",incidentNo);
         if(!exec(db_,"COMMIT;",nullptr)){berr(e,"INTERNAL","incident commit failed");return {};}
+        emitSituationEvent(siteId,"INCIDENT_CREATED",incidentId,severity,"incident-created",QJsonObject{{"incidentNo",incidentNo},{"title",title},{"channelId",channelId}});
         QJsonObject result{{"id",incidentId},{"incidentNo",incidentNo},{"status","OPEN"},{"severity",severity},{"title",title},{"siteId",siteId},{"channelId",channelId},{"occurredAt",occurred},{"evidence",QJsonObject{{"id",evidenceId},{"status","QUEUED"}}}};
         saveIdempotent(requester,"incident.create",ikey,result);return result;
     }
@@ -152,6 +153,9 @@ QJsonObject DataStore::methodIncidents(const QString& method,const QJsonObject& 
         sqlite3_bind_text(s,7,p.value("note").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,p.value("result").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,9,now().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_step(s);sqlite3_finalize(s);
         audit(requester,"INCIDENT_"+action.toUpper(),"INCIDENT",incidentId,"SUCCESS",from+"->"+to);
         if(!exec(db_,"COMMIT;",nullptr)){berr(e,"INTERNAL","transition commit failed");return {};}
+        emitSituationEvent(site,to=="CLOSED"?"INCIDENT_CLOSED":"INCIDENT_UPDATED",incidentId,
+                           to=="CLOSED"?"low":"medium","incident-"+action,
+                           QJsonObject{{"fromStatus",from},{"toStatus",to},{"version",version+1}});
         return QJsonObject{{"id",incidentId},{"status",to},{"siteId",site},{"version",version+1}};
     }
     berr(e,"BAD_REQUEST","unknown incident method");return {};

@@ -354,7 +354,7 @@ bool testPhase2Migration(const QString& root) {
         if (!columnNotNull(db, table, QStringLiteral("channel_id"), found)) legacyNotNull = false;
     }
     sqlite3_close(db);
-    if (!require(v3 == 3 && pragma3 == 3 && v3History == QStringLiteral("COMPLETED")
+    if (!require(v3 >= 3 && pragma3 >= 3 && v3History == QStringLiteral("COMPLETED")
                      && phase2TablesOk && legacyNotNull && !v3Backup.isEmpty(),
                  QStringLiteral("Phase 2 migration did not reach a valid V3 schema"))) {
         return false;

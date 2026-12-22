@@ -20,6 +20,9 @@ bool agentMethodAllowed(const QString& method) {
         || method == "incident.list" || method == "incident.detail"
         || method == "source.list" || method == "telemetry.summary.query"
         || method == "risk.trigger.list"
+        || method == "topology.graph.query"
+        || method == "connector.instance.list"
+        || method == "events.recent"
         || method == "provider.config.get" || method == "provider.config.set"
         || method.startsWith("agent.");
 }
@@ -123,6 +126,18 @@ QJsonObject DataStore::dispatch(const QString& method,const QJsonObject& params,
         if(method=="auth.logout") return methodAuthLogout(params,e);
         if(method=="auth.context" || method.startsWith("authz.")) return methodAuthz(method,params,e);
         if(method.startsWith("user.")) return methodUsers(method,params,e);
+        if(method == "topology.graph.query" || method == "topology.node.upsert"
+           || method == "topology.node.update" || method == "topology.layout.save"
+           || method == "topology.edge.upsert" || method == "topology.edge.delete"
+           || method == "topology.scenario.upsert" || method == "topology.scenario.disable"
+           || method == "topology.scenario_link.upsert" || method == "topology.scenario_link.delete"
+           || method == "topology.node.preview" || method == "topology.export" || method == "topology.import")
+            return methodTopologyGraph(method, params, e);
+        if(method.startsWith("connector.")) return methodConnector(method, params, e);
+        if(method.startsWith("events.") || method.startsWith("situation.")
+           || method == "agent.event.cursor" || method == "agent.events.list"
+           || method == "agent.event_brief.save" || method == "agent.event.ack")
+            return methodSituation(method, params, e);
         if(method.startsWith("topology.")) return methodTopology(method,params,e);
         if(method.startsWith("event.")) return methodEvents(method,params,e);
         if(method.startsWith("incident.")) return methodIncidents(method,params,e);

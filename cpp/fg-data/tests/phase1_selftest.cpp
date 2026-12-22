@@ -366,12 +366,12 @@ bool testMigratedSchemaAndBackups(const Phase1Context& ctx) {
     }
     bool ok = false;
     const qint64 schemaVersion = scalarInt(db, QStringLiteral("SELECT MAX(version) FROM schema_version"), &ok);
-    if (!require(ok && schemaVersion == 3, QStringLiteral("schema_version is not 3"))) {
+    if (!require(ok && schemaVersion >= 3, QStringLiteral("schema_version is below 3"))) {
         sqlite3_close(db);
         return false;
     }
     const qint64 userVersion = scalarInt(db, QStringLiteral("PRAGMA user_version"), &ok);
-    if (!require(ok && userVersion == 3, QStringLiteral("PRAGMA user_version is not 3"))) {
+    if (!require(ok && userVersion >= 3, QStringLiteral("PRAGMA user_version is below 3"))) {
         sqlite3_close(db);
         return false;
     }
@@ -515,7 +515,7 @@ bool testRollbackAndRetry(const QString& root) {
     db = openSqlite(QDir(dir).filePath(QStringLiteral("factoryguard.db")));
     if (!require(db != nullptr, QStringLiteral("cannot inspect retried database"))) return false;
     const bool retried = tableExists(db, QStringLiteral("source_type"))
-        && scalarInt(db, QStringLiteral("SELECT MAX(version) FROM schema_version"), &ok) == 3
+        && scalarInt(db, QStringLiteral("SELECT MAX(version) FROM schema_version"), &ok) >= 3
         && scalarText(db, QStringLiteral("SELECT status FROM migration_history WHERE version=2"))
                == QStringLiteral("COMPLETED")
         && scalarText(db, QStringLiteral("SELECT status FROM migration_history WHERE version=3"))

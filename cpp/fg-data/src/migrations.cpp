@@ -26,7 +26,8 @@ namespace {
 
 constexpr int kPhase1Version = 2;
 constexpr int kPhase2Version = 3;
-constexpr int kKnownSchemaVersion = 3;
+constexpr int kConnectorTopologyVersion = 4;
+constexpr int kKnownSchemaVersion = 4;
 
 QString phase1Sql() {
     return QStringLiteral(R"SQL(
@@ -793,6 +794,204 @@ bool queryInt(sqlite3* db, const QString& sql, int& value) {
 
 } // namespace
 
+
+QString connectorTopologySql() {
+    return QStringLiteral(R"SQL(
+CREATE TABLE IF NOT EXISTS connector_type (
+  connector_id TEXT PRIMARY KEY,
+  protocol TEXT NOT NULL,
+  version TEXT NOT NULL DEFAULT '1.0.0',
+  display_name TEXT NOT NULL,
+  capabilities_json TEXT NOT NULL DEFAULT '[]',
+  config_schema_json TEXT NOT NULL DEFAULT '{}',
+  point_mapping_schema_json TEXT NOT NULL DEFAULT '{}',
+  runtime_kind TEXT NOT NULL DEFAULT 'managed',
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(protocol, version)
+);
+CREATE TABLE IF NOT EXISTS connector_instance (
+  id TEXT PRIMARY KEY,
+  connector_id TEXT NOT NULL REFERENCES connector_type(connector_id),
+  site_id TEXT NOT NULL REFERENCES site(id),
+  area_id TEXT NOT NULL DEFAULT '',
+  source_id TEXT NOT NULL DEFAULT '',
+  device_id TEXT NOT NULL DEFAULT '',
+  display_name TEXT NOT NULL,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  point_mapping_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'PENDING'
+    CHECK(status IN ('PENDING','ONLINE','DEGRADED','OFFLINE','DISABLED')),
+  last_error_code TEXT NOT NULL DEFAULT '',
+  last_seen_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_connector_instance_site ON connector_instance(site_id, connector_id);
+CREATE INDEX IF NOT EXISTS ix_connector_instance_source ON connector_instance(source_id);
+CREATE INDEX IF NOT EXISTS ix_connector_instance_device ON connector_instance(device_id);
+CREATE TABLE IF NOT EXISTS connector_credential (
+  id TEXT PRIMARY KEY,
+  connector_instance_id TEXT NOT NULL REFERENCES connector_instance(id) ON DELETE CASCADE,
+  credential_type TEXT NOT NULL DEFAULT 'PROTOCOL',
+  secret_cipher BLOB NOT NULL,
+  secret_fingerprint TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','DISABLED','REVOKED')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_connector_credential_instance
+  ON connector_credential(connector_instance_id,status);
+CREATE TABLE IF NOT EXISTS topology_node (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES site(id),
+  area_id TEXT NOT NULL DEFAULT '',
+  node_kind TEXT NOT NULL DEFAULT 'SENSOR'
+    CHECK(node_kind IN ('CAMERA','SENSOR','PLC','GATEWAY','EQUIPMENT','CONNECTOR','VIRTUAL')),
+  ref_type TEXT NOT NULL DEFAULT 'VIRTUAL'
+    CHECK(ref_type IN ('DEVICE','SOURCE','CONNECTOR','VIRTUAL')),
+  ref_id TEXT NOT NULL DEFAULT '',
+  display_name TEXT NOT NULL,
+  protocol TEXT NOT NULL DEFAULT '',
+  preview_mode TEXT NOT NULL DEFAULT 'NONE'
+    CHECK(preview_mode IN ('VIDEO','TELEMETRY','BOTH','NONE')),
+  status TEXT NOT NULL DEFAULT 'UNKNOWN',
+  remark TEXT NOT NULL DEFAULT '',
+  layout_x REAL,
+  layout_y REAL,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(ref_type, ref_id)
+);
+CREATE INDEX IF NOT EXISTS ix_topology_node_site ON topology_node(site_id, area_id);
+CREATE TABLE IF NOT EXISTS topology_edge (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES site(id),
+  source_node_id TEXT NOT NULL REFERENCES topology_node(id) ON DELETE CASCADE,
+  target_node_id TEXT NOT NULL REFERENCES topology_node(id) ON DELETE CASCADE,
+  relation_type TEXT NOT NULL DEFAULT 'CUSTOM'
+    CHECK(relation_type IN ('PHYSICAL','PROCESS','CONTROL','CO_LOCATED','DEPENDENCY','EVIDENCE','CUSTOM')),
+  direction TEXT NOT NULL DEFAULT 'UNDIRECTED' CHECK(direction IN ('DIRECTED','UNDIRECTED')),
+  remark TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(source_node_id, target_node_id, relation_type)
+);
+CREATE INDEX IF NOT EXISTS ix_topology_edge_site ON topology_edge(site_id);
+CREATE TABLE IF NOT EXISTS scenario (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES site(id),
+  area_id TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  remark TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '#2f7d6d',
+  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','DISABLED')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_scenario_site ON scenario(site_id, status);
+CREATE TABLE IF NOT EXISTS scenario_node (
+  scenario_id TEXT NOT NULL REFERENCES scenario(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL REFERENCES topology_node(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'MEMBER',
+  PRIMARY KEY(scenario_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS ix_scenario_node_node ON scenario_node(node_id);
+CREATE TABLE IF NOT EXISTS scenario_link (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES site(id),
+  source_scenario_id TEXT NOT NULL REFERENCES scenario(id) ON DELETE CASCADE,
+  target_scenario_id TEXT NOT NULL REFERENCES scenario(id) ON DELETE CASCADE,
+  relation_type TEXT NOT NULL DEFAULT 'CUSTOM'
+    CHECK(relation_type IN ('PHYSICAL','PROCESS','CONTROL','CO_LOCATED','DEPENDENCY','EVIDENCE','CUSTOM')),
+  direction TEXT NOT NULL DEFAULT 'UNDIRECTED' CHECK(direction IN ('DIRECTED','UNDIRECTED')),
+  remark TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(source_scenario_id, target_scenario_id, relation_type)
+);
+CREATE INDEX IF NOT EXISTS ix_scenario_link_site ON scenario_link(site_id);
+CREATE TABLE IF NOT EXISTS situation_event (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  site_id TEXT NOT NULL DEFAULT '',
+  event_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'low'
+    CHECK(severity IN ('low','medium','high','critical')),
+  reason TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  dedup_key TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_situation_event_site_seq ON situation_event(site_id, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_situation_event_dedup
+  ON situation_event(dedup_key) WHERE dedup_key<>'';
+CREATE TABLE IF NOT EXISTS agent_situation_state (
+  site_id TEXT PRIMARY KEY,
+  last_event_seq INTEGER NOT NULL DEFAULT 0,
+  last_report_id TEXT NOT NULL DEFAULT '',
+  last_report_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_event_brief (
+  id TEXT PRIMARY KEY,
+  report_id TEXT NOT NULL,
+  event_key TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  area_id TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'low',
+  status TEXT NOT NULL DEFAULT 'OPEN',
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  suggestions_json TEXT NOT NULL DEFAULT '[]',
+  citations_json TEXT NOT NULL DEFAULT '[]',
+  hypotheses_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  UNIQUE(report_id, event_key)
+);
+CREATE INDEX IF NOT EXISTS ix_agent_event_brief_site ON agent_event_brief(site_id, created_at);
+INSERT OR IGNORE INTO connector_type(connector_id,protocol,version,display_name,capabilities_json,config_schema_json,point_mapping_schema_json,runtime_kind,enabled,created_at,updated_at) VALUES
+ ('onvif','onvif','1.0.0','ONVIF 视频设备','["discover","probe","video","heartbeat","status"]','{"type":"object","required":["endpoint"],"properties":{"endpoint":{"type":"string"},"username":{"type":"string"},"timeoutMs":{"type":"integer"}}}','{}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('rtsp','rtsp','1.0.0','RTSP 视频流','["probe","video","heartbeat","status"]','{"type":"object","required":["sourceRef"],"properties":{"sourceRef":{"type":"string"},"transport":{"type":"string"}}}','{}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('modbus_tcp','modbus_tcp','1.0.0','Modbus TCP','["discover","probe","telemetry","heartbeat","status"]','{"type":"object","required":["host","port","unitId"],"properties":{"host":{"type":"string"},"port":{"type":"integer"},"unitId":{"type":"integer"},"pollIntervalMs":{"type":"integer"}}}','{"type":"array","items":{"type":"object","required":["pointCode","functionCode","address","dataType"],"properties":{"pointCode":{"type":"string"},"functionCode":{"type":"integer"},"address":{"type":"integer"},"dataType":{"type":"string"},"scale":{"type":"number"},"offset":{"type":"number"}}}}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('opcua','opcua','1.0.0','OPC UA','["discover","probe","telemetry","heartbeat","status"]','{"type":"object","required":["endpointUrl","securityPolicy"],"properties":{"endpointUrl":{"type":"string"},"securityPolicy":{"type":"string"},"applicationUri":{"type":"string"}}}','{"type":"array","items":{"type":"object","required":["pointCode","nodeId","dataType"],"properties":{"pointCode":{"type":"string"},"nodeId":{"type":"string"},"dataType":{"type":"string"},"samplingMs":{"type":"integer"}}}}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('mqtt','mqtt','1.0.0','MQTT','["probe","telemetry","heartbeat","status"]','{"type":"object","required":["brokerUrl","topic"],"properties":{"brokerUrl":{"type":"string"},"topic":{"type":"string"},"qos":{"type":"integer"},"clientId":{"type":"string"}}}','{"type":"array","items":{"type":"object","required":["pointCode","jsonPath","dataType"],"properties":{"pointCode":{"type":"string"},"jsonPath":{"type":"string"},"dataType":{"type":"string"},"unit":{"type":"string"}}}}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('bacnet_ip','bacnet_ip','1.0.0','BACnet/IP','["discover","probe","telemetry","heartbeat","status"]','{"type":"object","required":["host","port","deviceInstance"],"properties":{"host":{"type":"string"},"port":{"type":"integer"},"deviceInstance":{"type":"integer"}}}','{"type":"array","items":{"type":"object","required":["pointCode","objectType","instance","property"],"properties":{"pointCode":{"type":"string"},"objectType":{"type":"string"},"instance":{"type":"integer"},"property":{"type":"string"}}}}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('iec104','iec104','1.0.0','IEC 60870-5-104','["probe","telemetry","heartbeat","status"]','{"type":"object","required":["host","port","commonAddress"],"properties":{"host":{"type":"string"},"port":{"type":"integer"},"commonAddress":{"type":"integer"}}}','{"type":"array","items":{"type":"object","required":["pointCode","informationObjectAddress","typeId"],"properties":{"pointCode":{"type":"string"},"informationObjectAddress":{"type":"integer"},"typeId":{"type":"integer"}}}}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('profinet','profinet','1.0.0','PROFINET','["discover","probe","telemetry","heartbeat","status"]','{"type":"object","required":["interface","stationName"],"properties":{"interface":{"type":"string"},"stationName":{"type":"string"},"slot":{"type":"integer"},"subslot":{"type":"integer"}}}','{"type":"array","items":{"type":"object","required":["pointCode","slot","subslot","offset","dataType"],"properties":{"pointCode":{"type":"string"},"slot":{"type":"integer"},"subslot":{"type":"integer"},"offset":{"type":"integer"},"dataType":{"type":"string"}}}}','managed',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ ('external_adapter','external_adapter','1.0.0','标准 Ingress 外部适配器','["probe","telemetry","event","heartbeat","status"]','{"type":"object","required":["adapterId"],"properties":{"adapterId":{"type":"string"},"vendor":{"type":"string"},"model":{"type":"string"},"version":{"type":"string"}}}','{}','external',1,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+INSERT OR IGNORE INTO topology_node(id,site_id,area_id,node_kind,ref_type,ref_id,display_name,protocol,preview_mode,status,remark,layout_x,layout_y,metadata_json,created_at,updated_at)
+ SELECT 'node-device-'||d.id,a.site_id,d.area_id,'CAMERA','DEVICE',d.id,d.name,lower(d.protocol),'VIDEO',d.health_status,'',NULL,NULL,'{}',d.created_at,d.updated_at FROM device d JOIN area a ON a.id=d.area_id;
+INSERT OR IGNORE INTO topology_node(id,site_id,area_id,node_kind,ref_type,ref_id,display_name,protocol,preview_mode,status,remark,layout_x,layout_y,metadata_json,created_at,updated_at)
+ SELECT 'node-source-'||s.id,s.site_id,s.area_id,'SENSOR','SOURCE',s.id,s.display_name,s.source_type,'TELEMETRY',CASE WHEN s.enabled=1 THEN 'ONLINE' ELSE 'DISABLED' END,'',NULL,NULL,'{}',s.created_at,s.updated_at FROM source s;
+INSERT OR IGNORE INTO connector_instance(id,connector_id,site_id,area_id,source_id,device_id,display_name,config_json,point_mapping_json,status,last_error_code,last_seen_at,created_at,updated_at)
+ SELECT 'conn-device-'||d.id,
+   CASE lower(d.protocol) WHEN 'onvif' THEN 'onvif' WHEN 'rtsp' THEN 'rtsp' WHEN 'modbus' THEN 'modbus_tcp' WHEN 'modbus_tcp' THEN 'modbus_tcp' WHEN 'opcua' THEN 'opcua' WHEN 'mqtt' THEN 'mqtt' ELSE 'external_adapter' END,
+   a.site_id,d.area_id,'',d.id,d.name,
+   '{"address":"'||replace(d.address,'"','')||'","port":'||d.port||'}','{}',
+   CASE d.health_status WHEN 'ONLINE' THEN 'ONLINE' WHEN 'DEGRADED' THEN 'DEGRADED' WHEN 'OFFLINE' THEN 'OFFLINE' ELSE 'PENDING' END,
+   '',NULL,d.created_at,d.updated_at
+ FROM device d JOIN area a ON a.id=d.area_id;
+)SQL");
+}
+
+QStringList connectorTopologyTables() {
+    return {QStringLiteral("connector_type"), QStringLiteral("connector_instance"),
+            QStringLiteral("connector_credential"), QStringLiteral("topology_node"),
+            QStringLiteral("topology_edge"), QStringLiteral("scenario"),
+            QStringLiteral("scenario_node"), QStringLiteral("scenario_link"),
+            QStringLiteral("situation_event"), QStringLiteral("agent_situation_state"),
+            QStringLiteral("agent_event_brief")};
+}
+
+QString connectorTopologyChecksum() {
+    return fgSha256Hex(QByteArrayLiteral("factoryguard-3.1-connector-topology-situation-v4\n") + connectorTopologySql().toUtf8());
+}
+
 bool DataStore::migratePhase1(QString* error) {
     if (!db_ || !agentDb_) {
         if (error) *error = QStringLiteral("migration requires open databases");
@@ -1107,7 +1306,7 @@ bool DataStore::migratePhase2(QString* error) {
         }
     }
 
-    if (schemaVersion == kPhase2Version) {
+    if (schemaVersion >= kPhase2Version) {
         if (!version3Completed) {
             if (error) *error = QStringLiteral("schema version is marked migrated without a completed migration history");
             return false;
@@ -1264,6 +1463,220 @@ bool DataStore::migratePhase2(QString* error) {
         recordMigrationFailure(db_, kPhase2Version, QStringLiteral("phase2_telemetry_rules"),
                                checksum, startedAt, backupJson, QStringLiteral("COMMIT_FAILED"));
         if (error) *error = QStringLiteral("phase 2 migration commit failed and was rolled back");
+        return false;
+    }
+    sqlite3_exec(db_, "PRAGMA foreign_keys=ON", nullptr, nullptr, nullptr);
+    return true;
+}
+
+
+bool DataStore::migrateConnectorTopology(QString* error) {
+    if (!db_ || !agentDb_) {
+        if (error) *error = QStringLiteral("migration requires open databases");
+        return false;
+    }
+    const QString checksum = connectorTopologyChecksum();
+    int schemaVersion = 0;
+    if (!queryInt(db_, "SELECT COALESCE(MAX(version),0) FROM schema_version", schemaVersion)) {
+        if (error) *error = QStringLiteral("cannot read schema version");
+        return false;
+    }
+    int userVersion = 0;
+    {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, "PRAGMA user_version", -1, &stmt, nullptr) == SQLITE_OK) {
+            if (sqlite3_step(stmt) == SQLITE_ROW) userVersion = sqlite3_column_int(stmt, 0);
+            sqlite3_finalize(stmt);
+        }
+    }
+    if (schemaVersion > kKnownSchemaVersion || userVersion > kKnownSchemaVersion) {
+        if (error) *error = QStringLiteral("database schema version is newer than this build");
+        return false;
+    }
+    if (schemaVersion < kPhase2Version || userVersion < kPhase2Version) {
+        if (error) *error = QStringLiteral("connector/topology migration requires a completed Phase 2 schema");
+        return false;
+    }
+    if (schemaVersion != userVersion) {
+        if (error) *error = QStringLiteral("database schema version markers are inconsistent");
+        return false;
+    }
+    const bool historyExists = tableExists(db_, QStringLiteral("migration_history"));
+    if (!historyExists) {
+        if (error) *error = QStringLiteral("migration history is missing before connector/topology migration");
+        return false;
+    }
+    int historyVersion = 0;
+    if (!queryInt(db_, "SELECT COALESCE(MAX(version),0) FROM migration_history", historyVersion)) {
+        if (error) *error = QStringLiteral("migration history is unreadable");
+        return false;
+    }
+    if (historyVersion > kKnownSchemaVersion) {
+        if (error) *error = QStringLiteral("migration history is newer than this build");
+        return false;
+    }
+    bool version4History = false;
+    bool version4Completed = false;
+    QString storedChecksum;
+    {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "SELECT checksum,status FROM migration_history WHERE version=?",
+                -1, &stmt, nullptr) != SQLITE_OK) {
+            if (error) *error = QStringLiteral("migration history is unreadable");
+            return false;
+        }
+        sqlite3_bind_int(stmt, 1, kConnectorTopologyVersion);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            version4History = true;
+            storedChecksum = QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+            version4Completed = QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1)))
+                == QStringLiteral("COMPLETED");
+        }
+        sqlite3_finalize(stmt);
+    }
+    if (version4History && storedChecksum != checksum) {
+        if (error) *error = QStringLiteral("migration checksum mismatch; refusing to start");
+        return false;
+    }
+    bool anyPhase3Table = false;
+    for (const QString& table : connectorTopologyTables()) {
+        if (tableExists(db_, table)) { anyPhase3Table = true; break; }
+    }
+    if (schemaVersion >= kConnectorTopologyVersion) {
+        if (!version4Completed) {
+            if (error) *error = QStringLiteral("schema version is marked migrated without a completed migration history");
+            return false;
+        }
+        for (const QString& table : connectorTopologyTables()) {
+            if (!tableExists(db_, table)) {
+                if (error) *error = QStringLiteral("half-migrated database: required connector/topology table is missing");
+                return false;
+            }
+        }
+        return true;
+    }
+    if (version4Completed) {
+        if (error) *error = QStringLiteral("migration history and schema version are inconsistent");
+        return false;
+    }
+    if (anyPhase3Table) {
+        if (error) *error = QStringLiteral("half-migrated database: connector/topology objects exist before version update");
+        return false;
+    }
+    {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "SELECT 1 FROM migration_history WHERE status='RUNNING' LIMIT 1",
+                -1, &stmt, nullptr) == SQLITE_OK) {
+            const bool running = sqlite3_step(stmt) == SQLITE_ROW;
+            sqlite3_finalize(stmt);
+            if (running) {
+                if (error) *error = QStringLiteral("an unfinished migration is present; refusing to start");
+                return false;
+            }
+        }
+    }
+    QString backupJson;
+    QString backupError;
+    if (!preparePreMigrationBackup(db_, agentDb_, dataDir_, dbPath_, agentDbPath_,
+                                   QStringLiteral("pre-3.1-connector-topology"), backupJson, &backupError)) {
+        if (error) *error = QStringLiteral("pre-migration backup failed; no connector/topology migration was attempted: %1").arg(backupError);
+        return false;
+    }
+    QMap<QString, qint64> beforeCounts;
+    if (!computeLegacyCounts(db_, legacyCountTables(), beforeCounts)) {
+        if (error) *error = QStringLiteral("pre-migration table audit failed");
+        return false;
+    }
+    const QString startedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    bool ok = sqlite3_exec(db_, "PRAGMA foreign_keys=OFF", nullptr, nullptr, nullptr) == SQLITE_OK;
+    if (ok) ok = sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK;
+    QString failureCode = QStringLiteral("MIGRATION_FAILED");
+    if (ok) {
+        ok = sqlite3_exec(db_, connectorTopologySql().toUtf8().constData(), nullptr, nullptr, nullptr) == SQLITE_OK;
+        if (!ok) failureCode = QStringLiteral("SCHEMA_CREATE_FAILED");
+    }
+    if (ok) {
+        sqlite3_stmt* stmt = nullptr;
+        const QString insertHistory = QStringLiteral(
+            "INSERT INTO migration_history(version,name,checksum,started_at,completed_at,status,failure_code,backup_metadata) "
+            "VALUES(?,?,?,?,NULL,'RUNNING',NULL,?) "
+            "ON CONFLICT(version) DO UPDATE SET name=excluded.name,checksum=excluded.checksum,"
+            "started_at=excluded.started_at,completed_at=NULL,status='RUNNING',"
+            "failure_code=NULL,backup_metadata=excluded.backup_metadata");
+        ok = sqlite3_prepare_v2(db_, insertHistory.toUtf8().constData(), -1, &stmt, nullptr) == SQLITE_OK;
+        if (ok) {
+            sqlite3_bind_int(stmt, 1, kConnectorTopologyVersion);
+            sqlite3_bind_text(stmt, 2, "connector_topology_situation_v4", -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 3, checksum.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 4, startedAt.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 5, backupJson.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+            ok = sqlite3_step(stmt) == SQLITE_DONE;
+            sqlite3_finalize(stmt);
+        }
+        if (!ok) failureCode = QStringLiteral("HISTORY_BEGIN_FAILED");
+    }
+    if (ok) {
+        QMap<QString, qint64> afterCounts;
+        ok = computeLegacyCounts(db_, legacyCountTables(), afterCounts) && beforeCounts == afterCounts;
+        if (!ok) failureCode = QStringLiteral("LEGACY_COUNT_MISMATCH");
+    }
+    if (ok) {
+        for (const QString& table : connectorTopologyTables()) {
+            if (!tableExists(db_, table)) { ok = false; break; }
+        }
+        if (!ok) failureCode = QStringLiteral("REQUIRED_TABLE_MISSING");
+    }
+    if (ok) {
+        ok = foreignKeyCheckClean(db_);
+        if (!ok) failureCode = QStringLiteral("FOREIGN_KEY_CHECK_FAILED");
+    }
+    if (ok) {
+        sqlite3_stmt* stmt = nullptr;
+        const QString complete = QStringLiteral(
+            "UPDATE migration_history SET completed_at=?,status='COMPLETED',failure_code=NULL "
+            "WHERE version=? AND status='RUNNING'");
+        ok = sqlite3_prepare_v2(db_, complete.toUtf8().constData(), -1, &stmt, nullptr) == SQLITE_OK;
+        if (ok) {
+            const QString ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+            sqlite3_bind_text(stmt, 1, ts.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(stmt, 2, kConnectorTopologyVersion);
+            ok = sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db_) == 1;
+            sqlite3_finalize(stmt);
+        }
+        if (!ok) failureCode = QStringLiteral("HISTORY_COMPLETE_FAILED");
+    }
+    if (ok) {
+        sqlite3_stmt* stmt = nullptr;
+        const QString versionSql = QStringLiteral("INSERT INTO schema_version(version,applied_at) VALUES(?,?)");
+        ok = sqlite3_prepare_v2(db_, versionSql.toUtf8().constData(), -1, &stmt, nullptr) == SQLITE_OK;
+        if (ok) {
+            sqlite3_bind_int(stmt, 1, kConnectorTopologyVersion);
+            sqlite3_bind_text(stmt, 2, QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toUtf8().constData(), -1, SQLITE_TRANSIENT);
+            ok = sqlite3_step(stmt) == SQLITE_DONE;
+            sqlite3_finalize(stmt);
+        }
+        if (ok) {
+            const QString pragma = QStringLiteral("PRAGMA user_version=%1").arg(kConnectorTopologyVersion);
+            ok = sqlite3_exec(db_, pragma.toUtf8().constData(), nullptr, nullptr, nullptr) == SQLITE_OK;
+        }
+        if (!ok) failureCode = QStringLiteral("VERSION_UPDATE_FAILED");
+    }
+    if (!ok) {
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        sqlite3_exec(db_, "PRAGMA foreign_keys=ON", nullptr, nullptr, nullptr);
+        recordMigrationFailure(db_, kConnectorTopologyVersion, QStringLiteral("connector_topology_situation_v4"),
+                               checksum, startedAt, backupJson, failureCode);
+        if (error) *error = QStringLiteral("connector/topology migration failed and was rolled back");
+        return false;
+    }
+    if (sqlite3_exec(db_, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        sqlite3_exec(db_, "PRAGMA foreign_keys=ON", nullptr, nullptr, nullptr);
+        recordMigrationFailure(db_, kConnectorTopologyVersion, QStringLiteral("connector_topology_situation_v4"),
+                               checksum, startedAt, backupJson, QStringLiteral("COMMIT_FAILED"));
+        if (error) *error = QStringLiteral("connector/topology migration commit failed and was rolled back");
         return false;
     }
     sqlite3_exec(db_, "PRAGMA foreign_keys=ON", nullptr, nullptr, nullptr);

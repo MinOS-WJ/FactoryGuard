@@ -1,5 +1,6 @@
 #pragma once
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QJsonValue>
@@ -25,6 +26,7 @@ public:
     QJsonObject dispatch(const QString& method, const QJsonObject& params, const QJsonObject& meta,
                           const PeerIdentity& caller, ProjectError& error);
     QJsonObject doctor() const;
+    QJsonArray takePendingEvents();
 
 private:
     QString dataDir_;
@@ -36,6 +38,7 @@ private:
     QString lastError_;
     QString currentCallerModule_;
     QHash<QString, QList<qint64>> ingressRateWindows_;
+    QList<QJsonObject> pendingEvents_;
 
     bool exec(sqlite3* db, const QString& sql, QString* error);
     bool prepare(sqlite3* db, const QString& sql, sqlite3_stmt** stmt, QString* error);
@@ -43,10 +46,13 @@ private:
     bool migrateAgent(QString* error);
     bool migratePhase1(QString* error);
     bool migratePhase2(QString* error);
+    bool migrateConnectorTopology(QString* error);
     bool seed(QString* error);
     bool recoverRiskStates(QString* error);
     QString text(sqlite3_stmt* stmt, int col) const;
     qint64 integer(sqlite3_stmt* stmt, int col) const;
+    void emitSituationEvent(const QString& siteId, const QString& eventType, const QString& entityId,
+                            const QString& severity, const QString& reason, const QJsonObject& payload = {});
     void audit(const QString& actorId, const QString& action, const QString& resourceType,
                const QString& resourceId, const QString& result, const QString& detail = {},
                const QString& traceId = {});
@@ -74,6 +80,9 @@ private:
     QJsonObject methodAuthz(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodUsers(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodTopology(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodTopologyGraph(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodConnector(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodSituation(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodEvents(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodIncidents(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodEvidence(const QString& method, const QJsonObject& p, ProjectError& e);

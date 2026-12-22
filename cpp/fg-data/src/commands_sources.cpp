@@ -1371,6 +1371,26 @@ QJsonObject DataStore::methodSources(const QString& method, const QJsonObject& p
         }
         audit(requester, QStringLiteral("SOURCE_CREATE"), QStringLiteral("SOURCE"), sourceId,
               QStringLiteral("SUCCESS"), sourceType + QStringLiteral("@") + QString::number(version));
+        {
+            sqlite3_stmt* node = nullptr;
+            if (prepare(db_, "INSERT OR IGNORE INTO topology_node(id,site_id,area_id,node_kind,ref_type,ref_id,display_name,protocol,preview_mode,status,remark,metadata_json,created_at,updated_at) VALUES(?,?,?,'SENSOR','SOURCE',?,?,?,'TELEMETRY','ONLINE','','{}',?,?)", &node, nullptr)) {
+                const QString nodeId = QStringLiteral("node-source-") + sourceId;
+                sqlite3_bind_text(node, 1, nodeId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 2, siteId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 3, areaId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 4, sourceId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 5, displayName.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 6, sourceType.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 7, now().toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 8, now().toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(node);
+                sqlite3_finalize(node);
+            }
+        }
+        emitSituationEvent(siteId, QStringLiteral("SOURCE_CREATED"), sourceId, QStringLiteral("low"),
+                           QStringLiteral("source-created"),
+                           QJsonObject{{QStringLiteral("sourceType"), sourceType},
+                                       {QStringLiteral("displayName"), displayName}});
         ProjectError summaryError;
         const QJsonObject summary = sourceSummary(db_, sourceId, summaryError);
         QJsonObject out{{QStringLiteral("created"), true},
@@ -1473,6 +1493,21 @@ QJsonObject DataStore::methodSources(const QString& method, const QJsonObject& p
             return {};
         }
         audit(requester, QStringLiteral("SOURCE_UPDATE"), QStringLiteral("SOURCE"), sourceId, QStringLiteral("SUCCESS"));
+        {
+            sqlite3_stmt* node = nullptr;
+            if (prepare(db_, "UPDATE topology_node SET site_id=?,area_id=?,display_name=?,updated_at=? WHERE ref_type='SOURCE' AND ref_id=?", &node, nullptr)) {
+                sqlite3_bind_text(node, 1, siteId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 2, areaId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 3, displayName.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 4, now().toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 5, sourceId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(node);
+                sqlite3_finalize(node);
+            }
+        }
+        emitSituationEvent(siteId, QStringLiteral("SOURCE_UPDATED"), sourceId, QStringLiteral("low"),
+                           QStringLiteral("source-updated"),
+                           QJsonObject{{QStringLiteral("displayName"), displayName}});
         ProjectError summaryError;
         return QJsonObject{{QStringLiteral("updated"), true},
                            {QStringLiteral("source"), sourceSummary(db_, sourceId, summaryError)}};
@@ -1529,6 +1564,17 @@ QJsonObject DataStore::methodSources(const QString& method, const QJsonObject& p
             return {};
         }
         audit(requester, QStringLiteral("SOURCE_DISABLE"), QStringLiteral("SOURCE"), sourceId, QStringLiteral("SUCCESS"));
+        {
+            sqlite3_stmt* node = nullptr;
+            if (prepare(db_, "UPDATE topology_node SET status='DISABLED',updated_at=? WHERE ref_type='SOURCE' AND ref_id=?", &node, nullptr)) {
+                sqlite3_bind_text(node, 1, now().toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(node, 2, sourceId.toUtf8().constData(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(node);
+                sqlite3_finalize(node);
+            }
+        }
+        emitSituationEvent(source.value(QStringLiteral("siteId")).toString(), QStringLiteral("SOURCE_DISABLED"), sourceId,
+                           QStringLiteral("medium"), QStringLiteral("source-disabled"));
         ProjectError summaryError;
         return QJsonObject{{QStringLiteral("disabled"), true},
                            {QStringLiteral("source"), sourceSummary(db_, sourceId, summaryError)}};
@@ -1678,6 +1724,12 @@ QJsonObject DataStore::methodSources(const QString& method, const QJsonObject& p
                         ? QStringLiteral("SOURCE_CREDENTIAL_ROTATE") : QStringLiteral("SOURCE_CREDENTIAL_CREATE"),
               QStringLiteral("SOURCE_CREDENTIAL"), credential.value(QStringLiteral("credentialId")).toString(),
               QStringLiteral("SUCCESS"), sourceId);
+        emitSituationEvent(source.value(QStringLiteral("siteId")).toString(),
+                           QStringLiteral("SOURCE_CREDENTIAL_CHANGED"),
+                           credential.value(QStringLiteral("credentialId")).toString(),
+                           QStringLiteral("low"),
+                           method == QStringLiteral("source.credential.rotate")
+                               ? QStringLiteral("credential-rotated") : QStringLiteral("credential-created"));
         const QString secret = credential.value(QStringLiteral("secret")).toString();
         credential.remove(QStringLiteral("secret"));
         QJsonObject out{{QStringLiteral("sourceId"), sourceId},
@@ -1742,6 +1794,8 @@ QJsonObject DataStore::methodSources(const QString& method, const QJsonObject& p
         }
         audit(requester, QStringLiteral("SOURCE_CREDENTIAL_DISABLE"), QStringLiteral("SOURCE_CREDENTIAL"),
               credentialId, QStringLiteral("SUCCESS"), sourceId);
+        emitSituationEvent({}, QStringLiteral("SOURCE_CREDENTIAL_CHANGED"), credentialId,
+                           QStringLiteral("low"), QStringLiteral("credential-disabled"));
         return QJsonObject{{QStringLiteral("disabled"), true},
                            {QStringLiteral("sourceId"), sourceId},
                            {QStringLiteral("credentialId"), credentialId}};

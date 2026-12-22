@@ -102,10 +102,14 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         const QString reportType=p.value("reportType").toString("situation"),requester=p.value("requesterUserId").toString();
         const QString idempotencyKey=p.value("idempotencyKey").toString(),requestHash=p.value("requestHash").toString();
         const QString triggerType=p.value("triggerType").toString("MANUAL"),scheduleId=p.value("scheduleId").toString();
+        const QString triggerReason=p.value("triggerReason").toString();
+        const int triggerSeq=std::max(0,p.value("triggerSeq").toInt(0));
         if(!agentId(site)||!agentId(snapshotId,128)||reportType!="situation"){oerr(e,"BAD_REQUEST","siteId, snapshotId and fixed reportType are required");return {};}
-        if((triggerType!="MANUAL"&&triggerType!="SCHEDULED")||(!scheduleId.isEmpty()&&!agentId(scheduleId))){oerr(e,"BAD_REQUEST","invalid agent trigger metadata");return {};}
-        if(triggerType=="MANUAL"&&!scheduleId.isEmpty()){oerr(e,"BAD_REQUEST","manual runs must not include scheduleId");return {};}
+        if((triggerType!="MANUAL"&&triggerType!="SCHEDULED"&&triggerType!="EVENT")||(!scheduleId.isEmpty()&&!agentId(scheduleId))){oerr(e,"BAD_REQUEST","invalid agent trigger metadata");return {};}
+        if(triggerType!="SCHEDULED"&&!scheduleId.isEmpty()){oerr(e,"BAD_REQUEST","non-scheduled runs must not include scheduleId");return {};}
         if(triggerType=="SCHEDULED"&&scheduleId.isEmpty()){oerr(e,"BAD_REQUEST","scheduled runs require scheduleId");return {};}
+        if(triggerType=="EVENT"&&triggerSeq<=0){oerr(e,"BAD_REQUEST","event-triggered runs require a positive triggerSeq");return {};}
+        if(triggerReason.size()>300){oerr(e,"BAD_REQUEST","triggerReason is too long");return {};}
         if(requester.isEmpty()){oerr(e,"UNAUTHORIZED","requester is required");return {};}
         if(!agentId(requester)){oerr(e,"BAD_REQUEST","invalid requesterUserId");return {};}
         if(idempotencyKey.isEmpty()!=requestHash.isEmpty()||(!idempotencyKey.isEmpty()&&(!agentId(idempotencyKey)||idempotencyKey.size()<8||!sha256Hex(requestHash)))){
@@ -155,17 +159,17 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
             }
             sqlite3_bind_text(s,1,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,idempotencyKey.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,requestHash.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
             if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","idempotency insert failed");return {};}sqlite3_finalize(s);
-            if(!prepare(agentDb_,"INSERT INTO agent_run(id,schedule_id,trigger_type,status,site_id,snapshot_id,report_type,requester_user_id,started_at) VALUES(?,?,?,'RUNNING',?,?,?,?,?)",&s,nullptr)){
+            if(!prepare(agentDb_,"INSERT INTO agent_run(id,schedule_id,trigger_type,status,site_id,snapshot_id,report_type,requester_user_id,started_at,trigger_reason,trigger_seq) VALUES(?,?,?,'RUNNING',?,?,?,?,?,?,?)",&s,nullptr)){
                 exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run insert failed");return {};
             }
-            sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("scheduleId").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("triggerType").toString("MANUAL").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,snapshotId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+            sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,p.value("scheduleId").toString().toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,p.value("triggerType").toString("MANUAL").toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,snapshotId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,9,triggerReason.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_int(s,10,triggerSeq);
             if(sqlite3_step(s)!=SQLITE_DONE){sqlite3_finalize(s);exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run insert failed");return {};}sqlite3_finalize(s);
             if(!exec(agentDb_,"COMMIT;",nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent run commit failed");return {};}
             return QJsonObject{{"runId",id},{"siteId",site},{"snapshotId",snapshotId},{"reportType",reportType},{"startedAt",ts},{"replayed",false}};
         }
         const QString id=newId(),ts=now();sqlite3_stmt* s=nullptr;
-        if(!prepare(agentDb_,"INSERT INTO agent_run(id,schedule_id,trigger_type,status,site_id,snapshot_id,report_type,requester_user_id,started_at) VALUES(?,?,?,'RUNNING',?,?,?,?,?)",&s,nullptr)){oerr(e,"INTERNAL","agent run insert failed");return {};}
-        sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,scheduleId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,triggerType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,snapshotId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);
+        if(!prepare(agentDb_,"INSERT INTO agent_run(id,schedule_id,trigger_type,status,site_id,snapshot_id,report_type,requester_user_id,started_at,trigger_reason,trigger_seq) VALUES(?,?,?,'RUNNING',?,?,?,?,?,?,?)",&s,nullptr)){oerr(e,"INTERNAL","agent run insert failed");return {};}
+        sqlite3_bind_text(s,1,id.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,2,scheduleId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,3,triggerType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,4,site.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,5,snapshotId.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,6,reportType.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,7,requester.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,8,ts.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_text(s,9,triggerReason.toUtf8().constData(),-1,SQLITE_TRANSIENT);sqlite3_bind_int(s,10,triggerSeq);
         const bool inserted=sqlite3_step(s)==SQLITE_DONE;sqlite3_finalize(s);
         if(!inserted){oerr(e,"INTERNAL","agent run insert failed");return {};}
         return QJsonObject{{"runId",id},{"siteId",site},{"snapshotId",snapshotId},{"reportType",reportType},{"startedAt",ts},{"replayed",false}};
@@ -328,6 +332,7 @@ QJsonObject DataStore::methodAgent(const QString& method,const QJsonObject& p,Pr
         if(!exec(agentDb_,"COMMIT;",nullptr)){exec(agentDb_,"ROLLBACK;",nullptr);oerr(e,"INTERNAL","agent report commit failed");return {};}
         const QString auditActor=runRequester.isEmpty()?"factoryguard-agent":runRequester;
         audit(auditActor,"AGENT_REPORT_CREATE","AGENT_REPORT",reportId,"SUCCESS",QString("run=%1 snapshot=%2 risk=%3 findings=%4 citations=%5").arg(runId,snapshotId,risk).arg(findings.size()).arg(citations.size()));
+        emitSituationEvent(site,"AGENT_REPORT_READY",reportId,risk,"agent-report-published",QJsonObject{{"reportId",reportId},{"riskLevel",risk},{"generatedBy",generatedBy},{"findingCount",findings.size()}});
         QJsonObject persistedReport=report;
         persistedReport["id"]=reportId;
         persistedReport["runId"]=runId;
