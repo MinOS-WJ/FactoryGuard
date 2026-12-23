@@ -223,4 +223,6 @@
    - 干净 9998 演示实例重新初始化后，注入验证输出：`sourceTypes=9`、`sources=16`、`points=67`、`rules=14`、`cameraNodes=4`、`nodes=20`、`edges=20`、`telemetrySummaries=67`、`riskTriggers=6`、`incidents=1`。
    - 真实 DeepSeek 官方 `deepseek-flash`：Provider 探针 HTTP 200；完整报告 `mode=llm`、`generatedBy=llm`、`degradation=null`、`coverage.complete=true`、无截断；自然问询 `schemaVersion=agent-dialogue/v2`、`generatedBy=llm`、`degradation=null`；险情辅助返回单段 AI 推理意见。
    - `fg-agent-selftest` 新增 16 源/67 遥测摘要不截断用例；`fg-egress-selftest` 新增 DeepSeek 非思考、纯文本探针不附加 JSON format、JSON 任务附加 JSON mode 用例；外部注入器单测覆盖配置一致性、数值范围、混合场景故事和拒绝既有凭据轮换。
+   - `bash test/scripts/verify_linux.sh` 最终门禁：8/8 Release 构建、CTest 17/17、Ruff、mypy 20 个 Python 源文件、pytest 55 passed、Vue 生产构建通过。
+   - `PLAYWRIGHT_BROWSERS_PATH="$PWD/test/runtime/playwright" FG_E2E_REVIEW_DIR="$PWD/ScShoot/e2e-final" bash test/scripts/test_web_e2e.sh`：1 passed（1.5m），覆盖设备/媒体/Agent/权限/遥测信息源空态及既有回归。
    - Agent 高清截图（1920×1080，2× 设备像素比，输出 3840×2160）位于 `ScShoot/agent-report-3.1/`：自动态势概要、完整报告、自然问询、事件摘要、历史报告、险情 AI 处置意见和遥测信息源；其他页面简版截图位于 `ScShoot/agent-report-3.1/other-pages/`。
