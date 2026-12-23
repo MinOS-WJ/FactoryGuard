@@ -807,9 +807,15 @@ bool testIncidentAssist(DataStore& store) {
                  QStringLiteral("incident assist summary is empty"))) {
         return false;
     }
+    const QJsonObject advice = assist.value(QStringLiteral("advice")).toObject();
     if (!require(assist.value(QStringLiteral("suggestions")).toArray().size() >= 2
                      && !assist.value(QStringLiteral("disclosure")).toString().isEmpty(),
                  QStringLiteral("incident assist suggestions or disclosure missing"))) {
+        return false;
+    }
+    if (!require(advice.value(QStringLiteral("text")).toString().size() >= 20
+                     && advice.value(QStringLiteral("text")).toString().contains(QStringLiteral("。")),
+                 QStringLiteral("incident assist single advice paragraph missing"))) {
         return false;
     }
     bool foundSelfNode = false;

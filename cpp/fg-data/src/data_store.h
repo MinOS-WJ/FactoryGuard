@@ -81,6 +81,10 @@ private:
     QJsonObject methodUsers(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodTopology(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodTopologyGraph(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodTopologyGraphNodes(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodTopologyEdgesScenarios(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodTopologyPreview(const QString& method, const QJsonObject& p, ProjectError& e);
+    QJsonObject methodTopologyTransfer(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodConnector(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodSituation(const QString& method, const QJsonObject& p, ProjectError& e);
     QJsonObject methodEvents(const QString& method, const QJsonObject& p, ProjectError& e);

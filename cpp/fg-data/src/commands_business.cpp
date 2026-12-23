@@ -302,14 +302,49 @@ QJsonObject DataStore::methodIncidents(const QString& method,const QJsonObject& 
             if(!relatedNodes.isEmpty())summaryText+=QStringLiteral(" 关联拓扑节点 %1 个、场景闭包 %2 个。").arg(relatedNodes.size()).arg(relatedScenarios.size());
         }
 
+        // Deterministic fallback advice is deliberately one coherent paragraph:
+        // AI guidance (when available) replaces it as a single reasoned text.
+        const QString incidentTitle=incident.value("title").toString().trimmed();
+        const QString severityText=severity==QStringLiteral("critical")?QStringLiteral("紧急")
+            :severity==QStringLiteral("high")?QStringLiteral("高危")
+            :severity==QStringLiteral("medium")?QStringLiteral("关注"):QStringLiteral("提示");
+        const QString statusText=status==QStringLiteral("OPEN")?QStringLiteral("待受理")
+            :status==QStringLiteral("ACKNOWLEDGED")?QStringLiteral("已受理")
+            :status==QStringLiteral("ASSIGNED")?QStringLiteral("已指派")
+            :status==QStringLiteral("PROCESSING")?QStringLiteral("处置中")
+            :status==QStringLiteral("RESOLVED")?QStringLiteral("待复核")
+            :status==QStringLiteral("CLOSED")?QStringLiteral("已关闭")
+            :status==QStringLiteral("FALSE_POSITIVE")?QStringLiteral("误报") :status;
+        QString fallbackAdvice=QStringLiteral("险情“%1”当前为%2等级、%3状态。")
+            .arg(incidentTitle.left(80),severityText,statusText);
+        if(severity==QStringLiteral("critical")||severity==QStringLiteral("high")){
+            fallbackAdvice+=QStringLiteral("建议立即组织现场复核，优先保持视频与传感器数据交叉验证，避免仅凭单点报警直接定性。");
+        }else{
+            fallbackAdvice+=QStringLiteral("建议先核对报警点位、实时视频与遥测趋势，再决定现场核查顺序。");
+        }
+        if(!relatedNodes.isEmpty()){
+            fallbackAdvice+=QStringLiteral("同时应沿设备网络核查 %1 个关联节点及所在场景闭包，判断异常是否可能来自传感器漂移、采样链路或上下游工艺波动。")
+                .arg(relatedNodes.size());
+        }else if(!report.isEmpty()){
+            fallbackAdvice+=QStringLiteral("可结合最近一次态势报告与证据片段交叉判断真实险情或误报。");
+        }
+        if(status==QStringLiteral("OPEN")||status==QStringLiteral("REOPENED")){
+            fallbackAdvice+=QStringLiteral("当前险情尚未受理，请先明确负责人并记录首轮核查结论。");
+        }else if(status==QStringLiteral("ACKNOWLEDGED")||status==QStringLiteral("ASSIGNED")){
+            fallbackAdvice+=QStringLiteral("请在处置记录中写清现场核查结果与证据一致性判断。");
+        }else if(status==QStringLiteral("PROCESSING")){
+            fallbackAdvice+=QStringLiteral("完成核查后提交处置结果并保留可审计依据。");
+        }
         const QJsonObject summary{{"text",summaryText},{"source",summarySource},{"generatedBy",summaryGeneratedBy},
                                   {"reportId",summaryReportId},{"publishedAt",summaryPublishedAt},
                                   {"riskLevel",report.value("riskLevel").toString(severity)}};
+        const QJsonObject advice{{"text",fallbackAdvice},{"source","rules"},{"generatedBy","rules"}};
         return QJsonObject{{"incidentId",incidentId},{"siteId",siteId},{"generatedAt",now()},
-                           {"summary",summary},{"suggestions",suggestionItems},{"hypotheses",hypotheses},
+                           {"summary",summary},{"advice",advice},
+                           {"suggestions",suggestionItems},{"hypotheses",hypotheses},
                            {"citations",citations},{"relatedEvents",relatedEvents},
                            {"relatedNodes",relatedNodes},{"relatedScenarios",relatedScenarios},
-                           {"disclosure",QStringLiteral("摘要来自固定快照报告与业务事件摘要；处置建议由规则与已有 AI 摘要汇总，不会自动改变险情状态、通知或控制设备。")}};
+                           {"disclosure",QStringLiteral("事件摘要与处置意见基于固定快照、业务事件摘要、设备网络和规则事实生成；AI 仅提供只读参考，不会自动改变险情状态、通知或控制设备。")}};
     }
     if(method=="incident.transition"){
         const QString incidentId=p.value("incidentId").toString(),action=p.value("action").toString();

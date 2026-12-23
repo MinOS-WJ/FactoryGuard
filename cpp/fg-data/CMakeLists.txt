@@ -10,8 +10,8 @@ target_compile_definitions(sqlite3 PRIVATE SQLITE_THREADSAFE=1 SQLITE_DEFAULT_FO
 add_library(fg_data_runtime STATIC
   src/crypto.cpp src/peer_identity.cpp src/store.cpp src/migrations.cpp src/store_dispatch.cpp
   src/commands_auth.cpp src/commands_business.cpp src/commands_sources.cpp src/commands_ingress.cpp
-  src/commands_telemetry.cpp src/commands_risk.cpp
-  src/commands_agent_ops.cpp src/commands_notification.cpp src/commands_topology_graph.cpp src/commands_connector.cpp src/commands_situation.cpp)
+  src/commands_telemetry.cpp src/commands_risk.cpp src/risk_evaluation.cpp
+  src/commands_agent_ops.cpp src/commands_notification.cpp src/commands_topology_graph.cpp src/topology_graph_nodes.cpp src/topology_edges_scenarios.cpp src/topology_preview.cpp src/topology_transfer.cpp src/commands_connector.cpp src/commands_situation.cpp)
 target_include_directories(fg_data_runtime PUBLIC include src)
 target_link_libraries(fg_data_runtime PUBLIC Qt6::Core Qt6::Network sqlite3 OpenSSL::Crypto)
 

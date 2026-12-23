@@ -9,6 +9,10 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network Test)
 
 add_library(fg_agent_runtime STATIC
   src/agent_service.cpp
+  src/agent_incident_assist.cpp
+  src/agent_provider.cpp
+  src/agent_event_service.cpp
+  src/agent_run_service.cpp
   src/agent_snapshot.cpp
   src/agent_report.cpp
   src/agent_dialogue.cpp

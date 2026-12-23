@@ -17,7 +17,7 @@ bool supervisorMethodAllowed(const QString& method) {
 bool agentMethodAllowed(const QString& method) {
     return method == "ping" || method == "version.get" || method == "doctor.get"
         || method == "auth.context" || method == "authz.check"
-        || method == "incident.list" || method == "incident.detail"
+        || method == "incident.list" || method == "incident.detail" || method == "incident.assist"
         || method == "source.list" || method == "telemetry.summary.query"
         || method == "risk.trigger.list"
         || method == "topology.graph.query"

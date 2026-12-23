@@ -126,6 +126,8 @@ private:
     QHttpServerResponse incidents(const QHttpServerRequest& request);
     QHttpServerResponse incidentDetail(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse incidentAssist(const QHttpServerRequest& request, const QString& incidentId);
+    QJsonObject mergeIncidentAssist(const QJsonObject& base, const QString& incidentId,
+                                    const QString& requesterId) const;
     QHttpServerResponse incidentAction(const QHttpServerRequest& request, const QString& incidentId);
     QHttpServerResponse createHlsSession(const QHttpServerRequest& request, const QString& channelId);
     QHttpServerResponse hlsPlaylist(const QHttpServerRequest& request, const QString& sessionId);

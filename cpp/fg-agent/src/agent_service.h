@@ -54,6 +54,7 @@ private:
                                    QJsonObject& providerResult, QString& degradationCode) const;
 
     QJsonObject agentChat(const QJsonObject& params, AgentError& error) const;
+    QJsonObject agentIncidentAssist(const QJsonObject& params, AgentError& error) const;
     QJsonObject agentRun(const QJsonObject& params, AgentError& error) const;
     QJsonObject executeAgentRun(const QString& requesterId, const QString& siteId,
                                 const QString& reportType, const QString& idempotencyKey,
