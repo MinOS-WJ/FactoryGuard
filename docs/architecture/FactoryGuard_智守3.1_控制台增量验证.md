@@ -199,3 +199,28 @@
    - `cd web && npm run build`：通过。
    - `FG_E2E_REVIEW_DIR="$PWD/ScShoot/e2e-agent-top-compact" bash test/scripts/test_web_e2e.sh`：1 passed；断言 `.agent-kpi-row` 不存在、命令栏显示“AI 已就绪”，且桌面/平板/手机无横向溢出。
    - 本地 9998 演示实例 1440px 与 390px 截图确认首屏高度明显缩短，自动概要上移，主要操作无需滚动即可看到。
+
+
+## 14. 2026-12-24 遥测信息源、Demo 注入与 AI 报告修复
+
+本轮继续遵守八进程拓扑、`fg-data` 唯一 SQLite、`fg-media` 唯一媒体读取、`fg-egress` 唯一出站和 Stage 门禁；不新增产品注入口，不进入 Phase 3/4/5。
+
+1. **Agent 快照与 DeepSeek 输出预算**
+   - Demo 数据实际包含 67 个遥测测点，但 `fg-agent` 快照曾把 `kMaxTelemetrySummaries` 固定为 40，导致覆盖被二次截断。现已对齐为 80，67 条摘要完整进入固定快照，`coverage.complete=true`，不再标记“遥测摘要事实按固定上限截断”。
+   - DeepSeek 官方 `deepseek-flash` 默认 thinking 会占用 `max_tokens` 预算，造成 `PROVIDER_OUTPUT_TRUNCATED`。`fg-egress` 对 DeepSeek 官方主机及已知 DeepSeek 模型显式关闭 thinking（`thinking.type=disabled` / `reasoning.effort=none`）；仅当任务 Prompt 明确要求 JSON 时附加 JSON output format，避免破坏 Provider 的纯文本探针。普通 OpenAI-compatible Provider 不增加这些字段。
+   - `fg-agent` 报告、对话和险情辅助提示词改为基于设备节点、关系边和备注推理关联，不再要求模型解释空场景闭包。
+
+2. **遥测信息源浏览**
+   - `PreviewView.vue` 的遥测模式右侧由大卡片改为紧凑 `source-browser`：显示启用状态、名称、区域、中文类型和测点数，支持按名称、区域、类型、状态、测点编码/名称即时检索，并提供结果计数、空态和清除检索。
+   - 桌面使用主预览 + 316px 信息源栏；窄屏按栅格自然下移。当前交付目标为电脑浏览器，不把手机版作为验收门禁。
+
+3. **外部 Demo 注入器重设计**
+   - `test/simulators/demo_profile.py` 保存声明式跨行业 Demo 配置；`chemical_plant_sim.py` 只通过公开 HTTP API 登录、创建 SourceType/Source/RiskRule、导入设备网络、批量签名 Ingress 和创建演示事件。
+   - 配置包含 9 个 SourceType、16 个 Source、67 个测点、4 路摄像机、20 个设备节点、20 条带备注关系和 14 条规则；历史曲线共 12 个时点/源（192 条签名消息），最后落入同一反应釜异常链，稳定触发 6 条关联规则。
+   - 注入器不读取 SQLite、不调用内部 IPC、不增加产品接口，不打印 Source Secret；只读响应会检查不含 Source Secret。已有 Demo 命名空间时默认拒绝执行，不自动轮换既有凭据，避免把检查工具变成凭据操作入口。
+
+4. **验证结果（2026-12-24）**
+   - 干净 9998 演示实例重新初始化后，注入验证输出：`sourceTypes=9`、`sources=16`、`points=67`、`rules=14`、`cameraNodes=4`、`nodes=20`、`edges=20`、`telemetrySummaries=67`、`riskTriggers=6`、`incidents=1`。
+   - 真实 DeepSeek 官方 `deepseek-flash`：Provider 探针 HTTP 200；完整报告 `mode=llm`、`generatedBy=llm`、`degradation=null`、`coverage.complete=true`、无截断；自然问询 `schemaVersion=agent-dialogue/v2`、`generatedBy=llm`、`degradation=null`；险情辅助返回单段 AI 推理意见。
+   - `fg-agent-selftest` 新增 16 源/67 遥测摘要不截断用例；`fg-egress-selftest` 新增 DeepSeek 非思考、纯文本探针不附加 JSON format、JSON 任务附加 JSON mode 用例；外部注入器单测覆盖配置一致性、数值范围、混合场景故事和拒绝既有凭据轮换。
+   - Agent 高清截图（1920×1080，2× 设备像素比，输出 3840×2160）位于 `ScShoot/agent-report-3.1/`：自动态势概要、完整报告、自然问询、事件摘要、历史报告、险情 AI 处置意见和遥测信息源；其他页面简版截图位于 `ScShoot/agent-report-3.1/other-pages/`。
