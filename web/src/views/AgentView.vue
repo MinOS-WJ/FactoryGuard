@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Connection, DataAnalysis, DocumentChecked, Lock, Refresh, Setting, Timer } from '@element-plus/icons-vue'
+import { DocumentChecked, Lock, Refresh, Setting, Timer } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
 import type { AgentDialogue, AgentEventBrief, AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
@@ -53,6 +53,7 @@ const chatEntries = ref<ChatEntry[]>([])
 const chatting = ref(false)
 const chatPendingQuestion = ref('')
 let refreshTimer: number | undefined
+let eventRefreshTimers: number[] = []
 const activeTab = ref<'report' | 'events' | 'chat' | 'history'>('report')
 const eventSeverityFilter = ref<'all' | 'critical' | 'high' | 'medium' | 'low'>('all')
 const showAllFindings = ref(false)
@@ -98,10 +99,6 @@ const coverageDetail = computed(() => {
 })
 const latestPublishedAt = computed(() => latestReport.value?.publishedAt || '')
 const latestReportMode = computed(() => latestReport.value?.generatedBy === 'llm' ? 'AI 增强报告' : latestReport.value ? '规则降级报告' : '暂无报告')
-const riskText = computed(
-  () => riskLabel(report.value?.riskLevel),
-)
-const riskTagType = computed(() => riskTagTypeFor(report.value?.riskLevel))
 const coverage = computed(() => report.value?.coverage)
 const missingSources = computed(() => coverage.value?.missingSources || [])
 const filteredAgentEvents = computed(() => (
@@ -144,12 +141,6 @@ function toggleEventDetails(id: string) {
 
 function riskLabel(level?: string) {
   return ({ critical: '紧急', high: '高风险', medium: '需关注', low: '总体平稳' } as Record<string, string>)[level || ''] || '待生成'
-}
-
-function riskTagTypeFor(level?: string) {
-  if (level === 'critical' || level === 'high') return 'danger'
-  if (level === 'medium') return 'warning'
-  return 'success'
 }
 
 function riskDotClass(level?: string) {
@@ -318,6 +309,12 @@ function onAgentEvent() {
   void loadReport()
   void loadReports()
   void loadAgentEvents()
+  for (const timer of eventRefreshTimers) window.clearTimeout(timer)
+  eventRefreshTimers = [1_200, 4_500, 9_000].map((delay) => window.setTimeout(() => {
+    void loadReport()
+    void loadReports()
+    void loadAgentEvents()
+  }, delay))
 }
 
 function eventTypeLabel(value: string) {
@@ -343,10 +340,37 @@ function eventSeverityType(value: string) {
   return 'success'
 }
 
+const latestAgentEvent = computed(() => agentEvents.value[0] || null)
+const linkedAgentEvent = computed(() => {
+  const event = latestAgentEvent.value
+  if (!event) return null
+  if (report.value && event.reportId !== report.value.id) return null
+  return event
+})
+const autoBrief = computed(() => {
+  const event = linkedAgentEvent.value
+  const current = report.value
+  const severity = current?.riskLevel || event?.severity || 'low'
+  return {
+    hasData: Boolean(current || event),
+    severity,
+    risk: current ? riskLabel(current.riskLevel) : event ? severityLabel(event.severity) : '待更新',
+    summary: current?.summary || event?.summary || '等待业务动作触发，页面会自动更新。',
+    suggestion: event?.suggestions?.[0] || current?.recommendations?.[0]?.text || '',
+    updatedAt: current?.publishedAt || event?.createdAt || '',
+    source: current ? generatedByLabel(current.generatedBy) : event ? '业务事件摘要' : '自动监听',
+    trigger: event ? eventTypeLabel(event.eventType) : current ? '最近态势快照' : '等待业务动作',
+  }
+})
+
 watch(siteId, () => {
+  for (const timer of eventRefreshTimers) window.clearTimeout(timer)
+  eventRefreshTimers = []
   activeTab.value = 'report'
   resetProgressiveDisclosure()
   report.value = null
+  agentEvents.value = []
+  eventsUnavailable.value = false
   reportDegradation.value = null
   chatQuestion.value = ''
   chatEntries.value = []
@@ -362,12 +386,15 @@ onMounted(() => {
     if (!loading.value && !chatting.value) {
       void loadReport()
       void loadReports()
+      void loadAgentEvents()
     }
   }, 20_000)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('fg:event', onAgentEvent)
   if (refreshTimer !== undefined) window.clearInterval(refreshTimer)
+  for (const timer of eventRefreshTimers) window.clearTimeout(timer)
+  eventRefreshTimers = []
 })
 </script>
 
@@ -382,7 +409,7 @@ onBeforeUnmount(() => {
           <el-option v-for="site in auth.siteIds" :key="site" :label="site" :value="site" />
         </el-select>
         <el-button type="primary" :icon="DocumentChecked" :loading="running" :disabled="!siteId" @click="runReport">
-          {{ running ? '正在分析' : '生成态势报告' }}
+          {{ running ? '正在分析' : '生成完整报告' }}
         </el-button>
         <el-button :icon="Refresh" :disabled="running" @click="loadWorkspace">刷新</el-button>
       </div>
@@ -411,6 +438,41 @@ onBeforeUnmount(() => {
       </article>
     </section>
 
+    <section class="agent-auto-brief" :class="autoBrief.severity" data-testid="agent-auto-brief" aria-label="自动态势概要">
+      <div class="agent-auto-brief-head">
+        <div class="agent-auto-brief-heading">
+          <h3>自动态势概要</h3>
+          <span>业务动作发生后自动更新</span>
+        </div>
+        <div class="agent-auto-brief-live">
+          <i aria-hidden="true" />
+          <span>自动更新</span>
+          <time v-if="autoBrief.updatedAt" :datetime="autoBrief.updatedAt">{{ formatDateTime(autoBrief.updatedAt) }}</time>
+        </div>
+      </div>
+      <div class="agent-auto-brief-body">
+        <div class="agent-auto-brief-level">
+          <span>当前等级</span>
+          <strong>{{ autoBrief.risk }}</strong>
+          <small>{{ autoBrief.source }}</small>
+        </div>
+        <div class="agent-auto-brief-copy">
+          <div class="agent-auto-brief-context">
+            <el-tag size="small" :type="linkedAgentEvent ? eventSeverityType(linkedAgentEvent.severity) : 'info'" effect="plain">{{ autoBrief.trigger }}</el-tag>
+            <span v-if="linkedAgentEvent">业务动作触发</span>
+            <span v-else-if="!report">监听业务动作</span>
+          </div>
+          <p data-testid="agent-auto-brief-summary" :aria-live="autoBrief.hasData ? 'polite' : 'off'">{{ autoBrief.summary }}</p>
+          <div v-if="autoBrief.suggestion" class="agent-auto-brief-suggestion">
+            <b>首要建议</b><span>{{ autoBrief.suggestion }}</span>
+          </div>
+        </div>
+      </div>
+      <button v-if="agentEvents.length" type="button" class="agent-auto-brief-link" @click="activeTab = 'events'">
+        查看自动更新记录（{{ agentEvents.length }}）
+      </button>
+    </section>
+
     <nav class="agent-tabs" role="tablist" aria-label="安全态势视图切换">
       <button type="button" role="tab" class="agent-tab" :class="{ active: activeTab === 'report' }" :aria-selected="activeTab === 'report'" @click="activeTab = 'report'">
         态势报告<span>{{ report?.findings?.length || 0 }}</span>
@@ -428,19 +490,13 @@ onBeforeUnmount(() => {
 
     <section v-if="activeTab === 'report'" class="agent-tab-panel" role="tabpanel">
       <template v-if="report">
-        <section class="agent-summary-card" :class="report.riskLevel">
-          <div class="agent-risk-block">
-            <span>风险等级</span>
-            <el-tag size="large" effect="dark" :type="riskTagType">{{ riskText }}</el-tag>
+        <section class="agent-report-strip">
+          <div class="agent-report-meta">
+            <span>{{ report.siteId }}</span>
+            <span>{{ generatedByLabel(report.generatedBy) }}</span>
+            <span v-if="report.publishedAt">{{ formatDateTime(report.publishedAt) }}</span>
           </div>
-          <div class="agent-summary-copy">
-            <div class="agent-report-meta">
-              <span>{{ report.siteId }}</span>
-              <span>{{ generatedByLabel(report.generatedBy) }}</span>
-              <span v-if="report.publishedAt">{{ formatDateTime(report.publishedAt) }}</span>
-            </div>
-            <p>{{ report.summary }}</p>
-          </div>
+          <span class="agent-report-id">{{ report.snapshotId }}</span>
         </section>
 
         <el-alert v-if="coverage && !coverage.complete" type="warning" show-icon :closable="false" title="快照覆盖不完整，报告已明确降级"

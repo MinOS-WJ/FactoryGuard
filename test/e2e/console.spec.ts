@@ -428,7 +428,7 @@ async function generateReport(page: Page, expectedMode: 'AI 增强 · 固定快�
     response.request().method() === 'POST'
     && new URL(response.url()).pathname === '/api/agent/reports/run'
   ))
-  await page.getByRole('button', { name: '生成态势报告' }).click()
+  await page.getByRole('button', { name: '生成完整报告' }).click()
   expect((await runResponse).status()).toBe(200)
   await expect(page.locator('.agent-report-meta')).toContainText(expectedMode)
 }
@@ -553,8 +553,14 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await captureReviewScreenshot(page, 'settings')
 
   await expectNavigation(page, '安全态势', '/agent')
+  const autoBrief = page.getByTestId('agent-auto-brief')
+  await expect(autoBrief).toBeVisible()
+  await expect(autoBrief.getByRole('heading', { name: '自动态势概要' })).toBeVisible()
+  await expect(autoBrief).toContainText('业务动作发生后自动更新')
+  await expect(autoBrief.getByTestId('agent-auto-brief-summary')).toContainText('等待业务动作触发')
   await generateReport(page, 'AI 增强 · 固定快照')
-  await expect(page.locator('.agent-summary-copy')).toContainText('AI 自动化测试生成的态势摘要。')
+  await expect(autoBrief.getByTestId('agent-auto-brief-summary')).toContainText('AI 自动化测试生成的态势摘要。')
+  await expect(autoBrief).toContainText('AI 增强 · 固定快照')
   await expect(page.getByText('自动化测试事实', { exact: false })).toBeVisible()
   await expect(page.locator('.agent-finding').filter({ hasText: '自动化测试发现' })).toBeVisible()
   await captureReviewScreenshot(page, 'agent')
@@ -716,6 +722,7 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
 
   await page.reload()
   await expect(page).toHaveURL(/\/agent$/)
+  await expect(page.getByTestId('agent-auto-brief')).toContainText('AI 自动化测试生成的态势摘要。')
   await page.getByRole('tab', { name: '自然问询' }).click()
   await expect(page.getByTestId('agent-chat-panel')).toBeVisible()
   await expect(page.getByTestId('agent-chat-turn')).toHaveCount(0)
@@ -983,6 +990,7 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await captureReviewScreenshot(page, 'mobile-incident-detail')
 
   await gotoConsolePage(page, '/agent', '安全态势')
+  await expect(page.getByTestId('agent-auto-brief')).toBeVisible()
   await page.getByRole('tab', { name: '自然问询' }).click()
   await expect(page.getByTestId('agent-chat-panel')).toBeVisible()
   await expectNoHorizontalOverflow(page)
