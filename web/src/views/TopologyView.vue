@@ -6,6 +6,7 @@ import {
   Link, Plus, Refresh, Share, Upload, VideoCamera, Warning,
 } from '@element-plus/icons-vue'
 import HlsPlayer from '../components/HlsPlayer.vue'
+import TopologyCircleGraph from '../components/TopologyCircleGraph.vue'
 import {
   computeTopologyLayout,
   nodeRect,
@@ -36,6 +37,7 @@ const graph = ref<TopologyGraph | null>(null)
 const loading = ref(true)
 const saving = ref(false)
 const activeSheetId = ref('overview')
+const viewMode = ref<'circles' | 'graph'>('circles')
 const selectedNodeId = ref('')
 const selectedEdgeId = ref('')
 const selectedScenarioId = ref('')
@@ -43,6 +45,9 @@ const preview = ref<TopologyPreview | null>(null)
 const previewLoading = ref(false)
 const playlistUrl = ref('')
 const startingVideo = ref(false)
+const nodeDrawerOpen = ref(false)
+const nodeDrawerMode = ref<'view' | 'edit'>('view')
+const nodeDrawerForm = reactive({ displayName: '', protocol: '', previewMode: 'NONE', remark: '' })
 const manualPositions = reactive<Record<string, { x: number; y: number }>>({})
 const importInput = ref<HTMLInputElement>()
 let refreshTimer: number | undefined
@@ -79,6 +84,12 @@ const selectedNode = computed(() => nodes.value.find((item) => item.id === selec
 const selectedEdge = computed(() => edges.value.find((item) => item.id === selectedEdgeId.value) || null)
 const selectedScenario = computed(() => scenarios.value.find((item) => item.id === selectedScenarioId.value) || null)
 const activePreview = computed(() => preview.value && preview.value.node.id === selectedNodeId.value ? preview.value : null)
+const nodeDrawerEdges = computed(() => selectedNode.value
+  ? edges.value.filter((edge) => edge.sourceNodeId === selectedNode.value?.id || edge.targetNodeId === selectedNode.value?.id)
+  : [])
+const nodeDrawerScenarios = computed(() => selectedNode.value
+  ? scenarios.value.filter((scenario) => scenario.nodeIds.includes(selectedNode.value?.id || ''))
+  : [])
 const scenarioNodeIds = computed(() => new Set(scenarios.value.flatMap((scenario) => scenario.nodeIds)))
 const unassignedNodes = computed(() => nodes.value.filter((node) => !scenarioNodeIds.value.has(node.id)))
 const activeScenario = computed(() => {
@@ -259,6 +270,113 @@ function nodeName(id: string) {
   return nodes.value.find((item) => item.id === id)?.displayName || id
 }
 
+function nodeById(id: string) {
+  return nodes.value.find((item) => item.id === id)
+}
+
+function groupNodes(group: { nodeIds: string[] }) {
+  return group.nodeIds.map((id) => nodeById(id)).filter((node): node is TopologyNode => Boolean(node))
+}
+
+function nodeRelationCount(nodeId: string) {
+  return edges.value.filter((edge) => edge.sourceNodeId === nodeId || edge.targetNodeId === nodeId).length
+}
+
+function nodeRelationSummary(nodeId: string) {
+  const types = [...new Set(edges.value
+    .filter((edge) => edge.sourceNodeId === nodeId || edge.targetNodeId === nodeId)
+    .map((edge) => relationLabels[edge.relationType] || edge.relationType))]
+  return types.slice(0, 2).join(' · ') || '暂无关联'
+}
+
+function groupRelationCount(group: { nodeIds: string[] }) {
+  const ids = new Set(group.nodeIds)
+  return edges.value.filter((edge) => ids.has(edge.sourceNodeId) && ids.has(edge.targetNodeId)).length
+}
+
+function groupDescription(group: { scenarioId?: string; kind: 'SCENARIO' | 'UNASSIGNED' }) {
+  if (group.kind === 'UNASSIGNED') return '尚未归入场景闭包，点击节点查看属性与关联。'
+  return scenarios.value.find((scenario) => scenario.id === group.scenarioId)?.remark || '场景闭包内设备卡片，按统一网格自动排列。'
+}
+
+function openNodeDrawer(node: TopologyNode) {
+  selectedEdgeId.value = ''
+  selectedNodeId.value = node.id
+  playlistUrl.value = ''
+  nodeDrawerMode.value = 'view'
+  Object.assign(nodeDrawerForm, {
+    displayName: node.displayName,
+    protocol: node.protocol,
+    previewMode: node.previewMode,
+    remark: node.remark,
+  })
+  nodeDrawerOpen.value = true
+  void loadPreview(node.id)
+}
+
+function openNodeDrawerById(nodeId: string) {
+  const node = nodeById(nodeId)
+  if (node) openNodeDrawer(node)
+}
+
+function beginNodeDrawerEdit() {
+  const node = selectedNode.value
+  if (!node || !canManage.value) return
+  Object.assign(nodeDrawerForm, {
+    displayName: node.displayName,
+    protocol: node.protocol,
+    previewMode: node.previewMode,
+    remark: node.remark,
+  })
+  nodeDrawerMode.value = 'edit'
+}
+
+function cancelNodeDrawerEdit() {
+  const node = selectedNode.value
+  if (!node) return
+  Object.assign(nodeDrawerForm, {
+    displayName: node.displayName,
+    protocol: node.protocol,
+    previewMode: node.previewMode,
+    remark: node.remark,
+  })
+  nodeDrawerMode.value = 'view'
+}
+
+async function saveNodeDrawer() {
+  const node = selectedNode.value
+  if (!node || !canManage.value) return
+  if (!nodeDrawerForm.displayName.trim()) {
+    ElMessage.warning('请填写节点名称')
+    return
+  }
+  saving.value = true
+  try {
+    await api(`/api/topology/nodes/${encodeURIComponent(node.id)}`, {
+      method: 'put',
+      data: {
+        displayName: nodeDrawerForm.displayName.trim(),
+        protocol: nodeDrawerForm.protocol.trim(),
+        previewMode: nodeDrawerForm.previewMode,
+        remark: nodeDrawerForm.remark,
+      },
+    })
+    ElMessage.success('节点信息已保存')
+    nodeDrawerMode.value = 'view'
+    await loadGraph(true)
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+function edgePeer(edge: TopologyEdge) {
+  if (!selectedNode.value) return null
+  const peerId = edge.sourceNodeId === selectedNode.value.id ? edge.targetNodeId : edge.sourceNodeId
+  return nodeById(peerId)
+}
+
 function statusLabel(value: string) {
   return statusLabels[value] || value || '未知'
 }
@@ -321,6 +439,7 @@ async function loadGraph(quiet = false) {
     if (selectedNodeId.value && !sheetNodeIds.value.has(selectedNodeId.value)) {
       selectedNodeId.value = ''
       preview.value = null
+      nodeDrawerOpen.value = false
     } else if (selectedNodeId.value) {
       void loadPreview(selectedNodeId.value, true)
     }
@@ -382,6 +501,8 @@ function selectSheet(sheetId: string) {
   selectedEdgeId.value = ''
   preview.value = null
   playlistUrl.value = ''
+  nodeDrawerOpen.value = false
+  nodeDrawerMode.value = 'view'
   for (const id of Object.keys(manualPositions)) delete manualPositions[id]
 }
 
@@ -400,6 +521,8 @@ function clearSelection() {
   selectedScenarioId.value = ''
   preview.value = null
   playlistUrl.value = ''
+  nodeDrawerOpen.value = false
+  nodeDrawerMode.value = 'view'
 }
 
 function onNodePointerDown(event: PointerEvent, node: TopologyNode) {
@@ -434,7 +557,7 @@ function onPointerUp() {
   dragging = null
   if (!current) return
   if (current.moved) void saveLayout()
-  else selectNode(current.nodeId)
+  else openNodeDrawerById(current.nodeId)
 }
 
 async function saveLayout() {
@@ -1116,7 +1239,7 @@ onBeforeUnmount(() => {
         <el-button v-if="canConnectorView" :icon="Cpu" @click="openConnectorDialog">连接器</el-button>
         <el-button v-if="canManage" :icon="Download" @click="exportNetwork">导出配置</el-button>
         <el-button v-if="canManage" :icon="Upload" @click="triggerImport">导入配置</el-button>
-        <el-button v-if="canManage" :icon="Aim" @click="autoArrange">重排闭包</el-button>
+        <el-button v-if="canManage && viewMode === 'graph'" :icon="Aim" @click="autoArrange">重排闭包</el-button>
         <el-button :icon="Refresh" @click="loadGraph()">刷新</el-button>
         <input ref="importInput" class="topology-import-input" type="file" accept="application/json,.json" @change="onImportFile" />
       </div>
@@ -1193,13 +1316,20 @@ onBeforeUnmount(() => {
       <section class="panel topology-canvas-panel">
         <div class="panel-head">
           <div>
-            <span>网络视图 · {{ activeSheetTitle }}</span>
-            <small>自动布局：{{ layoutGroups.length }} 个分组 · 场景闭包优先成组 · 未归类资产按连通分量拆分 · 连线避障正交走线 · 手机在画布内滑动查看</small>
+            <span>网络视图 · {{ activeSheetTitle }} · {{ viewMode === 'circles' ? '圆形节点' : '关系视图' }}</span>
+            <small v-if="viewMode === 'circles'">闭包内圆形节点均匀排布 · 实际逻辑关系轻量互联 · 点击节点查看、编辑或关闭详情</small>
+            <small v-else>关系排障视图：{{ layoutGroups.length }} 个分组 · 避障正交走线 · 手机在画布内滑动查看</small>
           </div>
-          <div class="topology-legend topology-relation-legend">
-            <span v-for="(color, key) in relationColors" :key="key">
-              <i class="topology-legend-line" :style="{ background: color }" />{{ relationLabels[key] || key }}
-            </span>
+          <div class="topology-view-tools">
+            <div class="topology-view-toggle" role="group" aria-label="拓扑呈现方式">
+              <button type="button" :class="{ active: viewMode === 'circles' }" @click="viewMode = 'circles'">圆形节点</button>
+              <button type="button" :class="{ active: viewMode === 'graph' }" @click="viewMode = 'graph'">关系视图</button>
+            </div>
+            <div v-if="viewMode === 'graph'" class="topology-legend topology-relation-legend">
+              <span v-for="(color, key) in relationColors" :key="key">
+                <i class="topology-legend-line" :style="{ background: color }" />{{ relationLabels[key] || key }}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -1211,6 +1341,45 @@ onBeforeUnmount(() => {
             <el-button v-if="canManage" type="primary" :icon="Plus" @click="openCreateNode">新增节点</el-button>
             <el-button v-if="canManage" :icon="Upload" @click="triggerImport">导入设备网络配置</el-button>
           </div>
+        </div>
+
+        <div v-else-if="viewMode === 'circles'" class="topology-circle-view">
+          <section
+            v-for="group in layoutGroups"
+            :key="group.id"
+            class="topology-circle-closure"
+            :class="{
+              'topology-circle-closure--unassigned': group.kind === 'UNASSIGNED',
+              active: Boolean(group.scenarioId && group.scenarioId === selectedScenarioId),
+            }"
+            :style="{ '--closure-color': group.color }"
+            :data-group-id="group.id"
+            :data-testid="group.kind === 'SCENARIO' ? 'topology-closure' : 'topology-unassigned-group'"
+          >
+            <header class="topology-circle-closure-head" @click="activeSheetId === 'overview' && group.scenarioId && selectScenario(group.scenarioId)">
+              <div>
+                <span><i />{{ group.name }}</span>
+                <small>{{ groupDescription(group) }}</small>
+              </div>
+              <div class="topology-circle-closure-meta">
+                <b>{{ group.nodeIds.length }}</b> 节点
+                <span>{{ groupRelationCount(group) }} 项表内关联</span>
+              </div>
+            </header>
+            <TopologyCircleGraph
+              :group-id="group.id"
+              :nodes="groupNodes(group)"
+              :edges="edges"
+              :selected-node-id="selectedNodeId"
+              :color="group.color"
+              :node-kind-labels="nodeKindLabels"
+              :status-labels="statusLabels"
+              :preview-mode-labels="previewModeLabels"
+              :relation-colors="relationColors"
+              :relation-labels="relationLabels"
+              @select="openNodeDrawer"
+            />
+          </section>
         </div>
 
         <div v-else class="topology-canvas-scroll">
@@ -1279,7 +1448,7 @@ onBeforeUnmount(() => {
               tabindex="0"
               :aria-label="`${nodeKindLabels[item.node.nodeKind] || item.node.nodeKind} ${item.node.displayName}`"
               @pointerdown="onNodePointerDown($event, item.node)"
-              @keydown.enter="selectNode(item.node.id)"
+              @keydown.enter="openNodeDrawer(item.node)"
             >
               <div class="topology-node-head">
                 <span class="topology-node-kind"><i class="topology-node-station" />{{ nodeKindLabels[item.node.nodeKind] || item.node.nodeKind }}</span>
@@ -1821,5 +1990,117 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </el-dialog>
+
+    <el-drawer v-model="nodeDrawerOpen" class="node-detail-drawer" size="min(460px, 100vw)" :with-header="false">
+      <template v-if="selectedNode">
+        <header class="node-drawer-head">
+          <div>
+            <small>NODE / {{ selectedNode.nodeKind }}</small>
+            <h3>{{ selectedNode.displayName }}</h3>
+            <span>{{ selectedNode.protocol || '未配置协议' }} · {{ nodeScenarioLabel(selectedNode.id) }}</span>
+          </div>
+          <button type="button" class="node-drawer-close" aria-label="关闭查看" @click="nodeDrawerOpen = false">×</button>
+        </header>
+
+        <div class="node-drawer-body">
+          <div class="node-drawer-status">
+            <el-tag :type="statusTagType(selectedNode.status)" effect="plain">{{ statusLabel(selectedNode.status) }}</el-tag>
+            <el-tag effect="plain">{{ nodeKindLabels[selectedNode.nodeKind] || selectedNode.nodeKind }}</el-tag>
+            <el-tag effect="plain">{{ previewModeLabels[selectedNode.previewMode] || selectedNode.previewMode }}</el-tag>
+          </div>
+
+          <template v-if="nodeDrawerMode === 'view'">
+            <section class="node-drawer-section">
+              <div class="node-drawer-section-head"><b>基本信息</b><span>只读</span></div>
+              <div class="node-drawer-fields">
+                <div><span>节点 ID</span><b>{{ selectedNode.id }}</b></div>
+                <div><span>区域</span><b>{{ selectedNode.areaId || '—' }}</b></div>
+                <div><span>引用类型</span><b>{{ refTypeLabels[selectedNode.refType] || selectedNode.refType }}</b></div>
+                <div><span>引用 ID</span><b>{{ selectedNode.refId || '—' }}</b></div>
+                <div><span>协议</span><b>{{ selectedNode.protocol || '—' }}</b></div>
+                <div><span>关联数</span><b>{{ nodeDrawerEdges.length }}</b></div>
+              </div>
+              <p class="node-drawer-remark">{{ selectedNode.remark || '暂无运维备注。' }}</p>
+            </section>
+
+            <section class="node-drawer-section">
+              <div class="node-drawer-section-head"><b>实时预览</b><span>{{ previewLoading ? '加载中' : '最新数据' }}</span></div>
+              <div v-if="activePreview?.video" class="node-drawer-video">
+                <div>
+                  <b>{{ activePreview.video.channelName || activePreview.video.name }}</b>
+                  <small>{{ activePreview.video.protocol }} · {{ activePreview.video.channelCode || '—' }} · {{ statusLabel(activePreview.video.channelStatus || activePreview.video.status) }}</small>
+                </div>
+                <el-button v-if="activePreview.permissions.video && activePreview.video.channelId" size="small" type="primary" :loading="startingVideo" @click="startVideo">打开视频预览</el-button>
+                <HlsPlayer v-if="playlistUrl" :src="playlistUrl" @recreate="startVideo" />
+              </div>
+              <div v-if="activePreview?.telemetry" class="node-drawer-telemetry">
+                <div v-for="point in activePreview.telemetry.points.slice(0, 8)" :key="point.id" class="node-drawer-telemetry-row">
+                  <span>{{ point.displayName }}<small>{{ point.code }} · {{ point.dataType }}</small></span>
+                  <b>{{ telemetryValue(point) }}</b>
+                </div>
+              </div>
+              <p v-if="!activePreview?.video && !activePreview?.telemetry" class="node-drawer-hint">当前节点没有可用的视频或遥测预览。</p>
+            </section>
+
+            <section class="node-drawer-section">
+              <div class="node-drawer-section-head"><b>关联节点</b><span>{{ nodeDrawerEdges.length }}</span></div>
+              <div v-if="!nodeDrawerEdges.length" class="node-drawer-hint">暂无关联节点。</div>
+              <button
+                v-for="edge in nodeDrawerEdges"
+                :key="edge.id"
+                type="button"
+                class="node-drawer-related"
+                @click="openNodeDrawerById(edge.sourceNodeId === selectedNode.id ? edge.targetNodeId : edge.sourceNodeId)"
+              >
+                <i :style="{ background: relationColors[edge.relationType] || relationColors.CUSTOM }" />
+                <div>
+                  <b>{{ edgePeer(edge)?.displayName || '未知节点' }}</b>
+                  <small>{{ relationLabels[edge.relationType] || edge.relationType }}{{ edge.remark ? ` · ${edge.remark}` : '' }}</small>
+                </div>
+              </button>
+            </section>
+
+            <section class="node-drawer-section">
+              <div class="node-drawer-section-head"><b>所属闭包</b><span>{{ nodeDrawerScenarios.length }}</span></div>
+              <div v-if="!nodeDrawerScenarios.length" class="node-drawer-hint">尚未归入场景闭包。</div>
+              <div class="node-drawer-scenarios">
+                <button v-for="scenario in nodeDrawerScenarios" :key="scenario.id" type="button" @click="selectScenario(scenario.id)">
+                  <i :style="{ background: scenario.color }" />{{ scenario.name }}
+                </button>
+              </div>
+            </section>
+
+            <div class="node-drawer-actions">
+              <el-button v-if="canManage" type="primary" :icon="EditPen" @click="beginNodeDrawerEdit">编辑信息</el-button>
+              <el-button @click="nodeDrawerOpen = false">关闭查看</el-button>
+            </div>
+          </template>
+
+          <el-form v-else label-position="top" class="node-drawer-form">
+            <el-form-item label="节点名称">
+              <el-input v-model="nodeDrawerForm.displayName" maxlength="120" show-word-limit />
+            </el-form-item>
+            <div class="topology-form-grid">
+              <el-form-item label="协议">
+                <el-input v-model="nodeDrawerForm.protocol" maxlength="64" placeholder="例如 rtsp / modbus" />
+              </el-form-item>
+              <el-form-item label="预览方式">
+                <el-select v-model="nodeDrawerForm.previewMode" style="width: 100%">
+                  <el-option v-for="(label, value) in previewModeLabels" :key="value" :label="label" :value="value" />
+                </el-select>
+              </el-form-item>
+            </div>
+            <el-form-item label="运维备注">
+              <el-input v-model="nodeDrawerForm.remark" type="textarea" :rows="4" maxlength="500" show-word-limit />
+            </el-form-item>
+            <div class="node-drawer-actions">
+              <el-button type="primary" :loading="saving" @click="saveNodeDrawer">保存修改</el-button>
+              <el-button @click="cancelNodeDrawerEdit">取消编辑</el-button>
+              <el-button @click="nodeDrawerOpen = false">关闭查看</el-button>
+            </div>
+          </el-form>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>

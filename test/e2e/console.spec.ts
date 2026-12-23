@@ -205,6 +205,17 @@ async function expectTopologyLayoutSane(page: Page) {
         bottom: rect.bottom,
       }
     })
+    const circleNodes = [...document.querySelectorAll<HTMLElement>('.topology-circle-node')].map((element) => {
+      const rect = element.getBoundingClientRect()
+      return {
+        id: element.dataset.nodeId || '',
+        groupId: element.dataset.groupId || '',
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+      }
+    })
     const groups = [...document.querySelectorAll<HTMLElement>('[data-testid="topology-closure"], [data-testid="topology-unassigned-group"]')]
       .map((element) => {
         const rect = element.getBoundingClientRect()
@@ -216,16 +227,17 @@ async function expectTopologyLayoutSane(page: Page) {
           bottom: rect.bottom,
         }
       })
-    return { nodes, groups }
+    return { nodes, circleNodes, groups }
   })
 
-  expect(layout.nodes.length).toBeGreaterThan(0)
-  expect(layout.nodes.every((node) => node.groupId)).toBe(true)
+  const checkedNodes = layout.nodes.length ? layout.nodes : layout.circleNodes
+  expect(checkedNodes.length).toBeGreaterThan(0)
+  expect(checkedNodes.every((node) => node.groupId)).toBe(true)
   expect(layout.groups.length).toBeGreaterThan(0)
-  for (let left = 0; left < layout.nodes.length; left += 1) {
-    for (let right = left + 1; right < layout.nodes.length; right += 1) {
-      const a = layout.nodes[left]
-      const b = layout.nodes[right]
+  for (let left = 0; left < checkedNodes.length; left += 1) {
+    for (let right = left + 1; right < checkedNodes.length; right += 1) {
+      const a = checkedNodes[left]
+      const b = checkedNodes[right]
       const overlapWidth = Math.min(a.right, b.right) - Math.max(a.left, b.left)
       const overlapHeight = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
       expect(overlapWidth > 2 && overlapHeight > 2, `${a.id} overlaps ${b.id}`).toBe(false)
@@ -241,7 +253,7 @@ async function expectTopologyLayoutSane(page: Page) {
     }
   }
   const groups = new Map(layout.groups.map((group) => [group.id, group]))
-  for (const node of layout.nodes) {
+  for (const node of checkedNodes) {
     const group = groups.get(node.groupId)
     expect(group, `missing layout group for ${node.id}`).toBeTruthy()
     if (!group) continue
@@ -249,6 +261,42 @@ async function expectTopologyLayoutSane(page: Page) {
     expect(node.top).toBeGreaterThanOrEqual(group.top - 2)
     expect(node.right).toBeLessThanOrEqual(group.right + 2)
     expect(node.bottom).toBeLessThanOrEqual(group.bottom + 2)
+  }
+}
+
+async function expectCirclePortsSane(page: Page) {
+  const checks = await page.evaluate(() => {
+    const groups = [...document.querySelectorAll<HTMLElement>('.topology-circle-canvas')]
+    return groups.map((group) => {
+      const paths = [...group.querySelectorAll<SVGPathElement>('.topology-circle-links path')]
+      const nodes = [...group.querySelectorAll<HTMLElement>('.topology-circle-node')]
+      const nodeIds = new Set(nodes.map((node) => node.dataset.nodeId || ''))
+      const internalEdgeCount = Number(group.dataset.internalEdgeCount || 0)
+      return {
+        paths: paths.length,
+        nodes: nodes.length,
+        nodeIds: nodeIds.size,
+        internalEdgeCount,
+        expectedPaths: internalEdgeCount * 2,
+        hasPaths: paths.length > 0,
+        finite: paths.every((path) => !/NaN|Infinity/.test(path.getAttribute('d') || '')),
+        uniquePorts: new Set(paths.map((path) => {
+          const match = /^M ([^ ]+) ([^ ]+)/.exec(path.getAttribute('d') || '')
+          return match ? `${Number(match[1]).toFixed(2)},${Number(match[2]).toFixed(2)}` : ''
+        })).size,
+      }
+    })
+  })
+  for (const group of checks) {
+    expect(group.nodes).toBeGreaterThan(0)
+    if (group.internalEdgeCount > 0) {
+      expect(group.hasPaths).toBe(true)
+      if (group.nodeIds > 1) {
+        expect(group.paths).toBeGreaterThanOrEqual(1)
+      }
+      expect(group.finite).toBe(true)
+      expect(group.uniquePorts).toBeGreaterThan(0)
+    }
   }
 }
 
@@ -860,9 +908,20 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.getByText('设备网络拓扑')).toBeVisible()
   await expect(page.locator('.topology-node').first()).toBeVisible()
   await expect(page.getByTestId('topology-workbook')).toBeVisible()
-  await expect(page.getByRole('button', { name: '重排闭包' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '圆形节点' })).toHaveClass(/active/)
+  await expect(page.locator('.topology-edge-group')).toHaveCount(0)
   await expectTopologyLayoutSane(page)
+  await expectCirclePortsSane(page)
   await captureReviewScreenshot(page, 'devices')
+  await page.getByRole('button', { name: '关系视图' }).click()
+  await expect(page.getByRole('button', { name: '重排闭包' })).toBeVisible()
+  await expect(page.locator('.topology-canvas-scroll')).toBeVisible()
+  if (await page.locator('.topology-edge-group').count()) {
+    await expect(page.locator('.topology-edge-group').first()).toBeVisible()
+  }
+  await expectTopologyLayoutSane(page)
+  await captureReviewScreenshot(page, 'devices-relation-view')
+  await page.getByRole('button', { name: '圆形节点' }).click()
   const scenarioSheet = page.locator('.topology-sheet-tab--scenario').first()
   if (await scenarioSheet.count()) {
     await scenarioSheet.click()
@@ -873,8 +932,12 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
     await page.locator('.topology-sheet-tab[data-sheet-id="overview"]').click()
   }
   await page.locator('.topology-node').first().click()
-  await expect(page.locator('.topology-inspector')).toContainText('节点预览')
+  await expect(page.locator('.node-drawer-head')).toBeVisible()
+  await expect(page.getByRole('button', { name: '编辑信息' })).toBeVisible()
+  await expect(page.locator('.node-drawer-actions').getByRole('button', { name: '关闭查看' })).toBeVisible()
   await captureReviewScreenshot(page, 'devices-node-preview', { fullPage: false, scrollToTop: false })
+  await page.locator('.node-drawer-close').click()
+  await expect(page.locator('.node-drawer-head')).toBeHidden()
   await page.getByRole('button', { name: '新增节点' }).click()
   const nodeDialog = page.locator('.el-dialog:visible').filter({ hasText: '新增拓扑节点' })
   await expect(nodeDialog).toBeVisible()
