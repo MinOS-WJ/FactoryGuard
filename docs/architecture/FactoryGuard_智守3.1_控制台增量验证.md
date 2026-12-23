@@ -9,7 +9,7 @@
 
 本轮针对可用性和信息密度完成控制台增量：
 
-1. 设备网络拓扑从规则矩形网格改为地铁线路图 / PCB 走线风格：八方向折线、过孔拐点、关系色与线型、按场景闭包组织的自动排布；桌面端自适应，平板/手机端画布内部滚动且页面不横向溢出。
+1. 设备网络拓扑从规则矩形网格改为地铁线路图 / PCB 走线风格：闭包边界、过孔拐点、关系色与线型、按场景闭包组织的二维自动排布；桌面端自适应，平板/手机端画布内部滚动且页面不横向溢出。
 2. 安全态势页面拆分为“态势报告 / 事件摘要 / 自然问询 / 历史报告”页签；报告、建议、引用和事件采用渐进披露，默认只显示高优先级摘要，避免长页面与证据堆叠。
 3. 用户权限页面支持新建用户、修改显示名、启停账号、逐项授权，以及 root 为忘记密码的非 root 用户设置临时密码；重置默认撤销会话并强制下次登录改密。root 只能通过右上角菜单自助改密。
 4. 险情处置页面改为工作台：左侧展示 AI 事件摘要、处置建议、故障假设、事实引用、证据与时间线；右侧展示按权限显示的处置动作、关联拓扑节点、场景闭包和关联业务事件。
@@ -31,7 +31,7 @@
 
 ### 2.3 web
 
-- 设备网络：八方向折线 `octilinearRoute`、过孔圆点、关系色/线型图例、场景闭包干线自动排布；拓扑画布在桌面端压缩到可见宽度，移动端保留画布内部滚动。
+- 设备网络：闭包优先布局、障碍感知正交走线、过孔圆点、关系色/线型图例、未归类资产分组；拓扑画布在桌面端压缩到可见宽度，移动端保留画布内部滚动。
 - 安全态势：页签化；报告发现按严重度排序，默认 5 条发现、5 条建议、10 条引用，事件默认 5 条并提供“首要建议”和详情展开；事件筛选支持紧急/高危/关注/提示。
 - 用户权限：新建用户对话框、显示名编辑、启停、管理员重置密码表单、强制改密提示；用户菜单增加“修改密码”，`mustChangePassword=true` 时强制弹出且不可关闭。
 - 险情工作台：AI 摘要与处置建议、故障假设、事实引用渐进披露（默认 5 条建议、3 条假设、8 条引用）；处置动作按权限显示；关联拓扑节点、场景闭包和业务事件独立成卡。
@@ -66,3 +66,47 @@
 - Phase 4 人工上报、Phase 5 无状态 AI 辅助运行/validator/人工决定仍未实现；`incident.assist` 只是已有报告的只读汇总，不是 Phase 5 能力。
 - 真实厂商协议矩阵、两小时稳定性、真实企业 LLM/SMTP/短信网关联调、干净 Ubuntu 主机安装/卸载恢复仍未验证。
 - Source 管理前端 UI 仍为 `TARGET / NOT IMPLEMENTED`；本轮未新增 Source 管理页面。
+
+## 8. 2026-12-23 增量：算法拓扑、统一预览、单段 AI 处置意见
+
+本轮在八进程与 Phase 门禁边界内继续修正控制台：
+
+1. **拓扑自动布局算法化**
+   - 新增 `web/src/utils/topologyLayout.ts`：场景闭包按成员内部边亲和度选择主闭包，跨闭包共享节点只进入亲和度最高的闭包；未归类节点按弱连通分量拆分，同区域/同类型孤立资产合并为有限大小的资产组。分组使用二维 shelf packing，4 节点闭包采用 2×2，避免 3+1 造成的空白和错位。
+   - 新增 `web/src/utils/topologyRouting.ts`：以节点边界和分组标题为障碍构建稀疏可见性网格，通过端口选择、转弯惩罚和最短路径生成避障正交走线，再对拐点做 7px 切角；不再用节点中心直线穿模。
+   - 默认打开即使用算法布局；只有用户当次拖动才临时覆盖，避免依赖逐节点手动摆位和逐条关系走线；`重排闭包` 按钮清除临时覆盖并保存算法结果。
+   - `TopologyView.vue` 增加闭包背景、闭包标题、节点数、未归类资产组和跨组连线降噪；节点与闭包都带布局组标识，供自动测试验证包含关系和无重叠。旧硬编码锚点与内联 `computeAutoPositions` 已移除。
+   - 设备管理改为工作簿式逻辑分表：`全局总览`、每个场景闭包一张分表、`未归类资产` 一张分表。分表只绘制本表节点和表内关系；跨表关系在画布下方“跨表边界关联”区列出，点击可回到总览定位。该设计只做前端投影，不复制节点、不改变 `scenario_node` 归属或 SQLite 模型。
+   - 在闭包分表中新增节点时，节点创建成功后自动加入当前闭包；新建闭包后自动切换到对应分表，减少“创建后还要手工回总表找节点”的操作成本。
+
+2. **设备预览多元化**
+   - `PreviewView.vue` 增加“视频预览 / 传感器遥测”模式；视频走 `/api/channels/{id}/hls-session`，遥测走 `/api/sources` 与 `/api/telemetry/samples`。
+   - 拓扑节点预览仍按权限返回视频与遥测；并修复 `topology.node.preview` SQL 列名错误（`value_type/value_number/...` 改为 `telemetry_sample` 实际列 `value_type/numeric_value/...`），确保传感器节点能返回最新测点值。
+
+3. **险情 AI 摘要与处置意见**
+   - `fg-data/incident.assist` 增加单段 `advice` 字段作为规则兜底，仍保留旧 `suggestions/hypotheses` 兼容字段但不作为前端主展示。
+   - `fg-agent` 新增 `agent.incident.assist`：只读聚合险情、拓扑图、场景闭包、关联事件与遥测摘要，调用既有 `fg-egress` Provider 生成单段连贯中文处置建议；输出经长度、危险文本与结构校验，失败回退 `fg-data` 单段建议。
+   - `fg-core` 仅作为入口编排并合并结果；`fg-agent` 不打开 SQLite、不执行处置，保持无状态模型。
+   - `IncidentDetailView.vue` 改为“事件摘要 + 单段处置建议 + 可展开事实引用”，移除前端独立的故障假设卡片和处置建议列表。
+   - `mock_llm_provider.py` 增加 `incident-assist-llm/v1` mock 响应与单元测试。
+
+4. **全新测试数据**
+   - `chemical_plant_sim.py` 的 `_setup` 通过公开拓扑 API 建立 8 个数据源节点、7 条业务关联边、3 个场景闭包，并保留 5 个 SourceType、8 个 Source、7 条 RiskRule 和持续签名 Ingress 样本，形成“气体/工艺/设备/环境/网关 + 视频 + 场景关联”的多元演示网络。
+   - 测试使用独立 `FG_DATA_DIR`/`FG_RUN_DIR` 全新初始化和 bootstrap，不复用旧数据库。
+
+5. **验证**
+   - `cd web && npm run build`。
+   - `fg-data-phase3prep-selftest`、`fg-agent`/`fg-core` 构建、mock provider pytest。
+   - 独立新数据目录启动八进程，检查 `/health`、Source、遥测样本、拓扑图、节点预览与险情 AI 接口。
+   - 2026-12-23 最终门禁：8/8 构建、CTest 17/17、Ruff、mypy 18 源文件、pytest 51 passed、Vue 生产构建、Playwright 1 passed、Phase 1/Phase 2/Full-flow 黑盒均通过。Playwright 新增拓扑结构检查：每个节点必须归属一个布局组、节点/分组不得重叠、节点必须位于所属分组边界内。详见 [`2026-12-23 全新数据验证`](../testing/2026-12-23_全新数据_算法拓扑_单段AI处置与代码拆分验证.md)。
+
+
+## 9. 代码结构治理
+
+本轮同时完成产品 C++ 源文件的领域拆分，目标不是机械缩短行数，而是让路由、服务、校验、持久化和协议适配各自可读：
+
+- `fg-core`：`core_server.cpp` 只保留生命周期、路由注册、WebSocket 接入、健康与通用鉴权；HTTP 路由拆为 auth/device/media/source-ingress/telemetry-risk/incident-user/ops/agent 独立 translation unit；IPC 调用和 WebSocket 事件分别独立。当前最大产品 `.cpp` 为 `core_server.cpp` 986 行。
+- `fg-data`：Telemetry、Risk、Source、Ingress、Topology、Migration 的模块内辅助代码进入各自私有 internal header；拓扑路由按 graph/edges-scenarios/preview/transfer 拆分；风险求值从规则管理路由中拆出。当前最大产品 `.cpp` 为 `commands_sources.cpp` 836 行。
+- `fg-agent`：服务生命周期、事件摘要、报告运行、Provider 管理、IncidentAssist 拆分；`agent_service.cpp` 只保留构造、调度、IPC 调用和 dispatch。当前最大文件为 `agent_report.cpp` 919 行。
+- `fg-egress`：服务生命周期/套接字与协议 dispatch 分离；`egress_dispatch.cpp` 负责固定方法白名单和出站协议分支。
+- 这些 internal header 仅在对应模块 CMake target 内使用，不构成跨模块 C++ 接口库，不改变八进程、UDS 星型拓扑或任何数据/媒体/出站边界。

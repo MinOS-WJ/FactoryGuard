@@ -45,8 +45,9 @@ HTTP 路由（仅 `fg-core` 暴露）：
 - `previewMode`：`VIDEO`、`TELEMETRY`、`BOTH`、`NONE`。
 - `remark` 用于说明设备关联、共址、供电/工艺关系；服务端拒绝 HTML、URL、凭据模式等不安全文本并限制 500 字符。
 - 关联边 `relationType`：`PHYSICAL`、`PROCESS`、`CONTROL`、`CO_LOCATED`、`DEPENDENCY`、`EVIDENCE`、`CUSTOM`；`direction`：`DIRECTED`/`UNDIRECTED`；同一 Site 内节点才可关联。
-- 节点预览按调用者权限返回：视频设备/频道（需 `media.preview.view`）、Source 最新遥测点位（需 `telemetry.view`）、相邻节点、所属场景。
-- 前端拓扑采用地铁线路图 / PCB 走线视觉：关联边使用水平、垂直和 45° 八方向折线，拐点显示过孔标记，关系类型用颜色和线型区分；自动排布按场景闭包组织干线并保存布局。拓扑画布在桌面端自适应，在平板/手机端允许画布内部滚动，页面本身不得产生横向溢出。
+- 节点预览按调用者权限返回：视频设备/频道（需 `media.preview.view`）、Source 最新遥测点位（需 `telemetry.view`）、相邻节点、所属场景；预览页统一支持 HLS 视频与实时遥测两种模式。
+- 前端拓扑采用地铁线路图 / PCB 走线视觉：关联边使用水平、垂直和切角正交走线，拐点显示过孔标记，关系类型用颜色和线型区分。`web/src/utils/topologyLayout.ts` 负责确定性布局：场景闭包按内部边亲和度分配主闭包，未归类节点按弱连通分量拆分，分组使用二维 shelf packing，4 节点闭包采用 2×2；`web/src/utils/topologyRouting.ts` 以节点/分组标题为障碍构建稀疏可见性网格，选择端口并施加转弯惩罚生成避障走线，不依赖逐条手动走线。拓扑画布在桌面端自适应，在平板/手机端允许画布内部滚动，页面本身不得产生横向溢出。
+- 设备管理采用工作簿式逻辑分表：`全局总览` 展示完整网络；每个场景闭包是一张独立分表，仅绘制本表成员和表内关系；未归类设备单独成表。跨表关系不强行绘制到分表画布，而是在“跨表边界关联”区列出，点击后回到总览并定位该关系。分表只改变前端组织和查询视图，不复制节点、不改变 `scenario_node` 唯一归属，也不引入第二套 SQLite 数据模型。
 
 ## 3. 场景闭包与场景关联
 
@@ -91,6 +92,6 @@ HTTP 路由（仅 `fg-core` 暴露）：
 ## 7. 自动验证
 
 - `fg-data-phase3prep-selftest`：V4 迁移与 `user_version=4`、9 个连接器类型种子、旧表 `NOT NULL` 保持不变、拓扑节点/边/场景闭包/场景关联、节点预览、跨 Site 关联拒绝、连接器 CRUD/健康/凭据一次性 Secret/轮换/停用/非 root 拒绝/敏感配置拒绝/pointMapping 数组保持、业务事件类型与敏感字段脱敏、事件游标 ack、事件摘要保存与查询、设备网络导出→导入 round-trip、用户改名/启停/管理员重置密码/自助改密与险情只读辅助摘要。
-- `test_web_e2e.sh`：Playwright 覆盖地铁/PCB 拓扑自动排布入口、Agent 报告/事件摘要/自然问询页签、用户新建与密码重置入口、险情 AI 摘要与处置建议、桌面/平板/手机响应式布局和无横向溢出。
-- `fg-agent-selftest`：拓扑/连接器/场景/业务事件进入快照，规则报告输出 `SENSOR_FAULT_HYPOTHESIS`、`CONNECTOR_UNHEALTHY`、`SCENARIO_IMPACT`，不安全备注清洗后通过 validator。
+- `test_web_e2e.sh`：Playwright 覆盖地铁/PCB 拓扑自动排布入口、节点/分组无重叠与包含关系、Agent 报告/事件摘要/自然问询页签、用户新建与密码重置入口、险情 AI 摘要与处置建议、桌面/平板/手机响应式布局和无横向溢出。
+- `fg-agent-selftest`：拓扑/连接器/场景/业务事件进入快照，规则报告输出 `SENSOR_FAULT_HYPOTHESIS`、`CONNECTOR_UNHEALTHY`、`SCENARIO_IMPACT`，不安全备注清洗后通过 validator；`agent.incident.assist` 在 LLM 可用时返回单段综合建议，失败时回退 fg-data 单段规则意见且不改变险情状态。
 - `fg-discovery-selftest`：适配器列表、契约探测与敏感字段拒绝。
