@@ -31,7 +31,7 @@ const connectionText = computed(() => ({
 
 const navItems = computed(() => [
   { to: '/', label: '安全总览', code: 'OVR-01', group: 'monitor', icon: House, show: true },
-  { to: '/preview', label: '实时预览', code: 'VID-02', group: 'monitor', icon: Monitor, show: auth.can('media.preview.view') },
+  { to: '/preview', label: '实时预览', code: 'VID-02', group: 'monitor', icon: Monitor, show: auth.can('media.preview.view') || auth.can('telemetry.view') },
   { to: '/devices', label: '设备网络', code: 'DEV-03', group: 'monitor', icon: Connection, show: auth.can('topology.view') || auth.can('device.view') },
   { to: '/agent', label: '安全态势', code: 'AGT-04', group: 'monitor', icon: DataAnalysis, show: auth.can('agent.view') },
   { to: '/incidents', label: '险情处置', code: 'INC-05', group: 'response', icon: Warning, show: auth.can('incident.view') },

@@ -16,21 +16,12 @@ const assist = ref<IncidentAssist | null>(null)
 const assistUnavailable = ref(false)
 const loading = ref(true)
 const acting = ref(false)
-const showAllSuggestions = ref(false)
-const showAllHypotheses = ref(false)
 const showAllCitations = ref(false)
 let reloadTimer: number | undefined
 
 const evidence = computed<Evidence | undefined>(() => incident.value?.evidence?.[0])
 const canDownload = computed(() => Boolean(evidence.value?.status === 'READY' && auth.can('evidence.view') && auth.can('evidence.export')))
-const visibleSuggestions = computed(() => {
-  const items = assist.value?.suggestions || []
-  return showAllSuggestions.value ? items : items.slice(0, 5)
-})
-const visibleHypotheses = computed(() => {
-  const items = assist.value?.hypotheses || []
-  return showAllHypotheses.value ? items : items.slice(0, 3)
-})
+
 const visibleCitations = computed(() => {
   const items = assist.value?.citations || []
   return showAllCitations.value ? items : items.slice(0, 8)
@@ -72,8 +63,6 @@ async function loadAssist(quiet = false) {
   try {
     const next = await api<IncidentAssist>(`/api/incidents/${route.params.id}/assist`)
     if (assist.value?.incidentId !== next.incidentId) {
-      showAllSuggestions.value = false
-      showAllHypotheses.value = false
       showAllCitations.value = false
     }
     assist.value = next
@@ -186,7 +175,7 @@ onBeforeUnmount(() => {
             <div class="panel-head">
               <div>
                 <span>AI 事件摘要与处置意见</span>
-                <small>固定快照摘要 + 业务事件摘要 + 规则建议 · 不会自动执行</small>
+                <small>综合设备网络关系、场景闭包、事件与规则事实 · 只读，不会自动执行</small>
               </div>
               <div class="incident-assist-badges" v-if="assist">
                 <el-tag effect="plain">{{ assistSourceLabel(assist.summary.source) }}</el-tag>
@@ -194,31 +183,18 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div v-if="assist" class="incident-assist-body">
+              <div class="incident-assist-subhead"><b>事件摘要</b><span>{{ assistSourceLabel(assist.summary.source) }}</span></div>
               <p class="incident-assist-summary">{{ assist.summary.text }}</p>
-              <p class="incident-assist-disclosure">{{ assist.disclosure }}</p>
-              <div class="incident-assist-columns">
-                <div>
-                  <div class="incident-assist-subhead"><b>处置建议</b><span>{{ assist.suggestions.length }} 条</span></div>
-                  <ol class="incident-suggestion-list">
-                    <li v-for="(item, index) in visibleSuggestions" :key="`${item.text}-${index}`">
-                      <el-tag size="small" :type="item.source === 'agent' ? 'success' : 'info'" effect="plain">{{ item.source === 'agent' ? 'AI 摘要' : '规则' }}</el-tag>
-                      <span>{{ item.text }}</span>
-                    </li>
-                  </ol>
-                  <button v-if="assist.suggestions.length > 5" type="button" class="incident-assist-more" @click="showAllSuggestions = !showAllSuggestions">
-                    {{ showAllSuggestions ? '收起处置建议' : `展开全部 ${assist.suggestions.length} 条建议` }}
-                  </button>
+              <div class="incident-assist-advice">
+                <div class="incident-assist-subhead">
+                  <b>处置建议</b>
+                  <el-tag size="small" :type="(assist.advice.generatedBy || assist.advice.source) === 'llm' ? 'success' : 'info'" effect="plain">
+                    {{ (assist.advice.generatedBy || assist.advice.source) === 'llm' ? 'AI 推理' : '规则兜底' }}
+                  </el-tag>
                 </div>
-                <div v-if="assist.hypotheses.length">
-                  <div class="incident-assist-subhead"><b>故障假设（需人工核实）</b><span>{{ assist.hypotheses.length }} 条</span></div>
-                  <div class="incident-hypothesis-list">
-                    <p v-for="(item, index) in visibleHypotheses" :key="`${item.text}-${index}`">{{ item.text }}</p>
-                  </div>
-                  <button v-if="assist.hypotheses.length > 3" type="button" class="incident-assist-more" @click="showAllHypotheses = !showAllHypotheses">
-                    {{ showAllHypotheses ? '收起故障假设' : `展开全部 ${assist.hypotheses.length} 条假设` }}
-                  </button>
-                </div>
+                <p>{{ assist.advice.text }}</p>
               </div>
+              <p class="incident-assist-disclosure">{{ assist.disclosure }}</p>
               <div v-if="assist.citations.length" class="incident-assist-citations">
                 <span>事实引用</span>
                 <el-tag v-for="citation in visibleCitations" :key="citation.factId" size="small" effect="plain">

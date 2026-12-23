@@ -11,7 +11,7 @@ const router = createRouter({
       component: () => import('./components/AppLayout.vue'),
       children: [
         { path: '', name: 'dashboard', component: () => import('./views/DashboardView.vue') },
-        { path: 'preview', name: 'preview', component: () => import('./views/PreviewView.vue'), meta: { permission: 'media.preview.view' } },
+        { path: 'preview', name: 'preview', component: () => import('./views/PreviewView.vue'), meta: { permissions: ['media.preview.view', 'telemetry.view'] } },
         { path: 'devices', name: 'devices', component: () => import('./views/TopologyView.vue'), meta: { permissions: ['topology.view', 'device.view'] } },
         { path: 'incidents', name: 'incidents', component: () => import('./views/IncidentsView.vue'), meta: { permission: 'incident.view' } },
         { path: 'incidents/:id', name: 'incident-detail', component: () => import('./views/IncidentDetailView.vue'), meta: { permission: 'incident.view' } },

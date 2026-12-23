@@ -181,7 +181,41 @@ def build_mock_dialogue(prompt: str) -> dict[str, Any]:
     }
 
 
+def build_mock_incident_assist(prompt: str) -> dict[str, Any]:
+    begin = prompt.find("CONTEXT_BEGIN\n")
+    end = prompt.rfind("\nCONTEXT_END")
+    if begin < 0 or end <= begin:
+        raise MockProviderError("incident assist prompt is missing CONTEXT markers")
+    try:
+        context = _json_object(json.loads(prompt[begin + len("CONTEXT_BEGIN\n") : end]), "incident assist context")
+    except json.JSONDecodeError as exc:
+        raise MockProviderError("incident assist context is not valid JSON") from exc
+    incident = _json_object(context.get("incident"), "incident")
+    related_nodes = incident.get("relatedNodes")
+    scenarios = incident.get("relatedScenarios")
+    node_count = len(related_nodes) if isinstance(related_nodes, list) else 0
+    scenario_count = len(scenarios) if isinstance(scenarios, list) else 0
+    title = incident.get("title") or "当前险情"
+    advice = (
+        f"“{title}”已关联 {node_count} 个设备网络节点和 {scenario_count} 个场景闭包，"
+        "建议值班人员先核对报警点位、视频与遥测趋势是否同向变化，再沿拓扑关系检查相邻测点和通信链路；"
+        "若主测点突变而关联测点保持平稳，应把传感器漂移或采样链路异常作为待核实的可能，先做现场校验，暂不扩大处置范围。"
+    )
+    return {
+        "schemaVersion": "incident-assist-llm/v1",
+        "advice": advice,
+        "factIds": [],
+        "generatedBy": "llm",
+    }
+
+
 def _agent_content(prompt: str) -> str:
+    if "incident-assist-llm/v1" in prompt:
+        return json.dumps(
+            build_mock_incident_assist(prompt),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
     if "agent-dialogue-llm/v2" in prompt or "QUESTION_BEGIN" in prompt:
         return json.dumps(
             build_mock_dialogue(prompt),

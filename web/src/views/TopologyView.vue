@@ -6,6 +6,17 @@ import {
   Link, Plus, Refresh, Share, Upload, VideoCamera, Warning,
 } from '@element-plus/icons-vue'
 import HlsPlayer from '../components/HlsPlayer.vue'
+import {
+  computeTopologyLayout,
+  nodeRect,
+  TOPOLOGY_GROUP_PADDING,
+  TOPOLOGY_GROUP_CONTENT_TOP_GAP,
+  TOPOLOGY_GROUP_HEADER_HEIGHT,
+  TOPOLOGY_CANVAS_MIN_WIDTH,
+  TOPOLOGY_NODE_HEIGHT,
+  TOPOLOGY_NODE_WIDTH,
+} from '../utils/topologyLayout'
+import { orthogonalRoute } from '../utils/topologyRouting'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
 import type {
@@ -24,6 +35,7 @@ const siteId = ref(auth.siteIds[0] || '')
 const graph = ref<TopologyGraph | null>(null)
 const loading = ref(true)
 const saving = ref(false)
+const activeSheetId = ref('overview')
 const selectedNodeId = ref('')
 const selectedEdgeId = ref('')
 const selectedScenarioId = ref('')
@@ -31,7 +43,7 @@ const preview = ref<TopologyPreview | null>(null)
 const previewLoading = ref(false)
 const playlistUrl = ref('')
 const startingVideo = ref(false)
-const positions = reactive<Record<string, { x: number; y: number }>>({})
+const manualPositions = reactive<Record<string, { x: number; y: number }>>({})
 const importInput = ref<HTMLInputElement>()
 let refreshTimer: number | undefined
 let dragging: { nodeId: string; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null = null
@@ -67,11 +79,58 @@ const selectedNode = computed(() => nodes.value.find((item) => item.id === selec
 const selectedEdge = computed(() => edges.value.find((item) => item.id === selectedEdgeId.value) || null)
 const selectedScenario = computed(() => scenarios.value.find((item) => item.id === selectedScenarioId.value) || null)
 const activePreview = computed(() => preview.value && preview.value.node.id === selectedNodeId.value ? preview.value : null)
+const scenarioNodeIds = computed(() => new Set(scenarios.value.flatMap((scenario) => scenario.nodeIds)))
+const unassignedNodes = computed(() => nodes.value.filter((node) => !scenarioNodeIds.value.has(node.id)))
+const activeScenario = computed(() => {
+  if (!activeSheetId.value.startsWith('scenario:')) return null
+  const scenarioId = activeSheetId.value.slice('scenario:'.length)
+  return scenarios.value.find((scenario) => scenario.id === scenarioId) || null
+})
+const activeSheetTitle = computed(() => {
+  if (activeScenario.value) return activeScenario.value.name
+  if (activeSheetId.value === 'unassigned') return '未归类资产'
+  return '全局总览'
+})
+const activeSheetDescription = computed(() => {
+  if (activeScenario.value) {
+    return activeScenario.value.remark || '该场景闭包尚未填写运维说明，可在闭包编辑中补充设备关联与工艺用途。'
+  }
+  if (activeSheetId.value === 'unassigned') return '尚未归入任何场景闭包的设备，按连通关系和设备类型拆分为独立资产组。'
+  return '所有场景闭包与未归类资产的全局视图，用于查看跨闭包关系和完整设备网络。'
+})
+const activeSheetColor = computed(() => {
+  if (activeScenario.value) return activeScenario.value.color || '#2f7d6d'
+  if (activeSheetId.value === 'unassigned') return '#77847a'
+  return '#2f7d6d'
+})
+const sheetNodeIds = computed(() => {
+  if (activeScenario.value) return new Set(activeScenario.value.nodeIds)
+  if (activeSheetId.value === 'unassigned') return new Set(unassignedNodes.value.map((node) => node.id))
+  return new Set(nodes.value.map((node) => node.id))
+})
+const sheetNodes = computed(() => nodes.value.filter((node) => sheetNodeIds.value.has(node.id)))
+const sheetEdges = computed(() => {
+  if (activeSheetId.value === 'overview') return edges.value
+  return edges.value.filter((edge) => sheetNodeIds.value.has(edge.sourceNodeId) && sheetNodeIds.value.has(edge.targetNodeId))
+})
+const boundaryEdges = computed(() => {
+  if (activeSheetId.value === 'overview') return []
+  return edges.value.filter((edge) => {
+    const sourceInside = sheetNodeIds.value.has(edge.sourceNodeId)
+    const targetInside = sheetNodeIds.value.has(edge.targetNodeId)
+    return sourceInside !== targetInside
+  })
+})
+const layoutScenarios = computed(() => {
+  if (activeScenario.value) return [activeScenario.value]
+  if (activeSheetId.value === 'unassigned') return []
+  return scenarios.value
+})
 
 const scenarioHighlight = computed(() => {
   const result = new Set<string>()
   const scenario = selectedScenario.value
-  if (!scenario) return result
+  if (!scenario || activeSheetId.value !== 'overview') return result
   for (const nodeId of scenario.nodeIds) result.add(nodeId)
   for (const linkedId of scenario.linkedScenarioIds || []) {
     const linked = scenarios.value.find((item) => item.id === linkedId)
@@ -81,128 +140,95 @@ const scenarioHighlight = computed(() => {
   return result
 })
 
-const NODE_W = 164
-const NODE_H = 64
-const CANVAS_MIN_W = 880
+const autoLayout = computed(() => computeTopologyLayout(
+  sheetNodes.value.map((node) => ({
+    id: node.id,
+    areaId: node.areaId,
+    nodeKind: node.nodeKind,
+    layoutX: node.layoutX,
+    layoutY: node.layoutY,
+  })),
+  sheetEdges.value.map((edge) => ({ id: edge.id, sourceNodeId: edge.sourceNodeId, targetNodeId: edge.targetNodeId })),
+  layoutScenarios.value.map((scenario) => ({
+    id: scenario.id,
+    name: scenario.name,
+    color: scenario.color,
+    nodeIds: scenario.nodeIds,
+    linkedScenarioIds: scenario.linkedScenarioIds,
+  })),
+))
 
-function computeAutoPositions() {
-  const result: Record<string, { x: number; y: number }> = {}
-  const allIds = nodes.value.map((node) => node.id)
-  if (!allIds.length) return result
-  const known = new Set(allIds)
-  const assigned = new Set<string>()
-  const groups: string[][] = []
-
-  const scenariosBySize = [...scenarios.value].sort((a, b) => b.nodeIds.length - a.nodeIds.length)
-  for (const scenario of scenariosBySize) {
-    const ids = scenario.nodeIds.filter((id) => known.has(id) && !assigned.has(id))
-    if (!ids.length) continue
-    ids.forEach((id) => assigned.add(id))
-    groups.push(ids)
-  }
-  const rest = allIds.filter((id) => !assigned.has(id))
-  if (rest.length) groups.push(rest)
-
-  // 场景闭包作为地铁线路/PCB 干线；单条线路过长时拆成平行支路。
-  const lanes: string[][] = []
-  for (const group of groups) {
-    for (let index = 0; index < group.length; index += 5) lanes.push(group.slice(index, index + 5))
-  }
-
-  const anchors = [
-    { x: 24, y: 58, slope: 22, reverse: false },
-    { x: 520, y: 286, slope: -18, reverse: true },
-    { x: 40, y: 414, slope: 22, reverse: false },
-    { x: 540, y: 500, slope: -16, reverse: true },
-  ]
-  const maxX = CANVAS_MIN_W - 24 - NODE_W
-  lanes.forEach((ids, laneIndex) => {
-    const anchor = anchors[laneIndex] || {
-      x: 24, y: 58 + laneIndex * 120, slope: 18, reverse: laneIndex % 2 === 1,
-    }
-    const ordered = anchor.reverse ? [...ids].reverse() : ids
-    const count = ordered.length
-    let startX = anchor.x
-    let spacing = count > 1 ? Math.min(176, (maxX - startX) / (count - 1)) : 0
-    if (count > 1 && spacing < 96) {
-      startX = 24
-      spacing = Math.min(176, (maxX - startX) / (count - 1))
-    }
-    ordered.forEach((id, index) => {
-      const centerOffset = index - (count - 1) / 2
-      result[id] = {
-        x: Math.round(startX + index * spacing),
-        y: Math.round(anchor.y + centerOffset * anchor.slope),
-      }
-    })
-  })
-  return result
-}
-
-const autoLayout = computed(() => computeAutoPositions())
-const nodeLayout = computed(() => nodes.value.map((node) => {
-  const pos = positions[node.id] || autoLayout.value[node.id] || { x: 24, y: 58 }
+const nodeLayout = computed(() => sheetNodes.value.map((node) => {
+  const pos = manualPositions[node.id] || autoLayout.value.positions[node.id] || { x: 24, y: 58 }
   return { node, x: pos.x, y: pos.y }
 }))
 
-const canvasSize = computed(() => {
-  let maxX = CANVAS_MIN_W
-  let maxY = 540
-  for (const item of nodeLayout.value) {
-    maxX = Math.max(maxX, item.x + NODE_W + 28)
-    maxY = Math.max(maxY, item.y + NODE_H + 32)
+const layoutGroups = computed(() => autoLayout.value.groups.map((group) => {
+  const members = group.nodeIds
+    .map((id) => nodeLayout.value.find((item) => item.node.id === id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+  if (!members.length) return group
+  const left = Math.min(...members.map((item) => item.x)) - TOPOLOGY_GROUP_PADDING
+  const right = Math.max(...members.map((item) => item.x + TOPOLOGY_NODE_WIDTH)) + TOPOLOGY_GROUP_PADDING
+  const top = Math.min(...members.map((item) => item.y))
+    - TOPOLOGY_GROUP_HEADER_HEIGHT - TOPOLOGY_GROUP_CONTENT_TOP_GAP
+  const bottom = Math.max(...members.map((item) => item.y + TOPOLOGY_NODE_HEIGHT)) + TOPOLOGY_GROUP_PADDING
+  return {
+    ...group,
+    x: left,
+    y: top,
+    width: right - left,
+    height: bottom - top,
+    contentX: left + TOPOLOGY_GROUP_PADDING,
+    contentY: top + TOPOLOGY_GROUP_HEADER_HEIGHT + TOPOLOGY_GROUP_CONTENT_TOP_GAP,
   }
-  return { width: maxX, height: maxY }
-})
+}))
 
-const nodeCenters = computed(() => {
-  const map = new Map<string, { x: number; y: number }>()
-  for (const item of nodeLayout.value) map.set(item.node.id, { x: item.x + NODE_W / 2, y: item.y + NODE_H / 2 })
+const nodeGroup = computed(() => {
+  const map = new Map<string, (typeof layoutGroups.value)[number]>()
+  for (const group of layoutGroups.value) {
+    for (const id of group.nodeIds) map.set(id, group)
+  }
   return map
 })
 
-function octilinearRoute(from: { x: number; y: number }, to: { x: number; y: number }) {
-  const dx = to.x - from.x
-  const dy = to.y - from.y
-  const adx = Math.abs(dx)
-  const ady = Math.abs(dy)
-  const sx = dx >= 0 ? 1 : -1
-  const sy = dy >= 0 ? 1 : -1
-  if (adx < 10 || ady < 10) {
-    return {
-      path: `M ${from.x} ${from.y} L ${to.x} ${to.y}`,
-      labelX: (from.x + to.x) / 2,
-      labelY: (from.y + to.y) / 2 - 8,
-      bends: [] as { x: number; y: number }[],
-    }
+const canvasSize = computed(() => {
+  let width = Math.max(TOPOLOGY_CANVAS_MIN_WIDTH, autoLayout.value.width)
+  let height = activeSheetId.value === 'overview' ? Math.max(540, autoLayout.value.height) : 200
+  for (const item of nodeLayout.value) {
+    width = Math.max(width, item.x + TOPOLOGY_NODE_WIDTH + 30)
+    height = Math.max(height, item.y + TOPOLOGY_NODE_HEIGHT + 30)
   }
-  if (adx >= ady) {
-    const lead = (adx - ady) / 2
-    const x1 = from.x + sx * lead
-    const x2 = x1 + sx * ady
-    return {
-      path: `M ${from.x} ${from.y} L ${x1} ${from.y} L ${x2} ${to.y} L ${to.x} ${to.y}`,
-      labelX: (x1 + x2) / 2,
-      labelY: (from.y + to.y) / 2 - 9,
-      bends: [{ x: x1, y: from.y }, { x: x2, y: to.y }],
-    }
+  for (const group of layoutGroups.value) {
+    width = Math.max(width, group.x + group.width + 24)
+    height = Math.max(height, group.y + group.height + 24)
   }
-  const lead = (ady - adx) / 2
-  const y1 = from.y + sy * lead
-  const y2 = y1 + sy * adx
-  return {
-    path: `M ${from.x} ${from.y} L ${from.x} ${y1} L ${to.x} ${y2} L ${to.x} ${to.y}`,
-    labelX: (from.x + to.x) / 2 + 10,
-    labelY: (y1 + y2) / 2,
-    bends: [{ x: from.x, y: y1 }, { x: to.x, y: y2 }],
-  }
-}
+  return { width, height }
+})
 
-const edgeLines = computed(() => edges.value.map((edge) => {
-  const source = nodeCenters.value.get(edge.sourceNodeId)
-  const target = nodeCenters.value.get(edge.targetNodeId)
+const edgeLines = computed(() => sheetEdges.value.map((edge) => {
+  const source = nodeLayout.value.find((item) => item.node.id === edge.sourceNodeId)
+  const target = nodeLayout.value.find((item) => item.node.id === edge.targetNodeId)
   if (!source || !target) return null
-  const route = octilinearRoute(source, target)
+  const obstacles = [
+    ...nodeLayout.value
+      .filter((item) => item.node.id !== edge.sourceNodeId && item.node.id !== edge.targetNodeId)
+      .map((item) => nodeRect({ x: item.x, y: item.y })),
+    ...layoutGroups.value.map((group) => ({
+      x: group.x,
+      y: group.y,
+      width: group.width,
+      height: group.headerHeight,
+    })),
+  ]
+  const route = orthogonalRoute(
+    nodeRect({ x: source.x, y: source.y }),
+    nodeRect({ x: target.x, y: target.y }),
+    obstacles,
+    canvasSize.value,
+  )
+  const sourceGroup = nodeGroup.value.get(edge.sourceNodeId)
+  const targetGroup = nodeGroup.value.get(edge.targetNodeId)
   return {
     edge,
     path: route.path,
@@ -211,38 +237,22 @@ const edgeLines = computed(() => edges.value.map((edge) => {
     my: route.labelY,
     color: relationColors[edge.relationType] || relationColors.CUSTOM,
     dashed: edge.relationType === 'DEPENDENCY' || edge.relationType === 'EVIDENCE',
+    crossGroup: Boolean(sourceGroup && targetGroup && sourceGroup.id !== targetGroup.id),
   }
 }).filter((item): item is NonNullable<typeof item> => Boolean(item)))
 
 function nodeAccent(nodeId: string) {
+  const group = nodeGroup.value.get(nodeId)
+  if (group) return group.color
   const edge = edges.value.find((item) => item.sourceNodeId === nodeId || item.targetNodeId === nodeId)
   return edge ? (relationColors[edge.relationType] || relationColors.CUSTOM) : '#9aa49a'
 }
 
 async function autoArrange() {
-  if (!canManage.value || !nodes.value.length) return
-  const layout = computeAutoPositions()
-  for (const node of nodes.value) {
-    if (layout[node.id]) positions[node.id] = layout[node.id]
-  }
+  if (!canManage.value || !sheetNodes.value.length) return
+  for (const id of Object.keys(manualPositions)) delete manualPositions[id]
   await saveLayout()
-  ElMessage.success('已按地铁线路图 / PCB 走线风格自动排布')
-}
-
-function syncPositions() {
-  const current = graph.value?.nodes || []
-  const known = new Set(current.map((item) => item.id))
-  for (const node of current) {
-    if (positions[node.id]) continue
-    if (typeof node.layoutX === 'number' && typeof node.layoutY === 'number') {
-      positions[node.id] = { x: node.layoutX, y: node.layoutY }
-    } else {
-      positions[node.id] = autoLayout.value[node.id] || { x: 24, y: 58 }
-    }
-  }
-  for (const key of Object.keys(positions)) {
-    if (!known.has(key)) delete positions[key]
-  }
+  ElMessage.success('已重新整理闭包分组并生成避障正交走线')
 }
 
 function nodeName(id: string) {
@@ -262,6 +272,11 @@ function statusTagType(value: string) {
 
 function scenarioName(id: string) {
   return scenarios.value.find((item) => item.id === id)?.name || id
+}
+
+function nodeScenarioLabel(nodeId: string) {
+  const owner = scenarios.value.find((scenario) => scenario.nodeIds.includes(nodeId))
+  return owner?.name || '未归类资产'
 }
 
 function telemetryValue(point: { latest?: { value: unknown; observedAt: string; quality: string }; unit: string }) {
@@ -288,14 +303,28 @@ async function loadGraph(quiet = false) {
     const query = siteId.value ? `?siteId=${encodeURIComponent(siteId.value)}` : ''
     const data = await api<TopologyGraph>(`/api/topology/graph${query}`)
     graph.value = data
-    syncPositions()
-    if (selectedNodeId.value && !data.nodes.some((item) => item.id === selectedNodeId.value)) {
+    if (activeSheetId.value.startsWith('scenario:')) {
+      const scenarioId = activeSheetId.value.slice('scenario:'.length)
+      if (!data.scenarios.some((scenario) => scenario.id === scenarioId)) {
+        activeSheetId.value = 'overview'
+        selectedScenarioId.value = ''
+      }
+    }
+    if (activeSheetId.value === 'unassigned') {
+      const assigned = new Set(data.scenarios.flatMap((scenario) => scenario.nodeIds))
+      if (!data.nodes.some((node) => !assigned.has(node.id))) activeSheetId.value = 'overview'
+    }
+    const known = new Set(data.nodes.map((node) => node.id))
+    for (const id of Object.keys(manualPositions)) {
+      if (!known.has(id)) delete manualPositions[id]
+    }
+    if (selectedNodeId.value && !sheetNodeIds.value.has(selectedNodeId.value)) {
       selectedNodeId.value = ''
       preview.value = null
     } else if (selectedNodeId.value) {
       void loadPreview(selectedNodeId.value, true)
     }
-    if (selectedEdgeId.value && !data.edges.some((item) => item.id === selectedEdgeId.value)) selectedEdgeId.value = ''
+    if (selectedEdgeId.value && !sheetEdges.value.some((item) => item.id === selectedEdgeId.value)) selectedEdgeId.value = ''
     if (selectedScenarioId.value && !data.scenarios.some((item) => item.id === selectedScenarioId.value)) {
       selectedScenarioId.value = ''
     }
@@ -321,6 +350,10 @@ async function loadPreview(nodeId: string, quiet = false) {
 }
 
 function selectNode(nodeId: string) {
+  if (!sheetNodeIds.value.has(nodeId)) {
+    const owner = scenarios.value.find((scenario) => scenario.nodeIds.includes(nodeId))
+    selectSheet(owner ? `scenario:${owner.id}` : 'unassigned')
+  }
   selectedEdgeId.value = ''
   selectedNodeId.value = nodeId
   playlistUrl.value = ''
@@ -335,8 +368,30 @@ function selectEdge(edgeId: string) {
   playlistUrl.value = ''
 }
 
+function selectSheet(sheetId: string) {
+  if (sheetId.startsWith('scenario:')) {
+    const scenarioId = sheetId.slice('scenario:'.length)
+    if (!scenarios.value.some((scenario) => scenario.id === scenarioId)) return
+    activeSheetId.value = sheetId
+    selectedScenarioId.value = scenarioId
+  } else {
+    activeSheetId.value = sheetId
+    selectedScenarioId.value = ''
+  }
+  selectedNodeId.value = ''
+  selectedEdgeId.value = ''
+  preview.value = null
+  playlistUrl.value = ''
+  for (const id of Object.keys(manualPositions)) delete manualPositions[id]
+}
+
 function selectScenario(scenarioId: string) {
-  selectedScenarioId.value = selectedScenarioId.value === scenarioId ? '' : scenarioId
+  selectSheet(`scenario:${scenarioId}`)
+}
+
+function focusBoundaryEdge(edge: TopologyEdge) {
+  selectSheet('overview')
+  selectedEdgeId.value = edge.id
 }
 
 function clearSelection() {
@@ -351,7 +406,8 @@ function onNodePointerDown(event: PointerEvent, node: TopologyNode) {
   if (event.button !== 0) return
   const target = event.target as HTMLElement | null
   if (target?.closest('button')) return
-  const pos = positions[node.id] || { x: 0, y: 0 }
+  const current = nodeLayout.value.find((item) => item.node.id === node.id)
+  const pos = current ? { x: current.x, y: current.y } : { x: 0, y: 0 }
   dragging = {
     nodeId: node.id, startX: event.clientX, startY: event.clientY,
     originX: pos.x, originY: pos.y, moved: false,
@@ -365,7 +421,10 @@ function onPointerMove(event: PointerEvent) {
   const dx = event.clientX - dragging.startX
   const dy = event.clientY - dragging.startY
   if (Math.abs(dx) + Math.abs(dy) > 4) dragging.moved = true
-  positions[dragging.nodeId] = { x: Math.max(8, dragging.originX + dx), y: Math.max(8, dragging.originY + dy) }
+  manualPositions[dragging.nodeId] = {
+    x: Math.max(8, dragging.originX + dx),
+    y: Math.max(8, dragging.originY + dy),
+  }
 }
 
 function onPointerUp() {
@@ -380,10 +439,10 @@ function onPointerUp() {
 
 async function saveLayout() {
   if (!canManage.value) return
-  const payload = nodes.value.map((node) => ({
-    nodeId: node.id,
-    layoutX: positions[node.id]?.x ?? 0,
-    layoutY: positions[node.id]?.y ?? 0,
+  const payload = nodeLayout.value.map((item) => ({
+    nodeId: item.node.id,
+    layoutX: item.x,
+    layoutY: item.y,
   }))
   if (!payload.length) return
   try {
@@ -418,7 +477,7 @@ const nodeForm = reactive({
 
 function openCreateNode() {
   Object.assign(nodeForm, {
-    nodeId: '', siteId: siteId.value, areaId: '', nodeKind: 'SENSOR', refType: 'VIRTUAL',
+    nodeId: '', siteId: siteId.value, areaId: activeScenario.value?.areaId || '', nodeKind: 'SENSOR', refType: 'VIRTUAL',
     refId: '', displayName: '', protocol: '', previewMode: 'NONE', remark: '',
   })
   nodeMode.value = 'create'
@@ -449,7 +508,8 @@ async function saveNode() {
   saving.value = true
   try {
     if (nodeMode.value === 'create') {
-      await api('/api/topology/nodes', {
+      const targetScenario = activeScenario.value
+      const created = await api<{ nodeId: string }>('/api/topology/nodes', {
         method: 'post',
         data: {
           siteId: nodeForm.siteId, areaId: nodeForm.areaId, nodeKind: nodeForm.nodeKind,
@@ -458,6 +518,23 @@ async function saveNode() {
           previewMode: nodeForm.previewMode, remark: nodeForm.remark,
         },
       })
+      if (targetScenario && created.nodeId) {
+        try {
+          await api(`/api/scenarios/${encodeURIComponent(targetScenario.id)}`, {
+            method: 'put',
+            data: {
+              siteId: targetScenario.siteId,
+              areaId: targetScenario.areaId,
+              name: targetScenario.name,
+              color: targetScenario.color,
+              remark: targetScenario.remark,
+              nodeIds: [...new Set([...targetScenario.nodeIds, created.nodeId])],
+            },
+          })
+        } catch (error) {
+          ElMessage.warning(`节点已创建，但加入当前闭包失败：${errorMessage(error)}`)
+        }
+      }
       ElMessage.success('拓扑节点已创建')
     } else {
       await api(`/api/topology/nodes/${encodeURIComponent(nodeForm.nodeId)}`, {
@@ -580,8 +657,12 @@ async function saveScenario() {
       color: scenarioForm.color, remark: scenarioForm.remark, nodeIds: scenarioForm.nodeIds,
     }
     if (scenarioMode.value === 'create') {
-      await api('/api/scenarios', { method: 'post', data: payload })
+      const created = await api<{ scenarioId: string }>('/api/scenarios', { method: 'post', data: payload })
       ElMessage.success('场景闭包已创建')
+      scenarioDialog.value = false
+      await loadGraph(true)
+      selectSheet(`scenario:${created.scenarioId}`)
+      return
     } else {
       await api(`/api/scenarios/${encodeURIComponent(scenarioForm.scenarioId)}`, { method: 'put', data: payload })
       ElMessage.success('场景闭包已更新')
@@ -606,6 +687,7 @@ async function disableScenario(item: TopologyScenario) {
   try {
     await api(`/api/scenarios/${encodeURIComponent(item.id)}/disable`, { method: 'post' })
     if (selectedScenarioId.value === item.id) selectedScenarioId.value = ''
+    if (activeSheetId.value === `scenario:${item.id}`) activeSheetId.value = 'overview'
     ElMessage.success('场景已停用')
     await loadGraph(true)
   } catch (error) {
@@ -1034,9 +1116,76 @@ onBeforeUnmount(() => {
         <el-button v-if="canConnectorView" :icon="Cpu" @click="openConnectorDialog">连接器</el-button>
         <el-button v-if="canManage" :icon="Download" @click="exportNetwork">导出配置</el-button>
         <el-button v-if="canManage" :icon="Upload" @click="triggerImport">导入配置</el-button>
-        <el-button v-if="canManage" :icon="Aim" @click="autoArrange">自动排布</el-button>
+        <el-button v-if="canManage" :icon="Aim" @click="autoArrange">重排闭包</el-button>
         <el-button :icon="Refresh" @click="loadGraph()">刷新</el-button>
         <input ref="importInput" class="topology-import-input" type="file" accept="application/json,.json" @change="onImportFile" />
+      </div>
+    </section>
+
+    <section class="panel topology-workbook" data-testid="topology-workbook">
+      <div class="topology-sheet-tabs" role="tablist" aria-label="设备网络逻辑分表">
+        <button
+          type="button"
+          class="topology-sheet-tab"
+          :class="{ active: activeSheetId === 'overview' }"
+          role="tab"
+          :aria-selected="activeSheetId === 'overview'"
+          data-sheet-id="overview"
+          @click="selectSheet('overview')"
+        >
+          <el-icon><Grid /></el-icon>
+          <span>全局总览</span>
+          <small>{{ nodes.length }}</small>
+        </button>
+        <button
+          v-for="item in scenarios"
+          :key="item.id"
+          type="button"
+          class="topology-sheet-tab topology-sheet-tab--scenario"
+          :class="{ active: activeSheetId === `scenario:${item.id}` }"
+          :style="{ '--sheet-color': item.color }"
+          role="tab"
+          :aria-selected="activeSheetId === `scenario:${item.id}`"
+          :data-sheet-id="`scenario:${item.id}`"
+          @click="selectScenario(item.id)"
+        >
+          <i />
+          <span>{{ item.name }}</span>
+          <small>{{ item.nodeIds.length }}</small>
+        </button>
+        <button
+          v-if="unassignedNodes.length"
+          type="button"
+          class="topology-sheet-tab topology-sheet-tab--unassigned"
+          :class="{ active: activeSheetId === 'unassigned' }"
+          role="tab"
+          :aria-selected="activeSheetId === 'unassigned'"
+          data-sheet-id="unassigned"
+          @click="selectSheet('unassigned')"
+        >
+          <el-icon><Connection /></el-icon>
+          <span>未归类资产</span>
+          <small>{{ unassignedNodes.length }}</small>
+        </button>
+        <button v-if="canManage" type="button" class="topology-sheet-add" @click="openCreateScenario">
+          <el-icon><Plus /></el-icon>
+          <span>新建闭包分表</span>
+        </button>
+      </div>
+      <div class="topology-sheet-summary" :style="{ '--sheet-color': activeSheetColor }">
+        <div class="topology-sheet-summary-title">
+          <i />
+          <div>
+            <b>{{ activeSheetTitle }}</b>
+            <small>{{ activeSheetId === 'overview' ? '工作簿总表' : activeScenario ? '场景闭包分表' : '未归类资产分表' }}</small>
+          </div>
+        </div>
+        <p>{{ activeSheetDescription }}</p>
+        <div class="topology-sheet-summary-stats">
+          <span><b>{{ sheetNodes.length }}</b> 节点</span>
+          <span><b>{{ sheetEdges.length }}</b> 表内关联</span>
+          <span><b>{{ boundaryEdges.length }}</b> 跨表边界</span>
+        </div>
       </div>
     </section>
 
@@ -1044,8 +1193,8 @@ onBeforeUnmount(() => {
       <section class="panel topology-canvas-panel">
         <div class="panel-head">
           <div>
-            <span>网络视图</span>
-            <small>拖动节点调整布局 · 点击节点查看视频/遥测预览 · 场景闭包以高亮表示</small>
+            <span>网络视图 · {{ activeSheetTitle }}</span>
+            <small>自动布局：{{ layoutGroups.length }} 个分组 · 场景闭包优先成组 · 未归类资产按连通分量拆分 · 连线避障正交走线 · 手机在画布内滑动查看</small>
           </div>
           <div class="topology-legend topology-relation-legend">
             <span v-for="(color, key) in relationColors" :key="key">
@@ -1054,7 +1203,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="!nodes.length" class="topology-empty">
+        <div v-if="!sheetNodes.length" class="topology-empty">
           <el-icon :size="40"><Connection /></el-icon>
           <b>当前场所还没有拓扑节点</b>
           <p>通过“新增节点”登记设备、传感器、PLC 或网关，或使用“导入配置”恢复整套设备网络。旧设备列表已移除，设备网络统一由拓扑与配置导入导出管理。</p>
@@ -1066,17 +1215,47 @@ onBeforeUnmount(() => {
 
         <div v-else class="topology-canvas-scroll">
           <div class="topology-canvas" :style="{ width: `${canvasSize.width}px`, height: `${canvasSize.height}px` }">
+            <div
+              v-for="group in layoutGroups"
+              :key="group.id"
+              class="topology-closure"
+              :class="{
+                'topology-closure--unassigned': group.kind === 'UNASSIGNED',
+                active: Boolean(group.scenarioId && group.scenarioId === selectedScenarioId),
+              }"
+              :style="{
+                left: `${group.x}px`,
+                top: `${group.y}px`,
+                width: `${group.width}px`,
+                height: `${group.height}px`,
+                '--closure-color': group.color,
+              }"
+              :data-group-id="group.id"
+              :data-testid="group.kind === 'SCENARIO' ? 'topology-closure' : 'topology-unassigned-group'"
+              @click.stop="group.scenarioId && selectScenario(group.scenarioId)"
+            >
+              <div class="topology-closure-head">
+                <span>
+                  <i />
+                  {{ group.name }}
+                </span>
+                <small>{{ group.nodeIds.length }} 节点</small>
+              </div>
+              <span v-if="group.kind === 'UNASSIGNED'" class="topology-closure-hint">未声明场景 · 按连通关系独立成组</span>
+            </div>
+
             <svg class="topology-edges" :width="canvasSize.width" :height="canvasSize.height" aria-hidden="true">
               <g
                 v-for="line in edgeLines"
                 :key="line.edge.id"
                 class="topology-edge-group"
                 :class="{ selected: line.edge.id === selectedEdgeId }"
+                :data-edge-id="line.edge.id"
                 @click.stop="selectEdge(line.edge.id)"
               >
                 <path :d="line.path" class="topology-edge-hit" />
                 <path :d="line.path" class="topology-trace-shadow" />
-                <path :d="line.path" class="topology-edge-line" :class="{ dashed: line.dashed }" :style="{ stroke: line.color }" />
+                <path :d="line.path" class="topology-edge-line" :class="{ dashed: line.dashed, 'cross-group': line.crossGroup }" :style="{ stroke: line.color }" />
                 <circle v-for="(point, index) in line.bends" :key="`${line.edge.id}-via-${index}`" :cx="point.x" :cy="point.y" r="3.4" class="topology-edge-via" :style="{ fill: line.color }" />
                 <text :x="line.mx" :y="line.my" class="topology-edge-label" :style="{ fill: line.color }" text-anchor="middle">
                   {{ relationLabels[line.edge.relationType] || line.edge.relationType }}
@@ -1094,6 +1273,8 @@ onBeforeUnmount(() => {
                 'scenario-dim': scenarioHighlight.size > 0 && !scenarioHighlight.has(item.node.id),
               }"
               :style="{ left: `${item.x}px`, top: `${item.y}px`, '--node-accent': nodeAccent(item.node.id) }"
+              :data-node-id="item.node.id"
+              :data-group-id="nodeGroup.get(item.node.id)?.id || ''"
               role="button"
               tabindex="0"
               :aria-label="`${nodeKindLabels[item.node.nodeKind] || item.node.nodeKind} ${item.node.displayName}`"
@@ -1114,6 +1295,22 @@ onBeforeUnmount(() => {
                 {{ previewModeLabels[item.node.previewMode] }}
               </span>
             </div>
+          </div>
+        </div>
+
+        <div v-if="boundaryEdges.length" class="topology-boundary-strip">
+          <div class="topology-boundary-head">
+            <b>跨表边界关联</b>
+            <span>{{ boundaryEdges.length }} 条 · 当前分表不绘制，点击回到总览定位</span>
+          </div>
+          <div class="topology-boundary-list">
+            <button v-for="edge in boundaryEdges" :key="edge.id" type="button" class="topology-boundary-item" @click="focusBoundaryEdge(edge)">
+              <i :style="{ background: relationColors[edge.relationType] || relationColors.CUSTOM }" />
+              <div>
+                <b>{{ nodeName(edge.sourceNodeId) }} → {{ nodeName(edge.targetNodeId) }}</b>
+                <small>{{ relationLabels[edge.relationType] || edge.relationType }} · {{ nodeScenarioLabel(edge.sourceNodeId) }} ↔ {{ nodeScenarioLabel(edge.targetNodeId) }}</small>
+              </div>
+            </button>
           </div>
         </div>
       </section>
@@ -1247,26 +1444,37 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <div class="panel-head">
-            <div><span>网络总览</span><small>{{ graph?.generatedAt ? formatDateTime(graph.generatedAt) : '等待加载' }}</small></div>
-            <el-tag effect="plain">{{ scenarios.length }} 场景</el-tag>
+            <div>
+              <span>{{ activeSheetId === 'overview' ? '网络总览' : '分表总览' }}</span>
+              <small>{{ activeSheetId === 'overview' ? (graph?.generatedAt ? formatDateTime(graph.generatedAt) : '等待加载') : activeSheetTitle }}</small>
+            </div>
+            <el-tag effect="plain">{{ activeSheetId === 'overview' ? `${scenarios.length} 场景` : `${sheetNodes.length} 节点` }}</el-tag>
           </div>
           <div class="topology-inspector-body">
             <div class="topology-stat-grid">
-              <div><span>节点</span><b>{{ nodes.length }}</b></div>
-              <div><span>关联</span><b>{{ edges.length }}</b></div>
-              <div><span>场景闭包</span><b>{{ scenarios.length }}</b></div>
-              <div><span>连接器</span><b>{{ connectors.length }}</b></div>
+              <template v-if="activeSheetId === 'overview'">
+                <div><span>节点</span><b>{{ nodes.length }}</b></div>
+                <div><span>关联</span><b>{{ edges.length }}</b></div>
+                <div><span>场景闭包</span><b>{{ scenarios.length }}</b></div>
+                <div><span>连接器</span><b>{{ connectors.length }}</b></div>
+              </template>
+              <template v-else>
+                <div><span>本表节点</span><b>{{ sheetNodes.length }}</b></div>
+                <div><span>表内关联</span><b>{{ sheetEdges.length }}</b></div>
+                <div><span>跨表边界</span><b>{{ boundaryEdges.length }}</b></div>
+                <div><span>关联闭包</span><b>{{ activeScenario?.linkedScenarioIds?.length || 0 }}</b></div>
+              </template>
             </div>
 
             <section class="topology-subsection">
-              <div class="topology-subhead"><b>场景闭包</b><span>点击高亮成员</span></div>
+              <div class="topology-subhead"><b>场景闭包分表</b><span>点击切换分表</span></div>
               <div v-if="!scenarios.length" class="topology-hint">尚未建立场景闭包。场景用于把关联节点组成一个工艺/运维闭包，并支持闭包之间建立关联。</div>
               <button
                 v-for="item in scenarios"
                 :key="item.id"
                 type="button"
                 class="topology-scenario-item"
-                :class="{ active: item.id === selectedScenarioId }"
+                :class="{ active: activeSheetId === `scenario:${item.id}` }"
                 @click="selectScenario(item.id)"
               >
                 <i :style="{ background: item.color }" />
@@ -1275,7 +1483,7 @@ onBeforeUnmount(() => {
                   <small>{{ item.nodeIds.length }} 个节点<template v-if="item.linkedScenarioIds?.length"> · 关联 {{ item.linkedScenarioIds.length }} 个场景</template></small>
                   <p v-if="item.remark">{{ item.remark }}</p>
                 </div>
-                <el-tag size="small" effect="plain">{{ item.id === selectedScenarioId ? '高亮中' : '查看' }}</el-tag>
+                <el-tag size="small" effect="plain">{{ activeSheetId === `scenario:${item.id}` ? '当前分表' : '打开' }}</el-tag>
               </button>
               <div v-if="selectedScenario && canManage" class="topology-inspector-actions">
                 <el-button size="small" :icon="EditPen" @click="openEditScenario(selectedScenario)">编辑场景</el-button>

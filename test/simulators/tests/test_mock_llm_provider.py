@@ -7,6 +7,7 @@ import pytest
 from simulators.mock_llm_provider import (
     MAX_LLM_CONTENT_BYTES,
     MockProviderError,
+    build_mock_incident_assist,
     build_mock_report,
     completion_exchange,
     completion_payload,
@@ -30,6 +31,22 @@ def test_extract_prompt_supports_both_provider_modes() -> None:
         == "chat prompt"
     )
     assert extract_prompt({"input": "responses prompt"}, "/v1/responses") == "responses prompt"
+
+
+
+def test_build_mock_incident_assist_returns_single_paragraph() -> None:
+    context = {
+        "incident": {
+            "incidentId": "inc-1",
+            "relatedNodes": [{"id": "n1"}],
+            "relatedScenarios": [{"id": "s1"}],
+        }
+    }
+    prompt = "incident-assist-llm/v1 CONTEXT_BEGIN\n" + json.dumps(context) + "\nCONTEXT_END"
+    payload = build_mock_incident_assist(prompt)
+    assert payload["schemaVersion"] == "incident-assist-llm/v1"
+    assert isinstance(payload["advice"], str) and "。" in payload["advice"]
+    assert "\n" not in payload["advice"]
 
 
 def test_build_mock_report_uses_snapshot_fact() -> None:

@@ -250,6 +250,68 @@ def _login(client: httpx.Client, username: str, password: str) -> str:
     return csrf
 
 
+def _seed_device_network(client: httpx.Client, headers: dict[str, str]) -> None:
+    """Create a diverse device network through the public topology API.
+
+    The demo is intentionally independent of simulator secrets: Source nodes
+    reference already registered Sources, and every edge carries a business
+    relation used by the AI topology reasoning path.
+    """
+    node_specs = [
+        ("node-source-chem-gas-reactor-1", "SENSOR", "SOURCE", "chem-gas-reactor-1", "反应釜区气体监测", "反应釜区可燃/有毒气体监测"),
+        ("node-source-chem-gas-tank-farm", "SENSOR", "SOURCE", "chem-gas-tank-farm", "储罐区可燃气体监测", "储罐区可燃气体监测"),
+        ("node-source-chem-process-reactor-1", "SENSOR", "SOURCE", "chem-process-reactor-1", "反应釜区工艺过程监测", "反应釜温度、压力、流量、液位与 pH"),
+        ("node-source-chem-process-pipeline", "SENSOR", "SOURCE", "chem-process-pipeline", "管廊工艺管线监测", "管廊工艺管线压力、流量与 pH"),
+        ("node-source-chem-equipment-compressor-1", "PLC", "SOURCE", "chem-equipment-compressor-1", "压缩机房设备监测", "压缩机振动、电流与转速"),
+        ("node-source-chem-equipment-pump-1", "PLC", "SOURCE", "chem-equipment-pump-1", "污水处理区泵组监测", "泵组振动、电流与阀门状态"),
+        ("node-source-chem-env-loading-area", "SENSOR", "SOURCE", "chem-env-loading-area", "装卸区环境监测", "装卸区温湿度与风速"),
+        ("node-source-chem-status-gateway-1", "GATEWAY", "SOURCE", "chem-status-gateway-1", "装卸区边缘网关状态", "网关供电、信号与心跳"),
+    ]
+    for node_id, kind, ref_type, ref_id, name, remark in node_specs:
+        payload = {
+            "nodeId": node_id, "siteId": SITE_ID, "areaId": AREA_ID,
+            "nodeKind": kind, "refType": ref_type, "refId": ref_id,
+            "displayName": name, "protocol": "factoryguard-demo",
+            "previewMode": "TELEMETRY", "status": "ONLINE", "remark": remark,
+        }
+        response = client.post("/api/topology/nodes", headers=headers, json=payload)
+        if response.status_code not in (200, 201, 409):
+            _json_object(response, f"create topology node {node_id}")
+    edge_specs = [
+        ("edge-react-gas-process", "node-source-chem-gas-reactor-1", "node-source-chem-process-reactor-1", "PROCESS", "同一反应釜的气体与工艺过程监测，用于交叉验证"),
+        ("edge-react-gas-tank", "node-source-chem-gas-reactor-1", "node-source-chem-gas-tank-farm", "PROCESS", "反应釜与储罐区气体扩散关联"),
+        ("edge-process-pipeline", "node-source-chem-process-reactor-1", "node-source-chem-process-pipeline", "PROCESS", "反应釜与管廊工艺管线上下游关联"),
+        ("edge-compressor-process", "node-source-chem-equipment-compressor-1", "node-source-chem-process-pipeline", "DEPENDENCY", "压缩机为管廊工艺提供输送动力"),
+        ("edge-pump-process", "node-source-chem-equipment-pump-1", "node-source-chem-process-pipeline", "DEPENDENCY", "泵组与管廊工艺循环相关"),
+        ("edge-loading-env", "node-source-chem-env-loading-area", "node-source-chem-status-gateway-1", "PHYSICAL", "装卸区环境监测接入边缘网关"),
+        ("edge-gas-loading", "node-source-chem-gas-tank-farm", "node-source-chem-env-loading-area", "CO_LOCATED", "储罐区与装卸区共址风险关联"),
+    ]
+    for edge_index, (edge_id, source, target, relation, remark) in enumerate(edge_specs):
+        payload = {
+            "edgeId": "", "siteId": SITE_ID, "sourceNodeId": source,
+            "targetNodeId": target, "relationType": relation, "direction": "UNDIRECTED", "remark": remark,
+        }
+        response = client.post("/api/topology/edges", headers=headers, json=payload)
+        if response.status_code not in (200, 201, 409):
+            _json_object(response, f"create topology edge {edge_id}")
+    scenario_specs = [
+        ("scenario-reactor", "反应釜工艺闭包", "#2f7d6d", "反应釜、工艺过程与气体监测构成核心工艺闭包",
+         ["node-source-chem-gas-reactor-1", "node-source-chem-process-reactor-1", "node-source-chem-process-pipeline", "node-source-chem-equipment-compressor-1"]),
+        ("scenario-storage", "储运装卸闭包", "#4d7c9a", "储罐区、装卸区环境与边缘网关构成储运装卸闭包",
+         ["node-source-chem-gas-tank-farm", "node-source-chem-env-loading-area", "node-source-chem-status-gateway-1"]),
+        ("scenario-utility", "污水处理与公用工程闭包", "#c98a2b", "泵组与污水处理工艺运行状态",
+         ["node-source-chem-equipment-pump-1"]),
+    ]
+    for scenario_id, name, color, remark, node_ids in scenario_specs:
+        scenario_payload: dict[str, Any] = {
+            "siteId": SITE_ID, "areaId": AREA_ID,
+            "name": name, "color": color, "remark": remark, "nodeIds": node_ids,
+        }
+        response = client.post("/api/scenarios", headers=headers, json=scenario_payload)
+        if response.status_code not in (200, 201, 409):
+            _json_object(response, f"create scenario {scenario_id}")
+
+
 def _setup(client: httpx.Client, csrf: str) -> None:
     headers = {"X-CSRF-Token": csrf}
     for source_type, manifest in SOURCE_TYPES.items():
@@ -299,6 +361,7 @@ def _setup(client: httpx.Client, csrf: str) -> None:
         if response.status_code == 409:
             continue
         _json_object(response, f"create risk rule {rule['ruleId']}")
+    _seed_device_network(client, headers)
 
 
 def _values_for(source_id: str, tick: int, scenario: str) -> list[dict[str, Any]]:

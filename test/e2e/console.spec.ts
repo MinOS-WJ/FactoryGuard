@@ -192,6 +192,66 @@ async function expectNoHorizontalOverflow(page: Page) {
     .toBe(true)
 }
 
+async function expectTopologyLayoutSane(page: Page) {
+  const layout = await page.evaluate(() => {
+    const nodes = [...document.querySelectorAll<HTMLElement>('.topology-node')].map((element) => {
+      const rect = element.getBoundingClientRect()
+      return {
+        id: element.dataset.nodeId || '',
+        groupId: element.dataset.groupId || '',
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+      }
+    })
+    const groups = [...document.querySelectorAll<HTMLElement>('[data-testid="topology-closure"], [data-testid="topology-unassigned-group"]')]
+      .map((element) => {
+        const rect = element.getBoundingClientRect()
+        return {
+          id: element.dataset.groupId || '',
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+        }
+      })
+    return { nodes, groups }
+  })
+
+  expect(layout.nodes.length).toBeGreaterThan(0)
+  expect(layout.nodes.every((node) => node.groupId)).toBe(true)
+  expect(layout.groups.length).toBeGreaterThan(0)
+  for (let left = 0; left < layout.nodes.length; left += 1) {
+    for (let right = left + 1; right < layout.nodes.length; right += 1) {
+      const a = layout.nodes[left]
+      const b = layout.nodes[right]
+      const overlapWidth = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+      const overlapHeight = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+      expect(overlapWidth > 2 && overlapHeight > 2, `${a.id} overlaps ${b.id}`).toBe(false)
+    }
+  }
+  for (let left = 0; left < layout.groups.length; left += 1) {
+    for (let right = left + 1; right < layout.groups.length; right += 1) {
+      const a = layout.groups[left]
+      const b = layout.groups[right]
+      const overlapWidth = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+      const overlapHeight = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+      expect(overlapWidth > 2 && overlapHeight > 2, `${a.id} overlaps ${b.id}`).toBe(false)
+    }
+  }
+  const groups = new Map(layout.groups.map((group) => [group.id, group]))
+  for (const node of layout.nodes) {
+    const group = groups.get(node.groupId)
+    expect(group, `missing layout group for ${node.id}`).toBeTruthy()
+    if (!group) continue
+    expect(node.left).toBeGreaterThanOrEqual(group.left - 2)
+    expect(node.top).toBeGreaterThanOrEqual(group.top - 2)
+    expect(node.right).toBeLessThanOrEqual(group.right + 2)
+    expect(node.bottom).toBeLessThanOrEqual(group.bottom + 2)
+  }
+}
+
 async function videoTime(video: ReturnType<Page['locator']>): Promise<number> {
   return video.evaluate((element) => (element as HTMLVideoElement).currentTime)
 }
@@ -799,8 +859,19 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expectNavigation(page, '设备网络', '/devices')
   await expect(page.getByText('设备网络拓扑')).toBeVisible()
   await expect(page.locator('.topology-node').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: '自动排布' })).toBeVisible()
+  await expect(page.getByTestId('topology-workbook')).toBeVisible()
+  await expect(page.getByRole('button', { name: '重排闭包' })).toBeVisible()
+  await expectTopologyLayoutSane(page)
   await captureReviewScreenshot(page, 'devices')
+  const scenarioSheet = page.locator('.topology-sheet-tab--scenario').first()
+  if (await scenarioSheet.count()) {
+    await scenarioSheet.click()
+    await expect(page.locator('.topology-sheet-tab.active')).toHaveAttribute('data-sheet-id', /^scenario:/)
+    await expect(page.locator('.topology-node').first()).toBeVisible()
+    await expectTopologyLayoutSane(page)
+    await captureReviewScreenshot(page, 'devices-closure-sheet')
+    await page.locator('.topology-sheet-tab[data-sheet-id="overview"]').click()
+  }
   await page.locator('.topology-node').first().click()
   await expect(page.locator('.topology-inspector')).toContainText('节点预览')
   await captureReviewScreenshot(page, 'devices-node-preview', { fullPage: false, scrollToTop: false })
@@ -824,6 +895,8 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.locator('.incident-hero')).toBeVisible()
   await expect(page.getByText('AI 事件摘要与处置意见')).toBeVisible()
   await expect(page.getByText('处置建议', { exact: true })).toBeVisible()
+  await expect(page.locator('.incident-assist-advice p')).toBeVisible()
+  await expect(page.locator('.incident-hypothesis-list')).toHaveCount(0)
   await captureReviewScreenshot(page, 'incident-detail')
   await expectNavigation(page, '运维监控', '/ops')
   await expect(page.getByText('8 个进程')).toBeVisible()

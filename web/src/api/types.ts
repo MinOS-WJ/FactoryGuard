@@ -337,6 +337,36 @@ export interface TopologyTelemetryPoint {
   latest?: { value: unknown; observedAt: string; quality: string }
 }
 
+export interface TelemetrySource {
+  sourceId: string
+  sourceType: string
+  sourceTypeVersion: number
+  displayName: string
+  siteId: string
+  siteName: string
+  areaId: string
+  areaName: string
+  enabled: boolean
+  points: TopologyTelemetryPoint[]
+  health?: Record<string, unknown>
+}
+
+export interface TelemetrySample {
+  id: string
+  sourceId: string
+  sourcePointId: string
+  pointCode: string
+  valueType: string
+  numericValue?: number | null
+  textValue?: string | null
+  booleanValue?: boolean | null
+  unit?: string
+  quality: string
+  observedAt: string
+  receivedAt: string
+  sequence?: number
+}
+
 export interface TopologyPreview {
   node: TopologyNode
   permissions: { video: boolean; telemetry: boolean }
@@ -475,8 +505,13 @@ export interface IncidentAssist {
     publishedAt: string
     riskLevel: string
   }
-  suggestions: IncidentAssistSuggestion[]
-  hypotheses: IncidentAssistHypothesis[]
+  advice: {
+    text: string
+    source: 'llm' | 'rules' | string
+    generatedBy?: 'llm' | 'rules' | string
+  }
+  suggestions?: IncidentAssistSuggestion[]
+  hypotheses?: IncidentAssistHypothesis[]
   citations: AgentCitation[]
   relatedEvents: IncidentAssistEvent[]
   relatedNodes: IncidentAssistNode[]
