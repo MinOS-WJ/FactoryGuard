@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { DocumentChecked, Lock, Refresh, Setting, Timer } from '@element-plus/icons-vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
-import type { AgentDialogue, AgentEventBrief, AgentProviderConfig, AgentReport, AgentReportListItem } from '../api/types'
+import type { AgentCoverage, AgentDialogue, AgentEventBrief, AgentProviderConfig, AgentReport, AgentReportListItem, Site } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
 interface RunResponse {
@@ -41,6 +41,7 @@ const auth = useAuthStore()
 const report = ref<AgentReport | null>(null)
 const reports = ref<AgentReportListItem[]>([])
 const agentEvents = ref<AgentEventBrief[]>([])
+const sites = ref<Site[]>([])
 const eventsUnavailable = ref(false)
 const provider = ref<AgentProviderConfig | null>(null)
 const siteId = ref(auth.siteIds[0] || '')
@@ -91,16 +92,34 @@ const providerDetail = computed(() => {
 })
 const coverageText = computed(() => {
   if (!report.value?.coverage) return '尚无快照数据'
-  return report.value.coverage.complete ? '全部来源已覆盖' : `缺少 ${missingSources.value.length || 1} 类来源`
+  if (report.value.coverage.complete) return '全部来源已覆盖'
+  if (missingSources.value.length) return `缺少 ${missingSources.value.length} 类来源`
+  if (coverageNotes.value.length) return '快照数据已截断'
+  return '快照覆盖不完整'
 })
 const coverageDetail = computed(() => {
   if (!report.value?.coverage) return '生成报告后显示数据来源完整性'
-  return report.value.coverage.complete ? '险情、接入数据源、遥测、设备、媒体与运维快照均已采集' : `未覆盖：${missingSources.value.join('、') || '未说明'}`
+  if (report.value.coverage.complete) return '险情、接入数据源、遥测、设备、媒体与运维快照均已采集'
+  const details: string[] = []
+  if (missingSources.value.length) details.push(`未覆盖：${missingSources.value.join('、')}`)
+  if (coverageNotes.value.length) details.push(`限制：${coverageNotes.value.join('；')}`)
+  return details.join('；') || '未提供具体限制说明'
 })
 const latestPublishedAt = computed(() => latestReport.value?.publishedAt || '')
 const latestReportMode = computed(() => latestReport.value?.generatedBy === 'llm' ? 'AI 增强报告' : latestReport.value ? '规则降级报告' : '暂无报告')
+const siteOptions = computed(() => auth.siteIds.map((id, index) => {
+  const name = sites.value.find((item) => item.id === id)?.name
+  return {
+    id,
+    name: name || (auth.siteIds.length === 1 ? '当前授权场所' : `场所 ${index + 1}`),
+  }
+}))
+const selectedSiteName = computed(() => (
+  siteOptions.value.find((item) => item.id === siteId.value)?.name || '当前授权场所'
+))
 const coverage = computed(() => report.value?.coverage)
 const missingSources = computed(() => coverage.value?.missingSources || [])
+const coverageNotes = computed(() => coverage.value?.notes || [])
 const filteredAgentEvents = computed(() => (
   eventSeverityFilter.value === 'all'
     ? agentEvents.value
@@ -147,6 +166,21 @@ function riskDotClass(level?: string) {
   return level === 'critical' || level === 'high' ? 'danger' : level === 'medium' ? 'warning' : 'success'
 }
 
+function siteLabel(id: string) {
+  return siteOptions.value.find((item) => item.id === id)?.name || '当前授权场所'
+}
+
+function coverageDescription(value?: AgentCoverage | null) {
+  if (!value) return '未提供快照覆盖说明。不完整数据不会被推断为正常或不存在。'
+  const missing = (value.missingSources || []).filter(Boolean)
+  const notes = (value.notes || []).filter(Boolean)
+  const details: string[] = []
+  if (missing.length) details.push(`未覆盖来源：${missing.join('、')}`)
+  if (notes.length) details.push(`快照限制：${notes.join('；')}`)
+  if (!details.length) details.push('快照未完整覆盖，未提供更多限制说明')
+  return `${details.join('。')}。不完整数据不会被推断为正常或不存在。`
+}
+
 function queryForSite(extra = '') {
   const params = new URLSearchParams()
   if (siteId.value) params.set('siteId', siteId.value)
@@ -167,6 +201,15 @@ async function loadReport(notify = false) {
     report.value = null
     reportDegradation.value = null
     if (notify) ElMessage.error(errorMessage(error))
+  }
+}
+
+async function loadSites() {
+  try {
+    const data = await api<{ sites: Site[] }>('/api/sites')
+    sites.value = data.sites || []
+  } catch {
+    sites.value = []
   }
 }
 
@@ -212,7 +255,7 @@ async function loadProvider() {
 async function loadWorkspace() {
   loading.value = true
   try {
-    await Promise.allSettled([loadReport(), loadReports(), loadAgentEvents(), loadProvider()])
+    await Promise.allSettled([loadSites(), loadReport(), loadReports(), loadAgentEvents(), loadProvider()])
   } finally {
     loading.value = false
   }
@@ -405,9 +448,12 @@ onBeforeUnmount(() => {
         <h2>安全态势</h2>
       </div>
       <div class="agent-command-actions">
-        <el-select v-model="siteId" class="agent-site-select" placeholder="选择授权场所" :disabled="running || !auth.siteIds.length">
-          <el-option v-for="site in auth.siteIds" :key="site" :label="site" :value="site" />
+        <el-select v-if="siteOptions.length > 1" v-model="siteId" class="agent-site-select" placeholder="选择授权场所" :disabled="running">
+          <el-option v-for="site in siteOptions" :key="site.id" :label="site.name" :value="site.id" />
         </el-select>
+        <div v-else-if="siteOptions.length === 1" class="agent-site-current" aria-label="当前场所">
+          <span>当前场所</span><b>{{ selectedSiteName }}</b>
+        </div>
         <el-button type="primary" :icon="DocumentChecked" :loading="running" :disabled="!siteId" @click="runReport">
           {{ running ? '正在分析' : '生成完整报告' }}
         </el-button>
@@ -492,7 +538,7 @@ onBeforeUnmount(() => {
       <template v-if="report">
         <section class="agent-report-strip">
           <div class="agent-report-meta">
-            <span>{{ report.siteId }}</span>
+            <span>{{ siteLabel(report.siteId) }}</span>
             <span>{{ generatedByLabel(report.generatedBy) }}</span>
             <span v-if="report.publishedAt">{{ formatDateTime(report.publishedAt) }}</span>
           </div>
@@ -500,7 +546,7 @@ onBeforeUnmount(() => {
         </section>
 
         <el-alert v-if="coverage && !coverage.complete" type="warning" show-icon :closable="false" title="快照覆盖不完整，报告已明确降级"
-          :description="`未覆盖来源：${missingSources.join('、') || '未说明'}。缺失数据不会被推断为正常或不存在。`" />
+          :description="coverageDescription(coverage)" />
         <el-alert v-if="reportDegradation && report.generatedBy === 'rules'" type="warning" show-icon :closable="false" title="AI 增强报告已降级为规则报告"
           :description="`${reportDegradation.message}（错误码：${reportDegradation.code}）`" />
 
@@ -666,7 +712,7 @@ onBeforeUnmount(() => {
               <el-alert v-if="entry.answer.degradation" type="warning" show-icon :closable="false" data-testid="agent-chat-degradation"
                 title="AI 自然回答已降级为规则摘要" :description="`${entry.answer.degradation.message}（错误码：${entry.answer.degradation.code}）`" />
               <el-alert v-if="!entry.answer.coverage.complete" type="warning" show-icon :closable="false" title="本次快照覆盖不完整"
-                :description="`未覆盖来源：${entry.answer.coverage.missingSources.join('、') || '未说明'}。缺失数据不会被推断为正常或不存在。`" />
+                :description="coverageDescription(entry.answer.coverage)" />
               <div class="agent-chat-citations" data-testid="agent-chat-citations">
                 <el-tag v-for="citation in entry.answer.citations" :key="citation.factId" size="small" effect="plain">
                   {{ citation.label }} · {{ citation.factId }}
@@ -694,7 +740,7 @@ onBeforeUnmount(() => {
     <section v-if="activeTab === 'history'" class="agent-tab-panel" role="tabpanel">
       <section class="panel agent-history-panel">
         <div class="panel-head">
-          <div><span>最近报告</span><small>{{ siteId || '当前授权范围' }}</small></div>
+          <div><span>最近报告</span><small>{{ selectedSiteName }}</small></div>
           <el-tag effect="plain">{{ reports.length }}</el-tag>
         </div>
         <div v-if="reports.length" class="agent-history-list">

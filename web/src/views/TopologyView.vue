@@ -9,12 +9,11 @@ import HlsPlayer from '../components/HlsPlayer.vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
 import type {
-  ConnectorCredential, ConnectorInstance, ConnectorType,
+  ConnectorCredential, ConnectorInstance, ConnectorType, Site,
   TopologyEdge, TopologyGraph, TopologyPreview,
 } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 
-interface Site { id: string; name: string; status: string }
 interface ConnectorDetail { connector: ConnectorInstance; credentials: ConnectorCredential[] }
 interface OneTimeSecret { connectorInstanceId: string; credentialId: string; secret: string; credentialType: string }
 

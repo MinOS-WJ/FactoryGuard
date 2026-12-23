@@ -162,3 +162,27 @@
    - `cd web && npm run build`：通过。
    - `FG_E2E_REVIEW_DIR="$PWD/ScShoot/e2e-agent-auto-brief" bash test/scripts/test_web_e2e.sh`：1 passed；覆盖首屏自动概要空态、报告生成后摘要更新、刷新后保持、桌面/平板/手机布局和无横向溢出。
    - 本地 9998 演示实例：`/health` 返回八模块 READY；1440px 和 390px 视口截图确认自动概要位于首屏核心位置且手机端无横向溢出。
+
+## 12. 2026-12-23 Agent 覆盖语义与场所显示修复
+
+本轮修复 Agent 问询中的覆盖说明和内部 ID 暴露问题，不改变八进程架构、SQLite 唯一归属、媒体归属、出站边界或阶段门禁。
+
+1. **覆盖语义**
+   - `coverage.missingSources` 只表示不可用的系统数据源；`coverage.notes` 表示固定上限截断、快照大小限制或采集范围限制。二者在 `fg-agent` 兜底回答和前端告警中明确区分。
+   - 规则兜底回答先声明“规则摘要模式不解析开放式问题语义”，再概述授权快照事实；有 `notes` 时显示“快照限制”，有 `missingSources` 时才显示“未覆盖来源”。不再出现“未覆盖来源：未说明”。
+   - LLM 自然对话提示词要求先回答用户问题、只引用与问题相关的事实；问题超出快照范围时直接说明无法从授权快照验证，不把外部信息强行解释为系统数据源缺失，也不强塞无关风险结论。
+
+2. **场所显示**
+   - Agent 页面通过现有 `/api/sites` 获取授权场所名称，不再直接显示 `site-demo` 等内部 `siteId`。
+   - 仅有一个授权场所时显示只读的“当前场所 · 演示园区”，不再渲染只有一个选项的下拉框；多个授权场所时才显示友好名称选择器。
+   - 报告元信息和历史报告范围同步使用场所名称。
+
+3. **数据库边界**
+   - Agent 不打开 SQLite、不生成 SQL，也不具备任意数据库查询能力；`fg-agent` 仅使用 `fg-data` 提供的授权固定快照。
+   - 当前快照窗口默认最近 24 小时。需要自定义时间范围时，必须作为结构化参数由 `fg-core` 校验并经 `fg-data` 执行；不能把“给 LLM 一个时间范围让它查库”作为实现方式。
+
+4. **验证**
+   - `cmake --build test/build/linux/fg-agent && ctest --test-dir test/build/linux/fg-agent --output-on-failure`：`fg-agent-selftest`、`fg-agent-dialogue-selftest` 2/2 通过。
+   - `cd web && npm run build`：通过。
+   - `FG_E2E_REVIEW_DIR="$PWD/ScShoot/e2e-site-coverage-fix" bash test/scripts/test_web_e2e.sh`：1 passed；覆盖单场所名称显示、报告元信息不显示 `site-demo`、覆盖 notes 告警不显示“未说明”，以及原有 Agent/Provider/自然问询流程。
+   - 本地 9998 实例复现“今天天气怎么样？”：`coverage.missingSources=[]`、`coverage.notes=["遥测摘要事实按固定上限截断"]`，API 返回明确指出快照限制，不再声称缺少天气数据源。

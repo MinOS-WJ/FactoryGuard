@@ -15,6 +15,12 @@ export interface AuthContext {
   expiresAt?: string
 }
 
+export interface Site {
+  id: string
+  name: string
+  status: string
+}
+
 export interface Channel {
   id: string
   name: string

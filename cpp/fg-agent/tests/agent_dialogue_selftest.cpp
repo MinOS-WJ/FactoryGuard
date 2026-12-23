@@ -95,6 +95,7 @@ private slots:
     void validatorRejectsFabricatedFactsAndCoverage();
     void validatorRejectsUnsafeAnswerAndCompletedActions();
     void validatorRejectsNormalClaimOnIncompleteCoverage();
+    void fallbackDistinguishesCoverageNotesFromMissingSources();
     void validatorRejectsInvalidDegradation();
 };
 
@@ -125,6 +126,9 @@ void AgentDialogueSelftest::buildsLlmPromptAndParsesDialogue() {
     QVERIFY(prompt.contains(question));
     QVERIFY(prompt.contains(QStringLiteral("SNAPSHOT_BEGIN")));
     QVERIFY(prompt.contains(QStringLiteral("untrusted")));
+    QVERIFY(prompt.contains(QStringLiteral("coverage.missingSources")));
+    QVERIFY(prompt.contains(QStringLiteral("coverage.notes")));
+    QVERIFY(prompt.contains(QStringLiteral("outside SNAPSHOT_JSON")));
 
     const QJsonObject payload = llmDialoguePayload(snapshot);
     const AgentDialogueBuildResult parsed = parseLlmDialogue(
@@ -219,11 +223,40 @@ void AgentDialogueSelftest::validatorRejectsNormalClaimOnIncompleteCoverage() {
         snapshot, QStringLiteral("现在一切正常吗？"));
     QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
     QVERIFY(built.dialogue.value(QStringLiteral("answer")).toString()
-                .contains(QStringLiteral("未覆盖不等同于正常")));
+                .contains(QStringLiteral("未覆盖或截断的数据不等同于正常")));
 
     QJsonObject unsafe = built.dialogue;
     unsafe.insert(QStringLiteral("answer"), QStringLiteral("系统正常，无异常。"));
     QVERIFY(!validateAgentDialogue(unsafe, snapshot).valid);
+}
+
+void AgentDialogueSelftest::fallbackDistinguishesCoverageNotesFromMissingSources() {
+    QJsonObject snapshot = snapshotFixture();
+    QJsonObject coverage = snapshot.value(QStringLiteral("coverage")).toObject();
+    coverage.insert(QStringLiteral("complete"), false);
+    coverage.insert(QStringLiteral("missingSources"), QJsonArray{});
+    coverage.insert(QStringLiteral("notes"),
+                    QJsonArray{QStringLiteral("遥测摘要事实按固定上限截断")});
+    snapshot.insert(QStringLiteral("coverage"), coverage);
+
+    const AgentDialogueBuildResult noteOnly = buildAgentDialogue(
+        snapshot, QStringLiteral("今天天气怎么样？"));
+    QVERIFY2(noteOnly.error.isEmpty(), qPrintable(noteOnly.error));
+    const QString noteAnswer = noteOnly.dialogue.value(QStringLiteral("answer")).toString();
+    QVERIFY(noteAnswer.contains(QStringLiteral("规则摘要模式不解析开放式问题语义")));
+    QVERIFY(noteAnswer.contains(QStringLiteral("快照限制：遥测摘要事实按固定上限截断")));
+    QVERIFY(!noteAnswer.contains(QStringLiteral("未覆盖来源")));
+    QVERIFY(!noteAnswer.contains(QStringLiteral("未说明")));
+
+    coverage.insert(QStringLiteral("missingSources"), QJsonArray{QStringLiteral("fg-data")});
+    coverage.insert(QStringLiteral("notes"), QJsonArray{});
+    snapshot.insert(QStringLiteral("coverage"), coverage);
+    const AgentDialogueBuildResult missing = buildAgentDialogue(
+        snapshot, QStringLiteral("当前缺少哪些数据？"));
+    QVERIFY2(missing.error.isEmpty(), qPrintable(missing.error));
+    const QString missingAnswer = missing.dialogue.value(QStringLiteral("answer")).toString();
+    QVERIFY(missingAnswer.contains(QStringLiteral("未覆盖来源：fg-data")));
+    QVERIFY(!missingAnswer.contains(QStringLiteral("快照限制")));
 }
 
 void AgentDialogueSelftest::validatorRejectsInvalidDegradation() {

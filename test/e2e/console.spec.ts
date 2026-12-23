@@ -553,12 +553,16 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await captureReviewScreenshot(page, 'settings')
 
   await expectNavigation(page, '安全态势', '/agent')
+  await expect(page.locator('.agent-site-current')).toContainText('演示园区')
+  await expect(page.locator('.agent-command-actions')).not.toContainText('site-demo')
   const autoBrief = page.getByTestId('agent-auto-brief')
   await expect(autoBrief).toBeVisible()
   await expect(autoBrief.getByRole('heading', { name: '自动态势概要' })).toBeVisible()
   await expect(autoBrief).toContainText('业务动作发生后自动更新')
   await expect(autoBrief.getByTestId('agent-auto-brief-summary')).toContainText('等待业务动作触发')
   await generateReport(page, 'AI 增强 · 固定快照')
+  await expect(page.locator('.agent-report-meta')).toContainText('演示园区')
+  await expect(page.locator('.agent-report-meta')).not.toContainText('site-demo')
   await expect(autoBrief.getByTestId('agent-auto-brief-summary')).toContainText('AI 自动化测试生成的态势摘要。')
   await expect(autoBrief).toContainText('AI 增强 · 固定快照')
   await expect(page.getByText('自动化测试事实', { exact: false })).toBeVisible()
@@ -727,6 +731,34 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expect(page.getByTestId('agent-chat-panel')).toBeVisible()
   await expect(page.getByTestId('agent-chat-turn')).toHaveCount(0)
   expect(await providerCompletionCount(page)).toBe(completionCountBeforeChats + 6)
+
+  await page.route('**/api/agent/chat', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        schemaVersion: 'agent-dialogue/v2',
+        snapshotId: 'coverage-notes-ui-test',
+        answer: '当前授权快照不能验证外部天气。遥测摘要被固定上限截断，不能据此推断未覆盖数据正常。',
+        facts: [],
+        citations: [],
+        coverage: {
+          complete: false,
+          missingSources: [],
+          notes: ['遥测摘要事实按固定上限截断'],
+        },
+        generatedBy: 'llm',
+        disclosure: '回答仅基于本次授权快照；未覆盖数据不等同于正常。',
+      }),
+    })
+  })
+  await page.getByTestId('agent-chat-input').fill('今天天气怎么样？')
+  await page.getByTestId('agent-chat-submit').click()
+  const coverageTurn = page.getByTestId('agent-chat-turn').last()
+  await expect(coverageTurn).toContainText('当前授权快照不能验证外部天气')
+  await expect(coverageTurn).toContainText('快照限制：遥测摘要事实按固定上限截断')
+  await expect(coverageTurn).not.toContainText('未说明')
+  await page.unroute('**/api/agent/chat')
 
   await expectNavigation(page, '系统设置', '/settings')
   await expect(page.getByText(`已启用 · ${providerModel}`)).toBeVisible()
