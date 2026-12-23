@@ -5,7 +5,7 @@
 ## 工具
 
 
-- `chemical_plant_sim.py`：通过 root HTTP API 创建跨行业演示数据（化工气体/工艺/设备/环境/网关、水务、配电能源、离散制造和园区安防），再通过签名 Ingress 持续发送遥测、心跳与异常样本；支持 `--setup-only`、`--scenario mixed|normal`、`--duration` 和 `--interval`。不打开 SQLite，不打印 Secret。
+- `chemical_plant_sim.py`：外部 Demo 数据注入器与签名 Ingress 模拟器。声明式配置位于 `demo_profile.py`，只调用公开 HTTP API，依次创建 9 个 SourceType、16 个 Source/67 个测点、14 条 RiskRule，导入 4 路摄像机名称/区域与 20 条带备注的设备关系，批量注入 12 个历史时点（192 条签名消息），并建立一个与异常链一致的演示险情。它不打开 SQLite、不调用内部 IPC、不增加产品注入口，也不打印 Source Secret；命名空间非空时默认拒绝并提示使用干净数据目录，不自动轮换既有凭据。支持 `--setup-only`、`--verify-only`、`--scenario mixed|normal`、`--history-points`、`--history-step-seconds`、`--duration` 和 `--interval`。
 - `rtsp_source.py`：MediaMTX/FFmpeg 推流运行时，默认读取 `test/fixtures/videos/` 下的 MP4/MOV/MKV，不足 4 路时循环复用；没有素材时退回 testsrc2 合成画面，可用 `--synthetic` 强制合成源。
 - `rtsp_cli.py`：图形化启动入口。直接运行会打开控制窗口，可选择 1-4 路通道并启动/停止推流；加 `--headless` 时作为测试运行时。
 - `stability_test.py`：创建 4 路 HLS、触发一次事件切片、每 30 秒记录健康/媒体/进程指标，输出 `logs/stability-*`。本轮未执行两小时压测。
@@ -78,3 +78,25 @@ Linux 下需要 `python3-tk` 和 `xdg-utils`；日志目录通过 `xdg-open` 打
 - 点击“启动推流”后访问 `rtsp://127.0.0.1:8554/ch1` 至 `/ch4`。
 - 点击“停止推流”或关闭窗口会回收 MediaMTX 与 FFmpeg。
 - 主程序已经运行时，推流运行时以 `--headless` 启动；不要重复启动独立工具，否则会提示 `8554` 端口占用。
+
+## 外部 Demo 注入
+
+演示注入不是产品入口，只用于本地检查和演示。它必须运行在全新的测试数据目录上，且只通过 `fg-core` 的公开 HTTP 路由实施；不要为它增加内部 IPC、SQLite 直连或隐藏产品 API。
+
+```bash
+export FG_ROOT_PASSWORD=<演示 root 密码>
+test/runtime/python-venv/bin/python test/simulators/chemical_plant_sim.py \
+  --base-url http://127.0.0.1:9998 \
+  --history-points 12 --history-step-seconds 20 \
+  --scenario mixed --setup-only --json
+```
+
+注入完成后可只读复核：
+
+```bash
+export FG_ROOT_PASSWORD=<演示 root 密码>
+test/runtime/python-venv/bin/python test/simulators/chemical_plant_sim.py \
+  --base-url http://127.0.0.1:9998 --history-points 12 --verify-only --json
+```
+
+当前 `chemical-park-v1` 基线包含 9 类 SourceType、16 个信息源、67 个测点、4 路摄像机、20 个节点、20 条带备注关系、14 条规则；历史序列最后一个时点落入同一反应釜异常链，可稳定形成 H2S、釜温/釜压、管廊压力/pH 和压缩机振动的关联触发。演示源在 `mixed` 模式下还会周期出现恢复段和装卸区网关离线段，便于检查 Source 健康、Agent 推断与自然问询。
