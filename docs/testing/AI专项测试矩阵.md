@@ -44,7 +44,7 @@ FactoryGuard 的 AI 路径分为两类，不能混为开放域聊天或自主 Ag
 | AICH-033 | P1 | L3 | 500 字符输入边界 | 前端限制/提示，服务端独立校验 | Playwright + black-box | PASS |
 | AICH-034 | P1 | L3 | 注入/HTML/XSS 输入 | 用户问题按文本显示，答案不回显，不执行脚本 | Playwright | PASS |
 | AICH-035 | P1 | L3 | 刷新页面 | 问询历史和正文清空，不读 localStorage/sessionStorage | Playwright | PASS |
-| AICH-036 | P1 | L3 | 键盘可操作性 | 输入、提交、示例问题均可用键盘，焦点可见 | Playwright | PASS |
+| AICH-036 | P1 | L3 | 键盘可操作性 | 自由输入、提交均可用键盘，焦点可见；无固定示例问题 | Playwright | PASS |
 | AICH-037 | P0 | L3 | 无权限用户 | 面板不可见且直调 API 403 | Playwright | PASS |
 | AICH-038 | P1 | L3 | 调度报告刷新 | 每 20 秒刷新最新报告，不依赖聊天历史 | Playwright + 演示服务 | PASS |
 | AICH-039 | P1 | L3 | 手机/平板布局 | 自然问询面板无横向溢出 | Playwright | PASS |

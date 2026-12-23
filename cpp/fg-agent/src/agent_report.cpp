@@ -81,13 +81,13 @@ QString safeLabel(const QJsonObject& fact) {
     }
     if (type == QStringLiteral("topology_node")) {
         const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
-        return QStringLiteral("拓扑节点 %1").arg(
+        return QStringLiteral("设备 %1").arg(
             data.value(QStringLiteral("displayName")).toString(
                 data.value(QStringLiteral("nodeId")).toString()).left(80));
     }
     if (type == QStringLiteral("topology_edge")) {
         const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
-        return QStringLiteral("拓扑关联 %1").arg(
+        return QStringLiteral("设备关系 %1").arg(
             data.value(QStringLiteral("relationType")).toString().left(40));
     }
     if (type == QStringLiteral("scenario")) {
@@ -448,7 +448,7 @@ AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot) {
             const QString name = scenarioName(scenarioId);
             if (!name.isEmpty() && !scenarioNames.contains(name)) scenarioNames.append(name);
         }
-        QString detail = QStringLiteral("拓扑节点“%1”当前状态为 %2，节点类型为 %3。")
+        QString detail = QStringLiteral("设备“%1”当前状态为 %2，类型为 %3。")
                              .arg(nodeDisplayName(nodeId),
                                   status,
                                   node.value(QStringLiteral("nodeKind")).toString(QStringLiteral("UNKNOWN")));
@@ -528,7 +528,7 @@ AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot) {
         addExistingFacts(relatedFacts, candidateTelemetryFacts);
         appendTopologyFinding(QStringLiteral("medium"), QStringLiteral("SENSOR_FAULT_HYPOTHESIS"),
                               QStringLiteral("传感器异常或关联链路故障假设"),
-                              QStringLiteral("数据源“%1”的测点“%2”覆盖/质量为 %3/%4。结合拓扑关联，可能是传感器漂移、采样缺失或上下游链路异常；请与关联节点和场景内其他测点交叉核对。")
+                              QStringLiteral("数据源“%1”的测点“%2”覆盖/质量为 %3/%4。结合设备关联，可能是传感器漂移、采样缺失或上下游链路异常；请与关联设备和其他测点交叉核对。")
                                   .arg(safeFactText(data.value(QStringLiteral("sourceName")).toString(sourceId), 80),
                                        safeFactText(data.value(QStringLiteral("pointDisplayName")).toString(data.value(QStringLiteral("pointCode")).toString()), 80),
                                        coverage, quality),
@@ -711,11 +711,10 @@ AgentReportBuildResult buildRuleReport(const QJsonObject& snapshot) {
                        .arg(sourceCount)
                        .arg(telemetryCount);
     }
-    if (topologyNodeCount > 0 || topologyEdgeCount > 0 || topologyScenarioCount > 0 || connectorCount > 0) {
-        summary += QStringLiteral(" 拓扑包含 %1 个节点、%2 条关联、%3 个场景闭包和 %4 个工业连接器；关联关系已纳入传感器故障与上下游影响研判。")
+    if (topologyNodeCount > 0 || topologyEdgeCount > 0 || connectorCount > 0) {
+        summary += QStringLiteral(" 设备目录包含 %1 个节点、%2 条关联和 %3 个连接器；关联关系已用于传感器故障与上下游影响核对。")
                        .arg(topologyNodeCount)
                        .arg(topologyEdgeCount)
-                       .arg(topologyScenarioCount)
                        .arg(connectorCount);
     }
 

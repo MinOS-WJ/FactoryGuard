@@ -4,6 +4,8 @@
 
 ## 工具
 
+
+- `chemical_plant_sim.py`：通过 root HTTP API 创建跨行业演示数据（化工气体/工艺/设备/环境/网关、水务、配电能源、离散制造和园区安防），再通过签名 Ingress 持续发送遥测、心跳与异常样本；支持 `--setup-only`、`--scenario mixed|normal`、`--duration` 和 `--interval`。不打开 SQLite，不打印 Secret。
 - `rtsp_source.py`：MediaMTX/FFmpeg 推流运行时，默认读取 `test/fixtures/videos/` 下的 MP4/MOV/MKV，不足 4 路时循环复用；没有素材时退回 testsrc2 合成画面，可用 `--synthetic` 强制合成源。
 - `rtsp_cli.py`：图形化启动入口。直接运行会打开控制窗口，可选择 1-4 路通道并启动/停止推流；加 `--headless` 时作为测试运行时。
 - `stability_test.py`：创建 4 路 HLS、触发一次事件切片、每 30 秒记录健康/媒体/进程指标，输出 `logs/stability-*`。本轮未执行两小时压测。

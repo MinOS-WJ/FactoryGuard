@@ -83,6 +83,17 @@ bool validText(const QString& text, qsizetype maximum, bool required, QString* r
     return !hasUnsafeText(text, reason);
 }
 
+QString unwrapJsonObject(const QString& content) {
+    const QString trimmed = content.trimmed();
+    if (trimmed.startsWith(QChar('{')) && trimmed.endsWith(QChar('}'))) return trimmed;
+    static const QRegularExpression fenced(
+        QStringLiteral("^```(?:json)?\\s*\\n([\\s\\S]*?)\\n```$"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = fenced.match(trimmed);
+    if (!match.hasMatch()) return content;
+    return match.captured(1).trimmed();
+}
+
 QString factLabel(const QJsonObject& fact) {
     const QString type = fact.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("incident")) {
@@ -117,13 +128,13 @@ QString factLabel(const QJsonObject& fact) {
     }
     if (type == QStringLiteral("topology_node")) {
         const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
-        return QStringLiteral("拓扑节点 %1").arg(
+        return QStringLiteral("设备 %1").arg(
             data.value(QStringLiteral("displayName")).toString(
                 data.value(QStringLiteral("nodeId")).toString()).left(80));
     }
     if (type == QStringLiteral("topology_edge")) {
         const QJsonObject data = fact.value(QStringLiteral("data")).toObject();
-        return QStringLiteral("拓扑关联 %1").arg(
+        return QStringLiteral("设备关系 %1").arg(
             data.value(QStringLiteral("relationType")).toString().left(40));
     }
     if (type == QStringLiteral("scenario")) {
@@ -263,8 +274,9 @@ AgentDialogueBuildResult parseLlmDialogue(const QString& content, const QJsonObj
         result.error = QStringLiteral("BAD_DIALOGUE: LLM dialogue exceeds the limit");
         return result;
     }
+    const QString jsonContent = unwrapJsonObject(content);
     QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(content.toUtf8(), &parseError);
+    const QJsonDocument document = QJsonDocument::fromJson(jsonContent.toUtf8(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         result.error = QStringLiteral("BAD_DIALOGUE: LLM output is not a JSON object");
         return result;
@@ -398,6 +410,9 @@ AgentDialogueBuildResult buildAgentDialogue(const QJsonObject& snapshot,
     const QStringList riskFacts = factsOfType(snapshot, QStringLiteral("risk_trigger"));
     const QStringList telemetryFacts = factsOfType(snapshot, QStringLiteral("telemetry_summary"));
     const QStringList sourceFacts = factsOfType(snapshot, QStringLiteral("source_health"));
+    const QStringList topologyNodeFacts = factsOfType(snapshot, QStringLiteral("topology_node"));
+    const QStringList topologyEdgeFacts = factsOfType(snapshot, QStringLiteral("topology_edge"));
+    const QStringList connectorFacts = factsOfType(snapshot, QStringLiteral("connector"));
     if (!riskFacts.isEmpty()) {
         answer += QStringLiteral(" 过去 24 小时共记录 %1 条多源规则触发，需要人工核对触发来源和现场情况。")
                       .arg(riskFacts.size());
@@ -416,16 +431,11 @@ AgentDialogueBuildResult buildAgentDialogue(const QJsonObject& snapshot,
     if (!sourceFacts.isEmpty()) {
         answer += QStringLiteral(" 已覆盖 %1 个接入数据源。").arg(sourceFacts.size());
     }
-    const QStringList topologyNodeFacts = factsOfType(snapshot, QStringLiteral("topology_node"));
-    const QStringList topologyEdgeFacts = factsOfType(snapshot, QStringLiteral("topology_edge"));
-    const QStringList scenarioFacts = factsOfType(snapshot, QStringLiteral("scenario"));
-    const QStringList connectorFacts = factsOfType(snapshot, QStringLiteral("connector"));
-    if (!topologyNodeFacts.isEmpty() || !topologyEdgeFacts.isEmpty() || !scenarioFacts.isEmpty()) {
-        answer += QStringLiteral(" 当前拓扑覆盖 %1 个节点、%2 条关联和 %3 个场景闭包；已按关联关系检查传感器故障和上下游影响假设。")
+    if (!topologyNodeFacts.isEmpty() || !topologyEdgeFacts.isEmpty()) {
+        answer += QStringLiteral(" 设备目录包含 %1 个节点和 %2 条关联；已按关联关系核对传感器故障和上下游影响。")
                       .arg(topologyNodeFacts.size())
-                      .arg(topologyEdgeFacts.size())
-                      .arg(scenarioFacts.size());
-        for (const QString& type : {QStringLiteral("topology_edge"), QStringLiteral("scenario"),
+                      .arg(topologyEdgeFacts.size());
+        for (const QString& type : {QStringLiteral("topology_edge"),
                                     QStringLiteral("topology_node"), QStringLiteral("connector")}) {
             for (const QString& factId : factsOfType(snapshot, type)) {
                 appendReferencedFact(facts, citations, cited, indexed, factId);
@@ -445,7 +455,7 @@ AgentDialogueBuildResult buildAgentDialogue(const QJsonObject& snapshot,
         for (const QString& type : {QStringLiteral("incident"), QStringLiteral("risk_trigger"),
                                     QStringLiteral("telemetry_summary"), QStringLiteral("source_health"),
                                     QStringLiteral("topology_node"), QStringLiteral("topology_edge"),
-                                    QStringLiteral("scenario"), QStringLiteral("connector"),
+                                    QStringLiteral("connector"),
                                     QStringLiteral("device_health"), QStringLiteral("media_health"),
                                     QStringLiteral("host_metrics")}) {
             for (const QString& factId : factsOfType(snapshot, type)) {

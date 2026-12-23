@@ -420,4 +420,4 @@ Phase 2 约束：
 | GET | `/api/situation/events` | `topology.view` / `device.view` / `agent.view` | 业务态势事件 |
 | GET | `/api/agent/events` | `agent.view` | Agent 事件摘要（含假设、建议、引用） |
 
-约束：新 Secret 仅在 root 创建/轮换的当次响应返回，设置 `Cache-Control: no-store` 与 `Pragma: no-cache`，不进入日志、审计、WebSocket、IPC 错误或后续查询。业务写路由成功后广播 `fg:event` 并通知 `fg-agent`；Agent 摘要保存于 `agent_event_brief`。前端设备管理页已改为拓扑网络视图并移除旧设备列表，支持桌面、平板与手机适配。统一 Incident、多源证据、人工上报和 Phase 5 AI 辅助路由仍为 `TARGET / NOT IMPLEMENTED`。
+约束：新 Secret 仅在 root 创建/轮换的当次响应返回，设置 `Cache-Control: no-store` 与 `Pragma: no-cache`，不进入日志、审计、WebSocket、IPC 错误或后续查询。业务写路由成功后广播 `fg:event` 并通知 `fg-agent`；Agent 摘要保存于 `agent_event_brief`。前端设备管理页采用设备表、关系表和选中详情，不再提供拓扑画布或闭包分表，支持桌面、平板与手机适配。统一 Incident、多源证据、人工上报和 Phase 5 AI 辅助路由仍为 `TARGET / NOT IMPLEMENTED`。

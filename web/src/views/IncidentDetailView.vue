@@ -175,7 +175,7 @@ onBeforeUnmount(() => {
             <div class="panel-head">
               <div>
                 <span>AI 事件摘要与处置意见</span>
-                <small>综合设备网络关系、场景闭包、事件与规则事实 · 只读，不会自动执行</small>
+                <small>综合设备关系、事件与规则事实 · 只读</small>
               </div>
               <div class="incident-assist-badges" v-if="assist">
                 <el-tag effect="plain">{{ assistSourceLabel(assist.summary.source) }}</el-tag>
@@ -270,21 +270,11 @@ onBeforeUnmount(() => {
           </section>
 
           <section v-if="assist && assist.relatedNodes.length" class="panel">
-            <div class="panel-head"><div><span>关联拓扑节点</span><small>来自设备网络</small></div><el-tag effect="plain">{{ assist.relatedNodes.length }}</el-tag></div>
+            <div class="panel-head"><div><span>关联设备</span></div><el-tag effect="plain">{{ assist.relatedNodes.length }}</el-tag></div>
             <div class="incident-related-list">
               <div v-for="node in assist.relatedNodes" :key="node.id" class="incident-related-row">
                 <i class="topology-dot" :class="node.status" />
                 <div><b>{{ node.displayName }}</b><small>{{ relationLabel(node.relation) }} · {{ node.status }}</small></div>
-              </div>
-            </div>
-          </section>
-
-          <section v-if="assist && assist.relatedScenarios.length" class="panel">
-            <div class="panel-head"><div><span>所属场景闭包</span><small>关联影响范围</small></div></div>
-            <div class="incident-related-list">
-              <div v-for="scenario in assist.relatedScenarios" :key="scenario.id" class="incident-related-row">
-                <i class="topology-scenario-swatch" :style="{ background: scenario.color }" />
-                <div><b>{{ scenario.name }}</b><small>{{ scenario.remark || '无备注' }}</small></div>
               </div>
             </div>
           </section>

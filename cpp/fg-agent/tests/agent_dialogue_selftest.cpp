@@ -135,6 +135,14 @@ void AgentDialogueSelftest::buildsLlmPromptAndParsesDialogue() {
     QCOMPARE(parsed.dialogue.value(QStringLiteral("generatedBy")).toString(), QStringLiteral("llm"));
     QCOMPARE(parsed.dialogue.value(QStringLiteral("facts")).toArray().size(), 1);
     QVERIFY(validateAgentDialogue(parsed.dialogue, snapshot).valid);
+
+    const QString fenced = QStringLiteral("```json\n%1\n```")
+        .arg(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+    const AgentDialogueBuildResult parsedFenced = parseLlmDialogue(fenced, snapshot);
+    QVERIFY2(parsedFenced.error.isEmpty(), qPrintable(parsedFenced.error));
+    QCOMPARE(parsedFenced.dialogue.value(QStringLiteral("generatedBy")).toString(),
+             QStringLiteral("llm"));
+    QVERIFY(!parseLlmDialogue(QStringLiteral("```\nnot json\n```"), snapshot).error.isEmpty());
 }
 
 void AgentDialogueSelftest::rejectsInvalidQuestionLength() {
