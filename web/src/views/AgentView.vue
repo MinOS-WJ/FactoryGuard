@@ -74,22 +74,23 @@ const canListReports = computed(() => auth.can('agent.report.view'))
 const canChat = computed(() => auth.can('agent.view') && auth.can('agent.chat.use'))
 const providerReady = computed(() => Boolean(provider.value?.configured && provider.value.enabled && provider.value.hasApiKey))
 const latestReport = computed(() => reports.value[0] || report.value)
-const providerSummary = computed(() => {
-  if (!auth.isRoot) {
-    if (latestReport.value?.generatedBy === 'llm') return 'AI 增强已用于最近报告'
-    return '当前使用规则引擎'
-  }
-  if (!provider.value?.configured) return '规则引擎，LLM 未配置'
-  if (!provider.value.enabled) return '规则引擎，LLM 未启用'
-  if (!provider.value.hasApiKey) return '规则引擎，缺少 API 密钥'
-  return `AI 自然问答已就绪 · ${provider.value.model || 'Provider'}`
+const engineStatusLabel = computed(() => {
+  if (!auth.isRoot) return latestReport.value?.generatedBy === 'llm' ? 'AI 增强可用' : '规则引擎'
+  if (providerReady.value) return `AI 已就绪 · ${provider.value?.model || 'Provider'}`
+  if (provider.value?.configured && provider.value.enabled && !provider.value.hasApiKey) return '缺少 API 密钥'
+  if (provider.value?.configured && !provider.value.enabled) return 'AI 已停用'
+  return '规则引擎'
 })
-const providerDetail = computed(() => {
+const engineStatusTitle = computed(() => {
   if (!auth.isRoot) return 'Provider 配置由应用 root 管理'
-  if (providerReady.value) return `固定快照发送前已脱敏 · 自然回答与报告共用 · 超时 ${provider.value?.timeoutSeconds || 90}s`
+  if (providerReady.value) return `固定快照发送前已脱敏；超时 ${provider.value?.timeoutSeconds || 90}s`
   if (provider.value?.configured && provider.value?.enabled) return 'Provider 已启用但缺少密钥，当前会使用规则摘要'
   return '系统仍会生成确定性的规则报告，不会中断分析'
 })
+const engineStatusClass = computed(() => ({
+  ready: providerReady.value,
+  warning: auth.isRoot && Boolean(provider.value?.configured && provider.value.enabled && !provider.value.hasApiKey),
+}))
 const coverageText = computed(() => {
   if (!report.value?.coverage) return '尚无快照数据'
   if (report.value.coverage.complete) return '全部来源已覆盖'
@@ -105,8 +106,6 @@ const coverageDetail = computed(() => {
   if (coverageNotes.value.length) details.push(`限制：${coverageNotes.value.join('；')}`)
   return details.join('；') || '未提供具体限制说明'
 })
-const latestPublishedAt = computed(() => latestReport.value?.publishedAt || '')
-const latestReportMode = computed(() => latestReport.value?.generatedBy === 'llm' ? 'AI 增强报告' : latestReport.value ? '规则降级报告' : '暂无报告')
 const siteOptions = computed(() => auth.siteIds.map((id, index) => {
   const name = sites.value.find((item) => item.id === id)?.name
   return {
@@ -446,6 +445,9 @@ onBeforeUnmount(() => {
     <section class="agent-command-bar">
       <div class="agent-command-copy">
         <h2>安全态势</h2>
+        <span class="agent-engine-status" :class="engineStatusClass" :title="engineStatusTitle">
+          <i aria-hidden="true" /><span>{{ engineStatusLabel }}</span>
+        </span>
       </div>
       <div class="agent-command-actions">
         <el-select v-if="siteOptions.length > 1" v-model="siteId" class="agent-site-select" placeholder="选择授权场所" :disabled="running">
@@ -459,29 +461,6 @@ onBeforeUnmount(() => {
         </el-button>
         <el-button :icon="Refresh" :disabled="running" @click="loadWorkspace">刷新</el-button>
       </div>
-    </section>
-
-    <section class="agent-kpi-row" aria-label="安全态势运行状态">
-      <article class="agent-kpi" :class="{ ready: providerReady || report?.generatedBy === 'llm' }">
-        <span>分析引擎</span>
-        <b>{{ providerSummary }}</b>
-        <small>{{ providerDetail }}</small>
-      </article>
-      <article class="agent-kpi" :class="{ warning: coverage && !coverage.complete }">
-        <span>快照覆盖</span>
-        <b>{{ coverageText }}</b>
-        <small>{{ coverageDetail }}</small>
-      </article>
-      <article class="agent-kpi">
-        <span>最近报告</span>
-        <b>{{ latestReportMode }}</b>
-        <small>{{ latestPublishedAt ? formatDateTime(latestPublishedAt) : '尚未生成首份报告' }}</small>
-      </article>
-      <article class="agent-kpi">
-        <span>业务事件摘要</span>
-        <b>{{ agentEvents.length }} 条</b>
-        <small>业务动作触发</small>
-      </article>
     </section>
 
     <section class="agent-auto-brief" :class="autoBrief.severity" data-testid="agent-auto-brief" aria-label="自动态势概要">
@@ -507,6 +486,7 @@ onBeforeUnmount(() => {
             <el-tag size="small" :type="linkedAgentEvent ? eventSeverityType(linkedAgentEvent.severity) : 'info'" effect="plain">{{ autoBrief.trigger }}</el-tag>
             <span v-if="linkedAgentEvent">业务动作触发</span>
             <span v-else-if="!report">监听业务动作</span>
+            <span v-if="coverage && !coverage.complete" class="agent-coverage-inline" :title="coverageDetail">{{ coverageText }}</span>
           </div>
           <p data-testid="agent-auto-brief-summary" :aria-live="autoBrief.hasData ? 'polite' : 'off'">{{ autoBrief.summary }}</p>
           <div v-if="autoBrief.suggestion" class="agent-auto-brief-suggestion">

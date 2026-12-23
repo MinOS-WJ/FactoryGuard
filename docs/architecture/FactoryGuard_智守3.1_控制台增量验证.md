@@ -186,3 +186,16 @@
    - `cd web && npm run build`：通过。
    - `FG_E2E_REVIEW_DIR="$PWD/ScShoot/e2e-site-coverage-fix" bash test/scripts/test_web_e2e.sh`：1 passed；覆盖单场所名称显示、报告元信息不显示 `site-demo`、覆盖 notes 告警不显示“未说明”，以及原有 Agent/Provider/自然问询流程。
    - 本地 9998 实例复现“今天天气怎么样？”：`coverage.missingSources=[]`、`coverage.notes=["遥测摘要事实按固定上限截断"]`，API 返回明确指出快照限制，不再声称缺少天气数据源。
+
+## 13. 2026-12-23 Agent 首屏状态卡去重
+
+1. **移除四卡片状态行**
+   - 删除“分析引擎 / 快照覆盖 / 最近报告 / 业务事件摘要”整行卡片，避免与下方自动态势概要和页签计数重复。
+   - 分析引擎状态缩为命令栏中的单行状态：`AI 已就绪 · 模型名` 或 `规则引擎`；详细超时与脱敏说明只放在悬停提示中。
+   - 快照不完整时只在自动概要上下文显示紧凑标签“快照数据已截断”或“缺少 N 类来源”，完整说明保留在报告/问询覆盖告警中。
+   - 报告数量、事件摘要数量和历史报告数量继续由页签徽标呈现，不再重复统计卡片。
+
+2. **验证**
+   - `cd web && npm run build`：通过。
+   - `FG_E2E_REVIEW_DIR="$PWD/ScShoot/e2e-agent-top-compact" bash test/scripts/test_web_e2e.sh`：1 passed；断言 `.agent-kpi-row` 不存在、命令栏显示“AI 已就绪”，且桌面/平板/手机无横向溢出。
+   - 本地 9998 演示实例 1440px 与 390px 截图确认首屏高度明显缩短，自动概要上移，主要操作无需滚动即可看到。

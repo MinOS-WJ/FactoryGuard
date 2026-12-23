@@ -555,6 +555,8 @@ test('initializes, authorizes, discovers ONVIF, plays looping HLS and logs back 
   await expectNavigation(page, '安全态势', '/agent')
   await expect(page.locator('.agent-site-current')).toContainText('演示园区')
   await expect(page.locator('.agent-command-actions')).not.toContainText('site-demo')
+  await expect(page.locator('.agent-engine-status')).toContainText('AI 已就绪')
+  await expect(page.locator('.agent-kpi-row')).toHaveCount(0)
   const autoBrief = page.getByTestId('agent-auto-brief')
   await expect(autoBrief).toBeVisible()
   await expect(autoBrief.getByRole('heading', { name: '自动态势概要' })).toBeVisible()
