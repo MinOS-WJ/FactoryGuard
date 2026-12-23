@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { DataLine, VideoCamera } from '@element-plus/icons-vue'
+import { DataLine, Search, VideoCamera } from '@element-plus/icons-vue'
 import HlsPlayer from '../components/HlsPlayer.vue'
 import { api, errorMessage } from '../api/client'
 import { formatDateTime } from '../utils/format'
@@ -19,9 +19,37 @@ const loading = ref(true)
 const starting = ref(false)
 const sampleLoading = ref(false)
 const mode = ref<PreviewMode>('video')
+const sourceSearch = ref('')
 
 const onlineChannels = computed(() => channels.value.filter((item) => item.status === 'ONLINE').length)
 const selectedPoints = computed(() => selectedSource.value?.points || [])
+const sourceTypeLabels: Record<string, string> = {
+  chemical_gas_sensor: '气体监测',
+  chemical_process_sensor: '工艺过程',
+  chemical_equipment_sensor: '设备状态',
+  chemical_environment_sensor: '环境监测',
+  chemical_status_sensor: '网关状态',
+  water_network_sensor: '水务管网',
+  power_distribution_sensor: '配电能源',
+  manufacturing_cell_sensor: '制造单元',
+  building_safety_sensor: '园区安防',
+}
+const filteredSources = computed(() => {
+  const query = sourceSearch.value.trim().toLowerCase()
+  if (!query) return sources.value
+  return sources.value.filter((source) => {
+    const points = source.points.flatMap((point) => [point.code, point.displayName])
+    return [
+      source.displayName,
+      source.sourceType,
+      sourceTypeLabel(source.sourceType),
+      source.siteName,
+      source.areaName,
+      source.enabled ? '启用' : '停用',
+      ...points,
+    ].join(' ').toLowerCase().includes(query)
+  })
+})
 const latestByPoint = computed(() => {
   const map = new Map<string, TelemetrySample>()
   for (const sample of samples.value) {
@@ -32,6 +60,10 @@ const latestByPoint = computed(() => {
 
 function channelStatusLabel(value: string) {
   return ({ ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' } as Record<string, string>)[value] || value
+}
+
+function sourceTypeLabel(value: string) {
+  return sourceTypeLabels[value] || value.replaceAll('_', ' ')
 }
 
 function sampleValue(sample: TelemetrySample | undefined): string {
@@ -144,7 +176,7 @@ onMounted(loadAll)
       </aside>
     </section>
 
-    <section v-else class="preview-layout">
+    <section v-else class="preview-layout preview-layout-telemetry">
       <article v-loading="sampleLoading" class="panel preview-main telemetry-preview-main">
         <div class="panel-head">
           <div><span>{{ selectedSource?.displayName || '选择数据源' }}</span><small>{{ selectedSource?.sourceType }} v{{ selectedSource?.sourceTypeVersion }} · {{ selectedSource?.siteName }} · {{ selectedSource?.areaName }}</small></div>
@@ -168,11 +200,34 @@ onMounted(loadAll)
           </div>
         </div>
       </article>
-      <aside class="channel-rail">
-        <button v-for="source in sources" :key="source.sourceId" class="channel-card" :class="{ active: selectedSource?.sourceId === source.sourceId }" @click="chooseSource(source)">
-          <div class="channel-preview telemetry"><span>{{ source.sourceType.slice(0, 8) }}</span><i :class="source.enabled ? 'ONLINE' : 'OFFLINE'" /></div>
-          <div><b>{{ source.displayName }}</b><small>{{ source.areaName }} · {{ source.points.length }} 个测点</small></div>
-        </button>
+      <aside class="source-browser" aria-label="遥测数据源列表">
+        <div class="source-browser-head">
+          <div class="source-browser-title">
+            <b>信息源</b>
+            <span>{{ filteredSources.length }} / {{ sources.length }}</span>
+          </div>
+          <div data-testid="source-search" class="source-search">
+            <el-input v-model="sourceSearch" size="small" clearable :prefix-icon="Search" placeholder="搜索名称、区域、类型或测点" />
+          </div>
+        </div>
+        <div v-if="!sources.length" class="source-browser-empty">暂无遥测数据源</div>
+        <div v-else-if="!filteredSources.length" class="source-browser-empty">
+          <el-icon><DataLine /></el-icon>
+          <span>没有匹配的数据源</span>
+          <button type="button" @click="sourceSearch = ''">清除检索</button>
+        </div>
+        <div v-else class="source-browser-list">
+          <button v-for="source in filteredSources" :key="source.sourceId" type="button" class="source-row" :class="{ active: selectedSource?.sourceId === source.sourceId, disabled: !source.enabled }" @click="chooseSource(source)">
+            <div class="source-row-main">
+              <div class="source-row-title">
+                <i :class="{ on: source.enabled }" aria-hidden="true" />
+                <b>{{ source.displayName }}</b>
+              </div>
+              <small>{{ source.areaName }} · {{ sourceTypeLabel(source.sourceType) }} · {{ source.points.length }} 测点</small>
+            </div>
+            <span class="source-row-state">{{ source.enabled ? '启用' : '停用' }}</span>
+          </button>
+        </div>
       </aside>
     </section>
   </div>
