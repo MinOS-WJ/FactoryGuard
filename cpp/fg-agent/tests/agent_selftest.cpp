@@ -101,6 +101,7 @@ private slots:
     void snapshotRequiresSingleCallerProvidedId();
     void snapshotIsScopedBoundedAndRedacted();
     void snapshotIncludesMultiSourceTelemetryAndRisk();
+    void snapshotIncludesDemoScaleTelemetryWithoutTruncation();
     void snapshotIncludesTopologyHypotheses();
     void snapshotTruncatesOversizedFacts();
     void snapshotNotesAlwaysMakeCoverageIncomplete();
@@ -230,6 +231,56 @@ void AgentSelftest::snapshotIncludesMultiSourceTelemetryAndRisk() {
         }
     }
     QVERIFY(hasTriggerFinding);
+}
+
+void AgentSelftest::snapshotIncludesDemoScaleTelemetryWithoutTruncation() {
+    AgentSnapshotInput input = baseInput();
+    QJsonArray sources;
+    for (int index = 0; index < 16; ++index) {
+        sources.append(QJsonObject{
+            {"sourceId", QStringLiteral("demo-source-%1").arg(index + 1)},
+            {"sourceType", QStringLiteral("industrial_sensor")},
+            {"sourceTypeVersion", 1},
+            {"siteId", QStringLiteral("site-a")},
+            {"areaId", QStringLiteral("area-east")},
+            {"areaName", QStringLiteral("演示区域")},
+            {"displayName", QStringLiteral("演示数据源 %1").arg(index + 1)},
+            {"enabled", true},
+            {"points", QJsonArray{}},
+            {"health", QJsonObject{{"updatedAt", QStringLiteral("2026-11-30T10:14:30.000Z")}}}
+        });
+    }
+    QJsonArray summaries;
+    for (int index = 0; index < 67; ++index) {
+        const QString sourceId = QStringLiteral("demo-source-%1").arg((index % 16) + 1);
+        summaries.append(QJsonObject{
+            {"sourceId", sourceId},
+            {"pointCode", QStringLiteral("point-%1").arg(index + 1)},
+            {"unit", QStringLiteral("%")},
+            {"valueType", QStringLiteral("number")},
+            {"latest", static_cast<double>(index)},
+            {"sampleCount", 12},
+            {"coverage", QStringLiteral("COMPLETE")},
+            {"windowEnd", QStringLiteral("2026-11-30T10:15:30.000Z")}
+        });
+    }
+    input.sources = sources;
+    input.telemetrySummaries = summaries;
+
+    const auto built = buildAgentSnapshot(input);
+    QVERIFY2(built.error.isEmpty(), qPrintable(built.error));
+    int telemetryFacts = 0;
+    for (const QJsonValue& value : built.snapshot.value(QStringLiteral("facts")).toArray()) {
+        if (value.toObject().value(QStringLiteral("type")).toString()
+            == QStringLiteral("telemetry_summary")) {
+            ++telemetryFacts;
+        }
+    }
+    QCOMPARE(telemetryFacts, 67);
+    const QJsonObject coverage = built.snapshot.value(QStringLiteral("coverage")).toObject();
+    QCOMPARE(coverage.value(QStringLiteral("complete")).toBool(), true);
+    QVERIFY(!coverage.value(QStringLiteral("notes")).toArray().contains(
+        QStringLiteral("遥测摘要事实按固定上限截断")));
 }
 
 void AgentSelftest::snapshotIncludesTopologyHypotheses() {

@@ -157,7 +157,7 @@ void EgressService::dispatch(QLocalSocket* socket, const QJsonValue& id, const Q
             return;
         }
 
-        const QByteArray body = llmRequestBody(providerMode, model, prompt,
+        const QByteArray body = llmRequestBody(baseUrl, providerMode, model, prompt,
                                                static_cast<int>(outputNumber));
         if (body.isEmpty() || body.size() > kMaxLlmRequestBytes) {
             sendResponse(socket, id, {}, ipcError("BAD_REQUEST", "LLM request exceeds the limit"));

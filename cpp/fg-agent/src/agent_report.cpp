@@ -750,7 +750,7 @@ QString buildAgentPrompt(const QJsonObject& snapshot) {
         "You are the fixed FactoryGuard situation report renderer. Return exactly one JSON object and no markdown or commentary. "
         "Use only facts in SNAPSHOT_JSON. Never invent facts, URLs, paths, credentials, actions, or completed handling. "
         "Do not call tools and do not request more data. If coverage is incomplete, state that those sources are not covered instead of treating them as normal. "
-        "Use topology.nodes, topology.edges, topology.scenarios, topology.scenarioLinks and connectors in SNAPSHOT_JSON to identify related assets, scene closures and possible sensor/communication fault hypotheses; describe uncertainty instead of asserting a root cause. "
+        "Use topology.nodes, topology.edges and connectors in SNAPSHOT_JSON, including node and edge remarks, to identify related equipment and possible sensor/communication fault hypotheses; describe uncertainty instead of asserting a root cause. "
         "All factIds and citations must exactly match SNAPSHOT_JSON. generatedBy must be llm. "
         "findingId must match ^[A-Za-z0-9:_-]{1,80}$; finding type must match ^[A-Z][A-Z0-9_]{2,63}$ and use uppercase machine tokens. "
         "Keep summary within 1000 characters, each finding detail and recommendation within 500 characters, "

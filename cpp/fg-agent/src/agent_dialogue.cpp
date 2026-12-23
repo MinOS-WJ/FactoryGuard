@@ -263,7 +263,7 @@ QString buildAgentDialoguePrompt(const QJsonObject& snapshot, const QString& que
         "Coverage semantics: coverage.missingSources lists unavailable system sources; coverage.notes lists truncation or scope limits. If missingSources is empty, do not claim that a data source is missing and do not describe top-level coverage limits as missing sources. Describe notes as snapshot limits or truncation. "
         "If QUESTION requests information outside SNAPSHOT_JSON, say directly that it cannot be verified from the authorized snapshot; do not invent external data or turn it into a missing-source claim. "
         "If coverage is incomplete, make clear that uncovered or truncated data cannot be treated as normal. "
-        "Use topology.nodes, topology.edges, topology.scenarios, topology.scenarioLinks and connectors to explain relationships, scene impact and possible sensor or communication-link faults; present hypotheses with uncertainty rather than as confirmed root causes. "
+        "Use topology.nodes, topology.edges and connectors, including node and edge remarks, to explain equipment relationships and possible sensor or communication-link faults; present hypotheses with uncertainty rather than as confirmed root causes. "
         "All factIds and citations must exactly match SNAPSHOT_JSON. generatedBy must be llm. "
         "Keep answer within 1000 characters, with at most 50 factIds and 50 citations. Chinese output is preferred.\n"
         "OUTPUT_SCHEMA\n%1\nQUESTION_BEGIN\n%2\nQUESTION_END\nSNAPSHOT_BEGIN\n%3\nSNAPSHOT_END")

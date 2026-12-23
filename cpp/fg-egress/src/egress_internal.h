@@ -540,23 +540,52 @@ inline QUrl llmEndpoint(const QUrl& baseUrl, const QString& providerMode) {
     return endpoint;
 }
 
-inline QByteArray llmRequestBody(const QString& providerMode, const QString& model,
-                          const QString& prompt, int maxOutputTokens) {
+inline bool deepSeekJsonMode(const QUrl& baseUrl, const QString& model) {
+    const bool officialHost = baseUrl.host().compare(
+        QStringLiteral("api.deepseek.com"), Qt::CaseInsensitive) == 0;
+    const bool deepSeekModel = model.compare(QStringLiteral("deepseek-flash"), Qt::CaseInsensitive) == 0
+        || model.compare(QStringLiteral("deepseek-v4-pro"), Qt::CaseInsensitive) == 0;
+    return officialHost || deepSeekModel;
+}
+
+inline QByteArray llmRequestBody(const QUrl& baseUrl, const QString& providerMode,
+                          const QString& model, const QString& prompt, int maxOutputTokens) {
+    const bool deepSeek = deepSeekJsonMode(baseUrl, model);
+    const bool jsonOutput = prompt.contains(QStringLiteral("json"), Qt::CaseInsensitive);
     if (providerMode == QStringLiteral("responses")) {
-        return QJsonDocument(QJsonObject{
+        QJsonObject body{
             {"model", model},
             {"input", prompt},
             {"max_output_tokens", maxOutputTokens},
             {"store", false}
-        }).toJson(QJsonDocument::Compact);
+        };
+        if (deepSeek) {
+            body.insert(QStringLiteral("reasoning"),
+                        QJsonObject{{QStringLiteral("effort"), QStringLiteral("none")}});
+            if (jsonOutput) {
+                body.insert(QStringLiteral("text"), QJsonObject{
+                    {QStringLiteral("format"), QJsonObject{{QStringLiteral("type"), QStringLiteral("json_object")}}}
+                });
+            }
+        }
+        return QJsonDocument(body).toJson(QJsonDocument::Compact);
     }
-    return QJsonDocument(QJsonObject{
+    QJsonObject body{
         {"model", model},
         {"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", prompt}}}},
         {"max_tokens", maxOutputTokens},
         {"temperature", 0},
         {"stream", false}
-    }).toJson(QJsonDocument::Compact);
+    };
+    if (deepSeek) {
+        body.insert(QStringLiteral("thinking"),
+                    QJsonObject{{QStringLiteral("type"), QStringLiteral("disabled")}});
+        if (jsonOutput) {
+            body.insert(QStringLiteral("response_format"),
+                        QJsonObject{{QStringLiteral("type"), QStringLiteral("json_object")}});
+        }
+    }
+    return QJsonDocument(body).toJson(QJsonDocument::Compact);
 }
 
 } // namespace factoryguard::egress::internal

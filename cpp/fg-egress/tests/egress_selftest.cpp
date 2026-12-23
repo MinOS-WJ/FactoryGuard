@@ -708,6 +708,44 @@ void EgressSelftest::llmTransport() {
     QCOMPARE(chatRequest.value("messages").toArray().first().toObject()
                  .value("content").toString(), QStringLiteral("Return a concise report."));
     QCOMPARE(chatRequest.value("stream").toBool(), false);
+    QVERIFY(!chatRequest.contains(QStringLiteral("thinking")));
+    QVERIFY(!chatRequest.contains(QStringLiteral("response_format")));
+
+    params.insert(QStringLiteral("model"), QStringLiteral("deepseek-flash"));
+    responseBody = R"({"choices":[{"finish_reason":"stop","message":{"content":"deepseek-ok","reasoning_content":""}}]})";
+    response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    const qsizetype deepSeekHeaderEnd = captured.last().indexOf("\r\n\r\n");
+    const QJsonObject deepSeekRequest = QJsonDocument::fromJson(
+        captured.last().mid(deepSeekHeaderEnd + 4)).object();
+    QCOMPARE(deepSeekRequest.value(QStringLiteral("thinking")).toObject()
+                 .value(QStringLiteral("type")).toString(), QStringLiteral("disabled"));
+    QVERIFY(!deepSeekRequest.contains(QStringLiteral("response_format")));
+
+    params.insert(QStringLiteral("prompt"), QStringLiteral("Return exactly one JSON object."));
+    response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    const qsizetype deepSeekJsonHeaderEnd = captured.last().indexOf("\r\n\r\n");
+    const QJsonObject deepSeekJsonRequest = QJsonDocument::fromJson(
+        captured.last().mid(deepSeekJsonHeaderEnd + 4)).object();
+    QCOMPARE(deepSeekJsonRequest.value(QStringLiteral("thinking")).toObject()
+                 .value(QStringLiteral("type")).toString(), QStringLiteral("disabled"));
+    QCOMPARE(deepSeekJsonRequest.value(QStringLiteral("response_format")).toObject()
+                 .value(QStringLiteral("type")).toString(), QStringLiteral("json_object"));
+
+    params.insert(QStringLiteral("providerMode"), QStringLiteral("responses"));
+    responseBody = R"({"status":"completed","output_text":"deepseek-json-ok"})";
+    response = call(socket, "egress.llm.complete", params);
+    QVERIFY2(response.value("error").isNull(), qPrintable(QJsonDocument(response).toJson()));
+    const qsizetype deepSeekResponsesHeaderEnd = captured.last().indexOf("\r\n\r\n");
+    const QJsonObject deepSeekResponsesRequest = QJsonDocument::fromJson(
+        captured.last().mid(deepSeekResponsesHeaderEnd + 4)).object();
+    QCOMPARE(deepSeekResponsesRequest.value(QStringLiteral("reasoning")).toObject()
+                 .value(QStringLiteral("effort")).toString(), QStringLiteral("none"));
+    QCOMPARE(deepSeekResponsesRequest.value(QStringLiteral("text")).toObject()
+                 .value(QStringLiteral("format")).toObject()
+                 .value(QStringLiteral("type")).toString(), QStringLiteral("json_object"));
+    params.insert(QStringLiteral("model"), QStringLiteral("model-a"));
 
     responseBody = R"({"output":[{"content":[{"type":"output_text","text":"nested-ok"}]}]})";
     params.insert(QStringLiteral("providerMode"), QStringLiteral("responses"));

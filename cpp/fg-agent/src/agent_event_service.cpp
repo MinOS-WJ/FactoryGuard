@@ -216,7 +216,7 @@ QJsonObject AgentService::buildEventBrief(const QJsonObject& event, const QJsonO
         if (suggestions.size() >= 5) break;
     }
     if (suggestions.isEmpty()) {
-        suggestions.append(QStringLiteral("请结合拓扑关联节点、场景闭包和现场状态人工核对本事件，不要仅凭单点数据下结论。"));
+        suggestions.append(QStringLiteral("请结合关联设备、关系备注和现场状态人工核对本事件，不要仅凭单点数据下结论。"));
     }
 
     QJsonArray hypotheses;
